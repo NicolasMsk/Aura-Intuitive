@@ -1,0 +1,85 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const source = fs.readFileSync('public/chat.js', 'utf8');
+class Element {
+  constructor(id = '') { this.id = id; this.children = []; this.hidden = false; this.disabled = false; this.value = ''; this.textContent = ''; this.dataset = {}; this.style = {}; this.attrs = {}; this.handlers = {}; this.scrollHeight = 100; this.clientHeight = 100; this.scrollTop = 0; this.classes = new Set(); this.classList = { add: n => this.classes.add(n), remove: n => this.classes.delete(n), toggle: (n, force) => { const on = force === undefined ? !this.classes.has(n) : force; on ? this.classes.add(n) : this.classes.delete(n); return on; } }; }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes.flatMap(n => n.id === '#fragment' ? n.children : [n]); }
+  setAttribute(k,v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(k,v) { this.handlers[k] = v; }
+  querySelector() { return this.button ||= new Element(); }
+  focus() { this.focused = true; }
+  requestSubmit() { this.onsubmit({ preventDefault() {} }); }
+}
+async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false } = {}) {
+  const html = fs.readFileSync(admin ? 'public/chat-admin.html' : 'public/chat.html', 'utf8');
+  const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element(m[1])]));
+  for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
+  const body = new Element(); body.dataset.chatAdmin = String(admin);
+  const documentHandlers = {}, windowHandlers = {}, calls = [], parentMessages = [];
+  const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', remaining_seconds: active ? 300 : 0, created_at: '2026-11-27T10:00:00Z' };
+  let history = [], messageNumber = 0;
+  const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })) });
+  const context = {
+    document: { body, getElementById: id => { assert.ok(elements[id], 'Missing element: ' + id); return elements[id]; }, createElement: () => new Element(), createDocumentFragment: () => new Element('#fragment'), addEventListener: (k,v) => { documentHandlers[k] = v; } },
+    location: { search: embedded ? '?embed=1' : '', origin: 'https://example.test', pathname: '/chat', assign() {} },
+    parent: { postMessage: data => parentMessages.push(data) },
+    window: { addEventListener: (k,v) => { windowHandlers[k] = v; }, history: { replaceState() {} } },
+    fetch: async (url, options) => {
+      calls.push({ url, options });
+      let data;
+      if (url === '/api/chat/status') data = { enabled, available: enabled };
+      else if (url.endsWith('/presence')) data = { success: true };
+      else if (url.endsWith('/rooms')) data = [{ ...room }];
+      else if (url.endsWith('/messages')) {
+        if (failSend) return { ok: false, status: 503, json: async () => ({ error: 'Test: connexion interrompue' }) };
+        const payload = JSON.parse(options.body);
+        history.push({ id: String(++messageNumber), sender: 'client', body: payload.body, created_at: '2026-11-27T10:01:00Z' }); data = {};
+      } else if (url.endsWith('/stop')) { room.state = 'paused'; data = room; }
+      else data = snapshot();
+      return { ok: true, status: 200, json: async () => data };
+    },
+    sessionStorage: { values: new Map(), setItem(k,v) { this.values.set(k,v); }, getItem(k) { return this.values.get(k); } },
+    URLSearchParams, URL, AbortSignal, Date, Map, Set, JSON, String, Math, Number, Blob,
+    crypto: { randomUUID: () => '22222222-2222-4222-8222-222222222222' },
+    setInterval() {}, setTimeout() {}, matchMedia: () => ({ matches: true })
+  };
+  vm.createContext(context); vm.runInContext(source, context);
+  const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+  await flush();
+  return { elements, context, calls, room, flush, parentMessages, windowHandlers };
+}
+async function run() {
+  for (const admin of [false, true]) {
+    const f = await fixture({ admin });
+    assert.equal(f.elements.message.disabled, true, 'No message before acceptance');
+    assert.equal(f.elements.timer.textContent, '00:00');
+    assert.equal(f.elements.roomName.textContent, admin ? '<b>Camille</b>' : 'Laura');
+    assert.equal(f.elements.error.hidden, true, 'Normal initialization has no error');
+  }
+  const disabled = await fixture({ enabled: false });
+  assert.equal(disabled.elements.status.textContent, 'Le chat ouvrira prochainement.');
+  assert.ok(!disabled.calls.some(c => c.url.endsWith('/rooms')), 'No DB requests when disabled');
+  const active = await fixture({ active: true });
+  assert.equal(active.elements.message.disabled, false);
+  assert.equal(active.elements.timer.textContent, '05:00');
+  active.elements.message.value = 'Bonjour Laura';
+  active.elements.message.handlers.input();
+  active.elements.send.onsubmit({ preventDefault() {} }); await active.flush();
+  assert.equal(active.elements.message.value, '', 'Draft clears after successful send');
+  assert.equal(active.calls.filter(c => c.url.endsWith('/messages')).length, 1);
+  const failed = await fixture({ active: true, failSend: true });
+  failed.elements.message.value = 'Mon brouillon'; failed.elements.message.handlers.input();
+  failed.elements.send.onsubmit({ preventDefault() {} }); await failed.flush();
+  assert.equal(failed.elements.message.value, 'Mon brouillon', 'Failed send keeps draft');
+  assert.equal(failed.elements.error.hidden, false);
+  const embedded = await fixture({ active: true, embedded: true });
+  await embedded.windowHandlers.message({ origin: 'https://example.test', source: embedded.context.parent, data: { type: 'aura-chat-pause-and-close' } });
+  await embedded.flush();
+  assert.equal(embedded.room.state, 'paused', 'Closing active chat pauses first');
+  assert.ok(embedded.parentMessages.some(m => m.type === 'aura-chat-closed'));
+  console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, modal pause).');
+}
+module.exports = run();

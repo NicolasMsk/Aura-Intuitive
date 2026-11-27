@@ -4,6 +4,7 @@
    ═══════════════════════════════════════════════════════ */
 
 import 'dotenv/config';
+import { installChat } from './chat';
 import express, { Request, Response, NextFunction } from 'express';
 import compression from 'compression';
 import path from 'path';
@@ -108,7 +109,10 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Apply general rate limiter to API routes
-app.use('/api/', generalLimiter);
+app.use('/api/', (req, res, next) => {
+  if (req.path.startsWith('/chat/')) { next(); return; }
+  generalLimiter(req, res, next);
+});
 
 app.use(
   cookieSession({
@@ -120,6 +124,9 @@ app.use(
     secure: isProduction, // HTTPS only in production
   }),
 );
+
+const liveChat = installChat(supabase, stripe, APP_URL);
+app.use('/api/chat', rateLimit({ windowMs: 60000, max: 150, standardHeaders: true, legacyHeaders: false }), liveChat.router);
 
 // Static assets with cache (images, CSS, JS: 30 days)
 app.use('/images', express.static(path.join(__dirname, '..', 'public', 'images'), {
@@ -199,6 +206,17 @@ async function webhookHandler(req: Request, res: Response): Promise<void> {
   } catch (err: any) {
     console.error('⚠️  Webhook signature verification failed:', err.message);
     res.status(400).json({ error: `Webhook Error: ${err.message}` });
+    return;
+  }
+
+  if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') &&
+      (event.data.object as Stripe.Checkout.Session).metadata?.service === 'live_chat') {
+    try {
+      await liveChat.credit(event.data.object as Stripe.Checkout.Session);
+      res.json({ received: true });
+    } catch {
+      res.status(500).json({ error: 'Chat payment could not be recorded. Retry required.' });
+    }
     return;
   }
 
