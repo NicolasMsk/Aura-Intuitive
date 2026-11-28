@@ -1,117 +1,162 @@
 (() => {
   'use strict';
   const $ = (s) => document.querySelector(s);
-  const state = { data: null, tab: 'consultations' };
+  const state = { data: null, filter: 'all', letterOpen: false };
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const euros = (cents) => (cents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
-  const date = (iso) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-  const dateTime = (iso) => new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  const duration = (sec) => { const m = Math.floor(Math.abs(sec) / 60), s = Math.abs(sec) % 60; return s ? `${m} min ${String(s).padStart(2, '0')} s` : `${m} min`; };
+  const euros = (cents) => (cents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: cents % 100 ? 2 : 0 });
+  const longDate = (iso) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+  const shortDate = (iso) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: '2-digit' });
+  const perMinute = (p) => (p.price_cents / p.minutes / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+  const duration = (sec) => { sec = Math.abs(sec); const m = Math.floor(sec / 60), s = sec % 60; return s ? `${m} min ${String(s).padStart(2, '0')}` : `${m} min`; };
 
   async function api(path, body) {
     const res = await fetch('/api/account' + path, body === undefined
       ? { credentials: 'same-origin' }
       : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(json.error || 'Une erreur est survenue. Réessayez.');
+    if (!res.ok) throw new Error(json.error || 'La connexion a échoué. Vérifiez votre réseau puis réessayez.');
     return json;
   }
 
   function flash(message, type = 'ok') {
     const el = $('#flash');
-    el.textContent = message; el.className = `alert alert-${type}`; el.hidden = false;
-    clearTimeout(flash.t); flash.t = setTimeout(() => { el.hidden = true; }, 7000);
+    el.textContent = message; el.className = `flash ${type}`; el.hidden = false;
+    clearTimeout(flash.t); flash.t = setTimeout(() => { el.hidden = true; }, 8000);
   }
 
   async function submitting(form, fn) {
     const btn = form.querySelector('button[type=submit]');
     const label = btn.textContent;
     btn.disabled = true; btn.textContent = 'Un instant…';
-    try { await fn(Object.fromEntries(new FormData(form))); }
-    finally { btn.disabled = false; btn.textContent = label; }
+    try {
+      const fd = new FormData(form);
+      const values = Object.fromEntries(fd);
+      form.querySelectorAll('input[type=checkbox]').forEach((c) => { values[c.name] = c.checked; });
+      await fn(values);
+    } finally { btn.disabled = false; btn.textContent = label; }
   }
 
-  /* ── Authentification ── */
-  function showAuthForm(which) {
-    $('#loginForm').hidden = which !== 'login';
-    $('#registerForm').hidden = which !== 'register';
-    $('#forgotForm').hidden = which !== 'forgot';
+  /* ── Visiteur ── */
+  function showForm(which) {
+    for (const f of ['login', 'register', 'forgot']) $(`#${f}Form`).hidden = f !== which;
     $('#tabLogin').setAttribute('aria-selected', String(which === 'login'));
     $('#tabRegister').setAttribute('aria-selected', String(which === 'register'));
     $('#authError').hidden = true;
-    const first = document.querySelector(`#${which}Form input`); if (first) first.focus();
   }
   const authError = (msg) => { const el = $('#authError'); el.textContent = msg; el.hidden = false; };
+  $('#tabLogin').addEventListener('click', () => showForm('login'));
+  $('#tabRegister').addEventListener('click', () => showForm('register'));
+  $('#showForgot').addEventListener('click', () => showForm('forgot'));
+  $('#backToLogin').addEventListener('click', () => showForm('login'));
 
-  $('#tabLogin').addEventListener('click', () => showAuthForm('login'));
-  $('#tabRegister').addEventListener('click', () => showAuthForm('register'));
-  $('#showForgot').addEventListener('click', () => showAuthForm('forgot'));
-  $('#backToLogin').addEventListener('click', () => showAuthForm('login'));
+  $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
+    try { await api('/login', v); await load(); await resumeIntent(); } catch (err) { authError(err.message); }
+  }); });
+  $('#registerForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
+    try { await api('/register', v); await load(); flash('Votre espace est créé. Un e-mail de bienvenue vient de partir.'); await resumeIntent(); }
+    catch (err) { authError(err.message); }
+  }); });
+  $('#forgotForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
+    try { const r = await api('/forgot', v); showForm('login'); flash(r.message); } catch (err) { authError(err.message); }
+  }); });
 
-  $('#loginForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    submitting(e.target, async (v) => {
-      try { await api('/login', v); await load(); } catch (err) { authError(err.message); }
-    });
-  });
-  $('#registerForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    submitting(e.target, async (v) => {
-      try { await api('/register', v); await load(); flash('Bienvenue ! Votre compte est créé.'); } catch (err) { authError(err.message); }
-    });
-  });
-  $('#forgotForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    submitting(e.target, async (v) => {
-      try { const r = await api('/forgot', v); showAuthForm('login'); flash(r.message); } catch (err) { authError(err.message); }
-    });
-  });
+  /* ── La lettre : l'étape la plus utile pour la personne, selon son historique ── */
+  function offer(id) { return state.data.packages.find((p) => p.id === id); }
+  function renderLetter() {
+    const d = state.data, el = $('#letter');
+    const cons = d.consultations;
+    const toWrite = cons.find((c) => c.status === 'paid');
+    const waiting = cons.find((c) => c.status === 'submitted');
+    const answered = cons.filter((c) => c.status === 'answered' && c.response).sort((a, b) => (b.answered_at || '').localeCompare(a.answered_at || ''))[0];
+    const again = offer('oneshot_ressenti_fidelite') || offer('oneshot_ressenti');
+    const againPrice = again ? (again.id.endsWith('fidelite') ? `${euros(again.price_cents)} au lieu de <s>10 €</s>` : euros(again.price_cents)) : '';
 
-  /* ── Tableau de bord ── */
-  function renderOffers(packages) {
-    const minutes = packages.filter((p) => p.kind === 'minutes');
-    const oneShot = packages.filter((p) => p.kind === 'one_shot');
-    $('#minuteOffers').innerHTML = minutes.map((p, i) => `
-      <button type="button" class="offer${i === 1 ? ' popular' : ''}" data-package="${esc(p.id)}">
-        <strong>${p.minutes} min</strong><span class="price">${euros(p.price_cents)}</span><span class="desc">${esc(p.description)}</span>
-      </button>`).join('');
-    $('#oneShotOffers').innerHTML = oneShot.map((p) => `
-      <button type="button" class="offer" data-package="${esc(p.id)}">
-        <strong>${esc(p.name)}</strong><span class="price">${euros(p.price_cents)}</span><span class="desc">${esc(p.description)}</span>
-      </button>`).join('');
+    if (toWrite) {
+      el.innerHTML = `<p class="letter-kicker">Il manque une étape</p><h2>Votre question vous attend</h2>
+        <p class="letter-body">Votre ${esc(toWrite.service)} est réglée. Écrivez votre question : Laura vous répondra par e-mail, et sa réponse sera gardée ici.</p>
+        <div class="letter-actions"><a class="btn btn-gold" href="${esc(toWrite.form_url)}">Écrire ma question</a></div>`;
+    } else if (waiting) {
+      el.innerHTML = `<p class="letter-kicker">Envoyée le ${longDate(waiting.submitted_at || waiting.created_at)}</p><h2>Laura prépare votre réponse</h2>
+        ${waiting.message ? `<blockquote>${esc(waiting.message)}</blockquote>` : ''}
+        <p class="letter-body">Vous la recevrez par e-mail. Elle apparaîtra aussi ici, dans votre journal.</p>
+        ${d.user.balance_seconds > 0 ? '<div class="letter-actions"><a class="btn btn-quiet" href="/chat">En attendant, lui écrire en direct</a></div>' : ''}`;
+    } else if (answered) {
+      el.innerHTML = `<p class="letter-kicker">Sa dernière guidance, le ${longDate(answered.answered_at || answered.created_at)}</p><h2>${esc(answered.service)}</h2>
+        <blockquote id="letterQuote" class="${state.letterOpen ? 'open' : ''}">${esc(answered.response)}</blockquote><p class="sign">Laura</p>
+        <div class="letter-actions">
+          ${again ? `<button class="btn btn-gold" type="button" data-package="${esc(again.id)}">Poser une nouvelle question</button><span class="price-note">${againPrice}</span>` : ''}
+          <button class="link" type="button" id="toggleLetter">${state.letterOpen ? 'Réduire' : 'Lire en entier'}</button>
+        </div>`;
+    } else if (d.user.balance_seconds > 0) {
+      el.innerHTML = `<p class="letter-kicker">Votre temps est disponible</p><h2>Il vous reste ${duration(d.user.balance_seconds)} avec Laura</h2>
+        <p class="letter-body">Ouvrez le chat quand vous le souhaitez. Le compteur ne tourne que pendant l’échange.</p>
+        <div class="letter-actions"><a class="btn btn-gold" href="/chat">Ouvrir le chat</a></div>`;
+    } else {
+      const first = offer('oneshot_ouinon');
+      el.innerHTML = `<p class="letter-kicker">Bienvenue ${esc(d.user.name)}</p><h2>Par où commencer ?</h2>
+        <p class="letter-body">Une question précise qui vous occupe ? La Réponse Oui / Non est la façon la plus simple de découvrir le ressenti de Laura. Pour un vrai échange, écrivez-lui en direct dans le chat.</p>
+        <div class="letter-actions">
+          ${first ? `<button class="btn btn-gold" type="button" data-package="${esc(first.id)}">Poser ma question pour ${euros(first.price_cents)}</button>` : ''}
+          <a class="btn btn-quiet" href="/chat">Découvrir le chat</a>
+        </div>`;
+    }
+    const t = $('#toggleLetter');
+    if (t) t.addEventListener('click', () => { state.letterOpen = !state.letterOpen; renderLetter(); });
   }
 
-  const statusBadge = { paid: ['À compléter', 'paid'], submitted: ['En cours', 'submitted'], answered: ['Répondu', 'answered'] };
-  function renderHistory() {
-    const d = state.data; const el = $('#history');
-    let html = '';
-    if (state.tab === 'consultations') {
-      html = d.consultations.map((c) => {
-        const [label, cls] = statusBadge[c.status] || [c.status, 'paid'];
-        return `<div class="item">
-          <div><div class="title">${esc(c.service)}<span class="badge badge-${cls}">${label}</span></div><div class="meta">${date(c.created_at)}</div></div>
-          <div class="amount">${euros(Math.round(c.amount * 100))}</div>
-          ${c.form_url ? `<div class="meta" style="grid-column:1/-1"><a href="${esc(c.form_url)}">Poser ma question →</a></div>` : ''}
-          ${c.message ? `<details><summary>Ma question</summary><p>${esc(c.message)}</p></details>` : ''}
-          ${c.response ? `<details open><summary>Réponse de Laura</summary><p>${esc(c.response)}</p></details>` : ''}
-        </div>`;
-      }).join('');
-      if (!html) html = '<p class="empty">Aucune consultation pour l’instant. Commandez une Réponse Oui / Non ou une Consultation Ressenti ci-dessus.</p>';
-    } else if (state.tab === 'sessions') {
-      html = d.chat_sessions.map((s) => `<div class="item">
-          <div><div class="title">Chat avec Laura</div><div class="meta">${dateTime(s.created_at)} · ${s.state === 'active' ? 'en cours' : 'terminé'}</div></div>
-          <div class="amount minus">${duration(s.used_seconds)}</div>
-        </div>`).join('');
-      if (!html) html = '<p class="empty">Aucune séance de chat. Vos échanges avec Laura apparaîtront ici.</p>';
-    } else {
-      const names = Object.fromEntries(d.packages.map((p) => [p.id, p.kind === 'minutes' ? `${p.minutes} minutes de chat` : p.name]));
-      html = d.transactions.map((t) => t.kind === 'purchase'
-        ? `<div class="item"><div><div class="title">${esc(names[t.package_id] || 'Achat')}</div><div class="meta">${dateTime(t.created_at)}${t.seconds_delta ? ` · +${duration(t.seconds_delta)}` : ''}</div></div><div class="amount plus">${euros(t.amount_cents)}</div></div>`
-        : `<div class="item"><div><div class="title">${t.kind === 'chat_usage' ? 'Temps de chat utilisé' : 'Ajustement'}</div><div class="meta">${dateTime(t.updated_at || t.created_at)}</div></div><div class="amount minus">${t.seconds_delta < 0 ? '−' : '+'}${duration(t.seconds_delta)}</div></div>`).join('');
-      if (!html) html = '<p class="empty">Aucun paiement pour l’instant.</p>';
-    }
-    el.innerHTML = html;
+  /* ── Offres ── */
+  function renderOffers() {
+    const p = state.data.packages;
+    $('#minuteOffers').innerHTML = p.filter((x) => x.kind === 'minutes').map((x) => `
+      <li><button type="button" data-package="${esc(x.id)}"><span class="name">Ajouter ${x.minutes} minutes</span><span class="price">${euros(x.price_cents)}</span><span class="desc">soit ${perMinute(x)} la minute</span></button></li>`).join('');
+    const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
+    $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {
+      const featured = x.id === 'oneshot_ressenti_fidelite';
+      return `<li class="${featured ? 'featured' : ''}"><button type="button" data-package="${esc(x.id)}">
+        <span class="name">${esc(featured ? 'Consultation Ressenti' : x.name)}</span>
+        <span class="price">${featured ? '<s>10 €</s>' : ''}${euros(x.price_cents)}</span>
+        <span class="desc">${esc(x.description)}</span></button></li>`;
+    }).join('');
+  }
+
+  /* ── Journal ── */
+  const statusLabel = { paid: 'Question à écrire', submitted: 'En préparation', answered: 'Répondue' };
+  function renderJournal() {
+    const d = state.data;
+    const names = Object.fromEntries(d.packages.map((p) => [p.id, p.kind === 'minutes' ? `${p.minutes} minutes de chat` : p.name.replace(' — fidélité', '')]));
+    names.oneshot_ressenti = names.oneshot_ressenti || 'Consultation Ressenti';
+    names.oneshot_ressenti_fidelite = 'Consultation Ressenti (fidélité)';
+    const items = [
+      ...d.consultations.map((c) => ({ type: 'consultation', id: 'c-' + c.id, at: c.created_at, html: `
+        <time datetime="${esc(c.created_at)}">${shortDate(c.created_at)}</time>
+        <div><div class="what">${esc(c.service)}<span class="status ${esc(c.status)}">${statusLabel[c.status] || esc(c.status)}</span></div></div>
+        <div class="value">${euros(Math.round(Number(c.amount) * 100))}</div>
+        ${c.form_url ? `<div class="act"><a href="${esc(c.form_url)}">Écrire ma question</a></div>` : ''}
+        ${c.message || c.response ? `<details${c.response ? '' : ' open'}><summary>${c.response ? 'Relire la question et la réponse' : 'Ma question'}</summary>
+          ${c.message ? `<div class="quote plain">${esc(c.message)}</div>` : ''}${c.response ? `<div class="quote">${esc(c.response)}</div>` : ''}</details>` : ''}` })),
+      ...d.chat_sessions.map((s) => ({ type: 'chat', id: 'chat-' + s.id, at: s.created_at, html: `
+        <time datetime="${esc(s.created_at)}">${shortDate(s.created_at)}</time>
+        <div><div class="what">Chat avec Laura</div><div class="detail">${s.state === 'active' ? 'En cours' : s.used_seconds ? 'Échange terminé' : 'Pas encore commencé'}</div></div>
+        <div class="value minus">${duration(s.used_seconds)}</div>
+        ${s.state === 'active' ? '<div class="act"><a href="/chat">Reprendre la conversation</a></div>' : ''}
+        <details data-chat="${esc(s.id)}"><summary>Relire la conversation</summary><div class="transcript"><p class="detail">Chargement…</p></div></details>` })),
+      // Dans « Tout », l'achat d'une consultation est déjà représenté par la consultation elle-même.
+      ...d.transactions.filter((t) => t.kind === 'purchase' && (state.filter === 'payment' || !String(t.package_id).startsWith('oneshot'))).map((t) => ({ type: 'payment', at: t.created_at, html: `
+        <time datetime="${esc(t.created_at)}">${shortDate(t.created_at)}</time>
+        <div><div class="what">${esc(names[t.package_id] || 'Achat')}</div><div class="detail">Paiement par carte${t.seconds_delta ? `, ${duration(t.seconds_delta)} ajoutées` : ''}</div></div>
+        <div class="value plus">${euros(t.amount_cents)}</div>` })),
+    ].filter((i) => state.filter === 'all' || i.type === state.filter).sort((a, b) => b.at.localeCompare(a.at));
+
+    const empties = {
+      all: 'Votre journal est vide pour l’instant. Chaque consultation, chat et paiement y sera noté.',
+      consultation: 'Aucune consultation par e-mail pour l’instant.',
+      chat: 'Aucun chat pour l’instant. Ouvrez le chat pour écrire à Laura en direct.',
+      payment: 'Aucun paiement pour l’instant.',
+    };
+    $('#entries').innerHTML = items.length
+      ? items.map((i) => `<li class="entry"${i.id ? ` id="${esc(i.id)}"` : ''}>${i.html}</li>`).join('')
+      : `<li class="empty">${empties[state.filter]}</li>`;
   }
 
   function render() {
@@ -119,65 +164,129 @@
     $('#loading').hidden = true;
     if (!d.user) { $('#dashboard').hidden = true; $('#auth').hidden = false; return; }
     $('#auth').hidden = true; $('#dashboard').hidden = false;
-    $('#hello').textContent = `Bonjour ${d.user.name}`;
+    $('#greeting').textContent = `${new Date().getHours() >= 18 ? 'Bonsoir' : 'Bonjour'} ${d.user.name}`;
+    $('#memberSince').textContent = `Votre espace depuis le ${new Date(d.user.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}`;
     const min = Math.floor(d.user.balance_seconds / 60), sec = d.user.balance_seconds % 60;
-    $('#balance').innerHTML = `${min}${sec ? `<small>min ${String(sec).padStart(2, '0')} s</small>` : ' <small>min</small>'}`;
-    $('#memberSince').textContent = `Membre depuis le ${date(d.user.created_at)}`;
-    $('#profileForm').name.value = d.user.name;
-    $('#profileForm').email.value = d.user.email;
-    renderOffers(d.packages);
-    renderHistory();
+    $('#balanceMin').textContent = String(min);
+    $('#balanceRest').textContent = `${sec ? `min ${String(sec).padStart(2, '0')} s` : (min === 1 ? 'minute' : 'minutes')} disponibles`;
+    $('#startChat').textContent = d.user.balance_seconds > 0 ? 'Ouvrir le chat' : 'Voir le chat';
+    const pf = $('#profileForm');
+    pf.name.value = d.user.name; pf.email.value = d.user.email; pf.marketing_opt_in.checked = !!d.user.marketing_opt_in;
+    renderLetter(); renderOffers(); renderJournal();
   }
 
-  async function load() {
-    state.data = await api('/me');
-    render();
-  }
+  async function load() { state.data = await api('/me'); render(); }
 
+  /* ── Actions ── */
   document.addEventListener('click', async (e) => {
-    const offer = e.target.closest('[data-package]');
-    if (offer) {
-      offer.disabled = true;
-      try { const { url } = await api('/checkout', { package_id: offer.dataset.package }); location.href = url; }
-      catch (err) { flash(err.message, 'error'); offer.disabled = false; }
+    const buy = e.target.closest('[data-package]');
+    if (buy) {
+      buy.disabled = true;
+      try { const { url } = await api('/checkout', { package_id: buy.dataset.package }); location.href = url; }
+      catch (err) { flash(err.message, 'error'); buy.disabled = false; }
       return;
     }
-    const tab = e.target.closest('[data-tab]');
-    if (tab) {
-      state.tab = tab.dataset.tab;
-      document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b === tab)));
-      renderHistory();
+    const f = e.target.closest('[data-filter]');
+    if (f) {
+      state.filter = f.dataset.filter;
+      document.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b === f)));
+      renderJournal();
     }
   });
 
-  $('#logout').addEventListener('click', async () => { await api('/logout', {}); await load(); showAuthForm('login'); });
+  $('#logout').addEventListener('click', async () => { await api('/logout', {}); await load(); showForm('login'); flash('Déconnexion effectuée. À bientôt.'); });
+  $('#profileForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
+    try { await api('/profile', { name: v.name, marketing_opt_in: v.marketing_opt_in }); await load(); flash('Préférences enregistrées.'); }
+    catch (err) { flash(err.message, 'error'); }
+  }); });
+  $('#passwordForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
+    try { await api('/password', v); e.target.reset(); flash('Mot de passe changé. Vos autres appareils sont déconnectés.'); }
+    catch (err) { flash(err.message, 'error'); }
+  }); });
 
-  $('#profileForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    submitting(e.target, async (v) => {
-      try { await api('/profile', { name: v.name }); await load(); flash('Profil enregistré.'); } catch (err) { flash(err.message, 'error'); }
-    });
-  });
-  $('#passwordForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    submitting(e.target, async (v) => {
-      try { await api('/password', v); e.target.reset(); flash('Mot de passe modifié.'); } catch (err) { flash(err.message, 'error'); }
-    });
+  /* ── Intention à reprendre après connexion (achat, réponse à lire, chat) ── */
+  function intent() { try { return JSON.parse(sessionStorage.getItem('aura-intent') || '{}'); } catch { return {}; } }
+  function saveIntent(v) { try { if (Object.keys(v).length) sessionStorage.setItem('aura-intent', JSON.stringify(v)); else sessionStorage.removeItem('aura-intent'); } catch {} }
+
+  async function explainIntent(registerAsked) {
+    const i = intent(), ctx = $('#authContext');
+    const pk = i.offre && state.data.packages.find((p) => p.id === i.offre);
+    let text = '';
+    if (i.reponse || i.reclamer) text = 'Laura vous a répondu. Connectez-vous, ou créez votre espace avec l’adresse qui a reçu l’e-mail, pour lire sa réponse.';
+    else if (pk) text = `Pour ${pk.kind === 'minutes' ? `ajouter ${pk.minutes} minutes de chat (${euros(pk.price_cents)})` : `commander la ${pk.name} (${euros(pk.price_cents)})`}, connectez-vous ou créez votre espace. Le paiement s’ouvrira juste après.`;
+    else if (i.suite === 'chat') text = 'Le chat avec Laura se fait depuis votre espace. Connectez-vous ou créez-le en 30 secondes.';
+    if (text) { ctx.textContent = text; ctx.hidden = false; }
+    if (i.reclamer) {
+      const r = await api('/claim-email?token=' + encodeURIComponent(i.reclamer)).catch(() => null);
+      if (r && r.email) document.querySelectorAll('#loginForm input[name=email], #registerForm input[name=email]').forEach((el) => { el.value = r.email; });
+    }
+    // Un nouveau visiteur qui veut acheter arrive sur l'inscription ; une réponse à lire, sur la connexion.
+    if (!registerAsked && !i.reponse && !i.reclamer && (pk || i.suite === 'chat')) showForm('register');
+  }
+
+  async function resumeIntent() {
+    const i = intent(); saveIntent({});
+    $('#authContext').hidden = true;
+    if (i.reclamer) {
+      try {
+        const r = await api('/claim', { token: i.reclamer });
+        if (r.claimed) { flash(r.claimed > 1 ? `${r.claimed} consultations ont été ajoutées à votre espace.` : 'Une consultation a été ajoutée à votre espace.'); await load(); }
+      } catch (err) { flash(err.message, 'error'); }
+    }
+    if (i.offre) {
+      try { const { url } = await api('/checkout', { package_id: i.offre }); location.href = url; return; }
+      catch (err) { flash(err.message, 'error'); }
+    }
+    if (i.suite === 'chat') { location.href = '/chat'; return; }
+    const target = i.reponse ? 'c-' + i.reponse : i.chat ? 'chat-' + i.chat : null;
+    if (target) {
+      state.filter = 'all';
+      document.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === 'all')));
+      renderJournal();
+      const li = document.getElementById(target);
+      if (li) { const det = li.querySelector('details'); if (det) det.open = true; li.classList.add('focus'); li.scrollIntoView({ block: 'center' }); }
+      else if (i.reponse) flash('Cette réponse n’est pas rattachée à ce compte. Connectez-vous avec l’adresse qui a reçu l’e-mail.', 'error');
+    }
+  }
+
+  /* ── Conversations de chat : chargées à l'ouverture ── */
+  document.addEventListener('toggle', async (e) => {
+    const det = e.target;
+    if (!(det instanceof HTMLDetailsElement) || !det.open || !det.dataset.chat || det.dataset.loaded) return;
+    det.dataset.loaded = '1';
+    const box = det.querySelector('.transcript');
+    try {
+      const { messages } = await api('/chats/' + encodeURIComponent(det.dataset.chat));
+      box.innerHTML = messages.length
+        ? messages.map((m) => `<div class="line ${m.sender === 'laura' ? 'laura' : 'client'}"><span class="who">${m.sender === 'laura' ? (m.ai ? 'Laura · réponse IA' : 'Laura') : 'Vous'} <time>${new Date(m.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</time></span>${esc(m.body)}</div>`).join('')
+        : '<p class="detail">Aucun message dans cette conversation.</p>';
+    } catch (err) { box.innerHTML = `<p class="detail">${esc(err.message)}</p>`; delete det.dataset.loaded; }
+  }, true);
+
+  $('#claimBtn').addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { const r = await api('/claim-request', {}); flash(r.message); } catch (err) { flash(err.message, 'error'); b.disabled = false; }
   });
 
-  /* ── Démarrage : retour de paiement éventuel ── */
+  /* ── Démarrage ── */
   (async () => {
     const params = new URLSearchParams(location.search);
+    if (params.has('inscription')) showForm('register');
+    const fresh = {};
+    for (const k of ['offre', 'reponse', 'reclamer', 'suite', 'chat']) if (params.get(k)) fresh[k] = params.get(k);
+    // Un nouveau lien remplace l'intention précédente (pas d'ancien achat relancé par erreur).
+    if (Object.keys(fresh).length) saveIntent(fresh);
     const paid = params.get('paiement');
-    if (params.get('inscription') !== null) showAuthForm('register');
+    if (params.has('desabonne')) flash('C’est noté : vous ne recevrez plus nos e-mails de nouvelles.');
+    if ([...params.keys()].length) history.replaceState(null, '', '/compte');
     try {
       if (paid) {
-        history.replaceState(null, '', '/compte');
         const r = await api('/confirm', { session_id: paid }).catch(() => null);
-        if (r && r.paid) flash('Paiement confirmé : vos minutes sont créditées.');
-        else if (r) flash('Paiement en cours de confirmation. Votre solde sera mis à jour dans un instant.', 'error');
+        if (r && r.paid) flash('Paiement confirmé. Vos minutes sont sur votre compte.');
+        else if (r) flash('Votre paiement est en cours de confirmation. Votre solde se mettra à jour dans un instant.', 'error');
       }
       await load();
+      if (state.data.user) await resumeIntent(); else await explainIntent(params.has('inscription'));
     } catch (err) {
       $('#loading').textContent = err.message;
     }

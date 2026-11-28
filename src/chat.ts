@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
+import { aiConfig } from './ai';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
@@ -24,7 +25,8 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   }
   return createHash('sha256').update(token).digest('hex');
  };
- const owner=async(req:Request)=>{const u=account?await account.currentUser(req):null;const h=hash(req);return {user:u,filter:'and(visitor_hash.eq.'+h+',user_id.is.null)'+(u?',user_id.eq.'+u.id:'')};};
+ // Compte obligatoire : un client ne voit que les conversations de son compte.
+ const owner=async(req:Request)=>{const u=account?await account.currentUser(req):null;return {user:u,filter:'user_id.eq.'+(u?.id??'00000000-0000-0000-0000-000000000000')};};
  // Conversations rattachées à un compte : le temps disponible est le solde du compte.
  const withBalances=async(rooms:any[])=>{const ids=[...new Set(rooms.filter(r=>r.user_id).map(r=>r.user_id))];if(!ids.length)return rooms;
   const users=check(await db.from('users').select('id,balance_seconds').in('id',ids));const bal=new Map(users.map((u:any)=>[u.id,u.balance_seconds]));
@@ -34,10 +36,18 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.get('/status',wrap(async(_req,res)=>{
   if(!enabled()){res.json({enabled:false,available:false});return;}
   const p=check(await db.from('chat_presence').select('available,heartbeat').eq('id',true).single());
-  res.json({enabled:true,available:p.available && Date.now()-Date.parse(p.heartbeat)<30000,price_per_minute:1});
+  res.json({enabled:true,available:p.available && Date.now()-Date.parse(p.heartbeat)<30000,price_per_minute:1,ai:aiConfig().mode!=='off'});
  }));
  router.use((req,res,next)=>{if(!enabled()){res.status(503).json({error:'Le chat sera bientôt disponible.'});return;}
   if(req.method!=='GET' && req.get('origin') && req.get('origin')!==new URL(appUrl).origin){res.status(403).json({error:'Origine refusée.'});return;} next();
+ });
+ // Côté client, toutes les routes exigent un compte connecté (l'administration a sa propre protection).
+ router.use((req,res,next)=>{
+  if(req.path.startsWith('/admin')){next();return;}
+  (account?account.currentUser(req):Promise.resolve(null)).then(u=>{
+   if(!u){res.status(401).json({error:'Connectez-vous à votre compte pour écrire à Laura.',login:true});return;}
+   next();
+  }).catch(next);
  });
  const visitor=wrap(async(req,res)=>{
   const o=await owner(req);
@@ -64,13 +74,13 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  };
  const snapshot=async(id:string,actor:string)=>{
   const room=await act(id,actor,'heartbeat');
-  const messages=check(await db.from('chat_messages').select('id,sender,body,created_at').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
+  const messages=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
   return {room,messages:messages.reverse()};
  };
  const older=async(req:Request,res:Response,id:string)=>{
   const before=String(req.query.before??'');const beforeId=String(req.query.before_id??'');
   if(!/^\d{4}-\d{2}-\d{2}T[0-9:.+Z-]+$/.test(before)||Number.isNaN(Date.parse(before))||!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(beforeId)){res.status(400).json({error:'Curseur invalide.'});return;}
-  const data=check(await db.from('chat_messages').select('id,sender,body,created_at').eq('room_id',id)
+  const data=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id)
    .or('created_at.lt.'+before+',and(created_at.eq.'+before+',id.lt.'+beforeId+')')
    .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));res.json(data.reverse());
  };
@@ -87,18 +97,9 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.post('/rooms/:id/checkout',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
   const minutes=req.body.minutes;
   if(![5,10,20].includes(minutes)){res.status(400).json({error:'Choisissez 5, 10 ou 20 minutes.'});return;}
-  const target=check(await db.from('chat_rooms').select('user_id').eq('id',String(req.params.id)).single());
-  if(target.user_id){
-   // Conversation d'un compte : les minutes sont créditées sur le compte.
-   const user=account?await account.currentUser(req):null;
-   if(!user||user.id!==target.user_id){res.status(401).json({error:'Connectez-vous à votre compte pour ajouter des minutes.'});return;}
-   res.json({url:await account!.createCheckout(user,'minutes_'+minutes,{roomId:String(req.params.id),successUrl:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}'})});return;
-  }
-  const session=await stripe.checkout.sessions.create({mode:'payment',payment_method_types:['card'],
-   line_items:[{price_data:{currency:'eur',unit_amount:100,product_data:{name:'Chat privé avec Laura — 1 € / minute'}},quantity:minutes}],
-   metadata:{service:'live_chat',room_id:String(req.params.id),minutes:String(minutes)},
-   success_url:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}',cancel_url:appUrl+'/chat',
-  });res.json({url:session.url});
+  // Les minutes sont créditées sur le compte, au tarif des packs (table packages).
+  const user=(await account!.currentUser(req))!;
+  res.json({url:await account!.createCheckout(user,'minutes_'+minutes,{roomId:String(req.params.id),successUrl:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}'})});
  }));
  async function credit(session:Stripe.Checkout.Session){
   const minutes=Number(session.metadata?.minutes);const room=session.metadata?.room_id;
@@ -135,10 +136,18 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  }));
  // Admin uses :room rather than :id to avoid the visitor-only parameter hook.
  router.get('/admin/rooms/:room/history',wrap(async(req,res)=>{await older(req,res,String(req.params.room));}));
- router.get('/admin/rooms/:room',wrap(async(req,res)=>{res.json(await snapshot(String(req.params.room),'laura'));}));
+ router.get('/admin/rooms/:room',wrap(async(req,res)=>{
+  const id=String(req.params.room);const snap:any=await snapshot(id,'laura');
+  // Brouillon IA proposé pour le dernier message du client (mode draft).
+  const last=snap.messages[snap.messages.length-1];
+  if(last?.sender==='client'){const d=check(await db.from('ai_drafts').select('client_message_id,body,provider').eq('client_message_id',last.id).maybeSingle());if(d)snap.ai_draft=d;}
+  snap.ai_mode=aiConfig().mode;res.json(snap);
+ }));
  router.post('/admin/rooms/:room/:action',wrap(async(req,res)=>{
   const action=String(req.params.action),id=String(req.params.room);
   if(action==='messages'){await message(req,res,id,'laura');return;}
+  if(action==='ai'){if(typeof req.body.paused!=='boolean'){res.status(400).json({error:'Valeur invalide.'});return;}
+   check(await db.from('chat_rooms').update({ai_paused:req.body.paused}).eq('id',id));res.json({ai_paused:req.body.paused});return;}
   if(!['start','stop'].includes(action)){res.status(400).json({error:'Action invalide.'});return;}
   res.json(await act(id,'laura',action));
  }));

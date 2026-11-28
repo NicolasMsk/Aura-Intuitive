@@ -13,15 +13,15 @@ class Element {
   focus() { this.focused = true; }
   requestSubmit() { this.onsubmit({ preventDefault() {} }); }
 }
-async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false } = {}) {
+async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false, ai = false, aiDraft = null, loggedOut = false } = {}) {
   const html = fs.readFileSync(admin ? 'public/chat-admin.html' : 'public/chat.html', 'utf8');
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element(m[1])]));
   for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
   const body = new Element(); body.dataset.chatAdmin = String(admin);
   const documentHandlers = {}, windowHandlers = {}, calls = [], parentMessages = [];
   const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', remaining_seconds: active ? 300 : 0, created_at: '2026-11-27T10:00:00Z' };
-  let history = [], messageNumber = 0;
-  const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })) });
+  let history = ai ? [{ id: 'c1', sender: 'client', body: 'Il va revenir ?', created_at: '2026-11-27T10:00:30Z' }, { id: 'l1', sender: 'laura', body: 'Coucou ma belle', created_at: '2026-11-27T10:00:40Z', ai: true }] : [], messageNumber = 0;
+  const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })), ...(admin && ai ? { ai_mode: aiDraft ? 'draft' : 'auto', ai_draft: aiDraft } : {}) });
   const context = {
     document: { body, getElementById: id => { assert.ok(elements[id], 'Missing element: ' + id); return elements[id]; }, createElement: () => new Element(), createDocumentFragment: () => new Element('#fragment'), addEventListener: (k,v) => { documentHandlers[k] = v; } },
     location: { search: embedded ? '?embed=1' : '', origin: 'https://example.test', pathname: '/chat', assign() {} },
@@ -30,7 +30,8 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
     fetch: async (url, options) => {
       calls.push({ url, options });
       let data;
-      if (url === '/api/chat/status') data = { enabled, available: enabled };
+      if (url === '/api/chat/status') data = { enabled, available: enabled, ai };
+      else if (loggedOut) return { ok: false, status: 401, json: async () => ({ error: 'Connectez-vous à votre compte pour écrire à Laura.', login: true }) };
       else if (url.endsWith('/presence')) data = { success: true };
       else if (url.endsWith('/rooms')) data = [{ ...room }];
       else if (url.endsWith('/messages')) {
@@ -80,6 +81,23 @@ async function run() {
   await embedded.flush();
   assert.equal(embedded.room.state, 'paused', 'Closing active chat pauses first');
   assert.ok(embedded.parentMessages.some(m => m.type === 'aura-chat-closed'));
-  console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, modal pause).');
+  const withAi = await fixture({ active: true, ai: true });
+  assert.equal(withAi.elements.aiNotice.hidden, false, 'Client is told replies may be AI-written');
+  const bubbles = withAi.elements.messages.children.filter(n => (n.className || '').startsWith('chat-bubble'));
+  assert.equal(bubbles[1].children[0].textContent, 'Laura · réponse IA', 'AI message is labelled');
+  assert.equal(bubbles[0].children[0].textContent, 'Vous');
+  const noAi = await fixture({ active: true });
+  assert.equal(noAi.elements.aiNotice.hidden, true, 'No AI notice when AI is off');
+  const draft = await fixture({ admin: true, active: true, ai: true, aiDraft: { client_message_id: 'c1', body: 'Brouillon IA', provider: 'mock' } });
+  assert.equal(draft.elements.aiPanel.hidden, false); assert.equal(draft.elements.aiDraft.textContent, 'Brouillon IA');
+  draft.elements.aiUse.onclick(); assert.equal(draft.elements.message.value, 'Brouillon IA', 'Laura can use the AI draft');
+  const guest = await fixture({ loggedOut: true });
+  assert.equal(guest.elements.loginGate.hidden, false, 'Logged-out visitor sees the login invitation');
+  assert.equal(guest.elements.newRoom.hidden, true, 'No conversation without an account');
+  assert.equal(guest.elements.error.hidden, true, 'Login invitation is not shown as an error');
+  const member = await fixture({});
+  assert.equal(member.elements.loginGate.hidden, true, 'Logged-in client does not see the login invitation');
+  console.log('Account gate: 2 scenarios passed (logged out, logged in).');
+  console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, modal pause) + 3 AI scenarios (notice, label, draft).');
 }
 module.exports = run();

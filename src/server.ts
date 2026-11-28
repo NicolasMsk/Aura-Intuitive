@@ -5,7 +5,8 @@
 
 import 'dotenv/config';
 import { installChat } from './chat';
-import { installAccount } from './account';
+import { installAccount, answerNoticeEmail } from './account';
+import { startAiWorker } from './ai';
 import express, { Request, Response, NextFunction } from 'express';
 import compression from 'compression';
 import path from 'path';
@@ -127,9 +128,21 @@ app.use(
 );
 
 const account = installAccount({ db: supabase, stripe, resend, appUrl: APP_URL, emailFrom: EMAIL_FROM, secure: isProduction });
+account.startRetentionJobs();
 app.use('/api/account', account.router);
 
 const liveChat = installChat(supabase, stripe, APP_URL, account);
+startAiWorker(supabase, {
+  // Détresse détectée dans le chat : l'IA se retire et Laura est prévenue immédiatement.
+  onDistress: async (room, message) => {
+    await resend.emails.send({
+      from: EMAIL_FROM,
+      to: 'lizarragasanchezsarah@outlook.fr',
+      subject: `🚨 Chat : message de détresse — ${room.name}`,
+      html: `<p>Un message de détresse a été détecté dans le chat de <strong>${room.name.replace(/[<>&]/g, '')}</strong>. L'IA a répondu avec le message de sécurité (3114) et s'est retirée de cette conversation.</p><p><em>${message.replace(/[<>&]/g, '')}</em></p><p><a href="${APP_URL}/chat-admin">Ouvrir la console du chat</a></p>`,
+    });
+  },
+});
 app.use('/api/chat', rateLimit({ windowMs: 60000, max: 150, standardHeaders: true, legacyHeaders: false }), liveChat.router);
 
 // Static assets with cache (images, CSS, JS: 30 days)
@@ -394,6 +407,9 @@ app.post('/api/submit', async (req: Request, res: Response): Promise<void> => {
         message,
         submitted_at: new Date().toISOString(),
         lang: normalizedLang,
+        // Achat depuis l'espace client : la consultation reste rattachée au compte.
+        ...(session.metadata?.flow === 'account' && session.metadata.user_id
+          ? { user_id: session.metadata.user_id, package_id: session.metadata.package_id ?? null } : {}),
       });
 
       if (insertError) {
@@ -686,10 +702,13 @@ app.post('/api/admin/respond', requireAdmin, async (req: Request, res: Response)
       to: c.email!,
       subject: isEN
         ? `🔮 Your Aura Intuitive guidance — ${serviceEN}`
-        : `🔮 Votre guidance Aura Intuitive — ${c.service}`,
+        : 'Laura vous a répondu ✦',
+      // FR : notification seule, la réponse se lit dans l'espace client (compte obligatoire).
       html: isEN
         ? buildResponseEmailEN(c, response)
-        : buildResponseEmail(c, response),
+        : answerNoticeEmail(c.name ?? '', c.service, (c as any).user_id
+          ? `${APP_URL}/compte?reponse=${c.id}`
+          : `${APP_URL}/compte?reclamer=${account.claimToken(c.email || c.customer_email || '')}&reponse=${c.id}`),
     });
     emailSent = true;
     resendEmailId = emailResult.data?.id || null;

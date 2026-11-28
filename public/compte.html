@@ -4,121 +4,134 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
-  <title>Mon compte · Aura Intuitive</title>
+  <meta name="theme-color" content="#0e060a">
+  <title>Mon espace · Aura Intuitive</title>
   <link rel="icon" href="/favicon_io/favicon-32x32.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;1,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/compte.css">
 </head>
 <body>
   <div class="wrap">
     <header class="top">
-      <a class="brand" href="/">✦ Aura Intuitive</a>
+      <a class="brand" href="/"><img src="/favicon_io/favicon-32x32.png" alt="" width="26" height="26">Aura Intuitive</a>
       <nav aria-label="Navigation">
-        <a href="/" class="hide-sm">Accueil</a>
         <a href="/#services" class="hide-sm">Consultations</a>
-        <a href="/chat">Chat avec Laura</a>
+        <a href="/blog" class="hide-sm">Blog</a>
+        <a href="/chat" class="nav-chat">Chat avec Laura</a>
       </nav>
     </header>
 
-    <div id="loading" class="spinner">Chargement de votre espace…</div>
-    <div id="flash" class="alert" role="status" hidden></div>
+    <div id="flash" class="flash" role="status" hidden></div>
+    <div id="loading" class="loading">Ouverture de votre espace…</div>
 
-    <!-- ── Non connecté ── -->
+    <!-- Visiteur -->
     <section id="auth" class="auth" hidden>
-      <div class="auth-pitch">
-        <span class="eyebrow">VOTRE ESPACE PERSONNEL</span>
-        <h1>Retrouvez vos guidances au même endroit.</h1>
-        <p>Créez votre compte en quelques secondes : votre solde de minutes, vos consultations et vos paiements, toujours accessibles.</p>
-        <ul class="perks">
-          <li><span>✦</span>Achetez des minutes de chat et utilisez-les quand vous voulez</li>
-          <li><span>✦</span>Commandez une Réponse Oui / Non ou une Consultation Ressenti</li>
-          <li><span>✦</span>Relisez les réponses de Laura et vos échanges</li>
+      <div class="auth-intro">
+        <h1>Vos guidances, gardées au même endroit.</h1>
+        <p class="lede">Retrouvez chaque réponse de Laura, votre temps de chat et vos paiements. L’inscription prend trente secondes, sans vérification à attendre.</p>
+        <ul class="auth-promise">
+          <li><span><strong>Relisez ses réponses</strong> quand vous en avez besoin, même des mois plus tard.</span></li>
+          <li><span><strong>Gardez votre temps de chat</strong> : les minutes non utilisées restent sur votre compte.</span></li>
+          <li><span><strong>Profitez du tarif fidélité</strong> : votre deuxième Consultation Ressenti est à 5 €.</span></li>
         </ul>
       </div>
-      <div class="card">
-        <div class="tabs" role="tablist">
-          <button type="button" role="tab" id="tabLogin" aria-selected="true" aria-controls="loginForm">Connexion</button>
-          <button type="button" role="tab" id="tabRegister" aria-selected="false" aria-controls="registerForm">Créer un compte</button>
+
+      <div class="panel">
+        <p id="authContext" class="auth-context" hidden></p>
+        <div class="switch" role="tablist" aria-label="Connexion ou inscription">
+          <button type="button" role="tab" id="tabLogin" aria-selected="true" aria-controls="loginForm">J’ai un compte</button>
+          <button type="button" role="tab" id="tabRegister" aria-selected="false" aria-controls="registerForm">Créer mon espace</button>
         </div>
-        <div id="authError" class="alert alert-error" role="alert" hidden></div>
+        <p id="authError" class="form-error" role="alert" hidden></p>
 
         <form id="loginForm" novalidate>
-          <label>E-mail<input name="email" type="email" autocomplete="email" required></label>
+          <label>Adresse e-mail<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
           <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
-          <button class="btn btn-primary" type="submit">Se connecter</button>
-          <div class="form-foot"><button type="button" class="link" id="showForgot">Mot de passe oublié ?</button></div>
+          <button class="btn btn-wine" type="submit">Me connecter</button>
+          <div class="row"><button type="button" class="link" id="showForgot">Mot de passe oublié ?</button></div>
         </form>
 
         <form id="registerForm" novalidate hidden>
-          <label>Prénom<input name="name" autocomplete="given-name" maxlength="80" required></label>
-          <label>E-mail<input name="email" type="email" autocomplete="email" required></label>
-          <label>Mot de passe<input name="password" type="password" autocomplete="new-password" minlength="8" required><span class="hint">8 caractères minimum.</span></label>
-          <button class="btn btn-primary" type="submit">Créer mon compte</button>
-          <p class="hint">En créant un compte, vous acceptez nos <a href="/mentions-legales">mentions légales</a>.</p>
+          <label>Votre prénom<input name="name" autocomplete="given-name" maxlength="80" required></label>
+          <label>Adresse e-mail<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+          <label>Mot de passe<input name="password" type="password" autocomplete="new-password" minlength="8" required><span class="hint">Au moins 8 caractères.</span></label>
+          <label class="check"><input name="marketing_opt_in" type="checkbox" value="1"><span>Recevoir des nouvelles de Laura et les offres fidélité par e-mail. Désinscription en un clic.</span></label>
+          <button class="btn btn-wine" type="submit">Créer mon espace</button>
+          <p class="hint">En créant votre espace, vous acceptez nos <a href="/mentions-legales">mentions légales</a>.</p>
         </form>
 
         <form id="forgotForm" novalidate hidden>
-          <p class="hint" style="margin:0">Indiquez l’adresse de votre compte : nous vous enverrons un lien pour choisir un nouveau mot de passe.</p>
-          <label>E-mail<input name="email" type="email" autocomplete="email" required></label>
-          <button class="btn btn-primary" type="submit">Recevoir le lien</button>
-          <div class="form-foot"><button type="button" class="link" id="backToLogin">← Retour à la connexion</button></div>
+          <p class="hint">Indiquez l’adresse de votre compte. Vous recevrez un lien pour choisir un nouveau mot de passe, valable une heure.</p>
+          <label>Adresse e-mail<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+          <button class="btn btn-wine" type="submit">Recevoir le lien</button>
+          <div class="row"><button type="button" class="link" id="backToLogin">Revenir à la connexion</button></div>
         </form>
       </div>
     </section>
 
-    <!-- ── Connecté ── -->
-    <section id="dashboard" hidden>
-      <div class="hello">
-        <div><h1 id="hello">Bonjour</h1><p>Votre espace personnel Aura Intuitive</p></div>
-        <button id="logout" class="btn btn-ghost" type="button">Se déconnecter</button>
+    <!-- Client connecté -->
+    <main id="dashboard" hidden>
+      <div class="greeting">
+        <h1 id="greeting">Bonjour</h1>
+        <p id="memberSince"></p>
       </div>
 
-      <div class="grid">
-        <div class="card balance">
-          <div class="label">SOLDE DE MINUTES</div>
-          <div class="value" id="balance">0 <small>min</small></div>
-          <p>Décompté à la seconde, uniquement pendant l’échange avec Laura.</p>
-          <a class="btn btn-gold" href="/chat">Démarrer un chat</a>
-        </div>
+      <section id="letter" class="letter" aria-live="polite"></section>
 
-        <div class="card">
-          <div class="section-title"><h2>Ajouter des minutes</h2><span>1 € / minute · sans abonnement</span></div>
-          <div class="offers" id="minuteOffers"></div>
-          <div class="section-title block"><h2>Consultation par e-mail</h2><span>Réponse personnelle de Laura</span></div>
-          <div class="offers offers-oneshot" id="oneShotOffers"></div>
-        </div>
+      <div class="columns">
+        <section class="sheet" aria-labelledby="timeTitle">
+          <h2 id="timeTitle">Votre temps avec Laura</h2>
+          <p class="sub">Chat privé, décompté à la seconde uniquement pendant l’échange.</p>
+          <div class="time"><strong id="balanceMin">0</strong><span id="balanceRest">min disponibles</span></div>
+          <div class="time-actions"><a id="startChat" class="btn btn-gold" href="/chat">Ouvrir le chat</a></div>
+          <ul class="menu" id="minuteOffers" aria-label="Ajouter du temps"></ul>
+        </section>
+
+        <section class="sheet" aria-labelledby="mailTitle">
+          <h2 id="mailTitle">Une question par e-mail</h2>
+          <p class="sub">Laura vous répond personnellement, par écrit.</p>
+          <ul class="menu" id="oneShotOffers" aria-label="Consultations par e-mail"></ul>
+        </section>
       </div>
 
-      <div class="card block">
-        <div class="section-title"><h2>Historique</h2></div>
-        <div class="history-tabs" role="tablist">
-          <button type="button" role="tab" data-tab="consultations" aria-selected="true">Consultations</button>
-          <button type="button" role="tab" data-tab="sessions" aria-selected="false">Séances de chat</button>
-          <button type="button" role="tab" data-tab="payments" aria-selected="false">Paiements</button>
+      <section class="sheet journal" aria-labelledby="journalTitle">
+        <div class="journal-head">
+          <h2 id="journalTitle">Votre journal</h2>
+          <div class="filters" role="group" aria-label="Filtrer le journal">
+            <button type="button" data-filter="all" aria-pressed="true">Tout</button>
+            <button type="button" data-filter="consultation" aria-pressed="false">Consultations</button>
+            <button type="button" data-filter="chat" aria-pressed="false">Chats</button>
+            <button type="button" data-filter="payment" aria-pressed="false">Paiements</button>
+          </div>
         </div>
-        <div id="history" class="list"></div>
-      </div>
+        <ul id="entries" class="entries"></ul>
+        <p class="claim">Vous avez consulté Laura avant de créer votre espace ? <button type="button" class="link" id="claimBtn">Retrouver mes anciennes consultations</button></p>
+      </section>
 
-      <div class="card block">
-        <div class="section-title"><h2>Profil</h2><span id="memberSince"></span></div>
-        <div class="profile">
+      <section class="sheet prefs" aria-labelledby="prefsTitle">
+        <div class="row"><h2 id="prefsTitle">Vos préférences</h2><button id="logout" class="btn btn-quiet" type="button">Me déconnecter</button></div>
+        <div class="prefs-grid">
           <form id="profileForm">
-            <label>Prénom<input name="name" maxlength="80" required></label>
-            <label>E-mail<input name="email" type="email" disabled></label>
-            <button class="btn btn-ghost" type="submit">Enregistrer</button>
+            <label>Prénom<input name="name" maxlength="80" autocomplete="given-name" required></label>
+            <label>Adresse e-mail<input name="email" type="email" disabled></label>
+            <label class="check"><input name="marketing_opt_in" type="checkbox"><span>Recevoir des nouvelles de Laura et les offres fidélité par e-mail.</span></label>
+            <div><button class="btn btn-quiet" type="submit">Enregistrer</button></div>
           </form>
-          <form id="passwordForm">
-            <label>Mot de passe actuel<input name="current" type="password" autocomplete="current-password" required></label>
-            <label>Nouveau mot de passe<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
-            <button class="btn btn-ghost" type="submit">Changer le mot de passe</button>
-          </form>
+          <details>
+            <summary>Changer mon mot de passe</summary>
+            <form id="passwordForm">
+              <label>Mot de passe actuel<input name="current" type="password" autocomplete="current-password" required></label>
+              <label>Nouveau mot de passe<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+              <div><button class="btn btn-quiet" type="submit">Changer le mot de passe</button></div>
+            </form>
+          </details>
         </div>
-      </div>
-    </section>
+      </section>
+    </main>
 
-    <footer class="foot"><span>Paiements sécurisés par Stripe</span><span><a href="/mentions-legales">Mentions légales</a></span></footer>
+    <footer class="foot"><span>Paiements sécurisés par Stripe. Aucun abonnement.</span><a href="/mentions-legales">Mentions légales</a></footer>
   </div>
   <script src="/compte.js" defer></script>
 </body>
