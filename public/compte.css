@@ -165,3 +165,13 @@ input:disabled{opacity:.6}
   .entry details,.entry .act{grid-column:1/-1}
   .time strong{font-size:2.6rem}
 }
+
+/* Contexte d'arrivée (achat ou réponse à lire), conversations, rattachement */
+.auth-context{margin:0 0 16px;padding:12px 14px;border-radius:12px;background:rgba(212,167,106,.1);box-shadow:inset 0 0 0 1px rgba(212,167,106,.35);font-size:.93rem;line-height:1.5}
+.entry.focus{box-shadow:inset 3px 0 0 var(--gold);padding-left:14px}
+.transcript{margin-top:10px;display:grid;gap:8px;max-height:460px;overflow:auto;padding-right:4px}
+.transcript .line{padding:10px 14px;border-radius:14px;background:rgba(0,0,0,.25);white-space:pre-wrap;font-size:.95rem;max-width:88%}
+.transcript .line.client{justify-self:end;background:rgba(123,45,63,.45)}
+.transcript .who{display:block;font-size:.78rem;font-weight:600;color:var(--gold-soft);margin-bottom:3px}
+.transcript .who time{font-weight:400;color:var(--mist);margin-left:6px}
+.claim{margin-top:16px;padding-top:14px;border-top:1px solid var(--faint);font-size:.9rem;color:var(--mist)}

@@ -257,6 +257,7 @@
         </button>
         <ul class="nav-links" id="navLinks">
             <li><a href="#services">Consultations</a></li>
+            <li><a href="#chat-direct">Chat en direct</a></li>
             <li><a href="/blog">Blog</a></li>
             <li><a href="#tiktok">TikTok</a></li>
             <li><a href="#dons">Soutenir</a></li>
@@ -275,22 +276,30 @@
             Chaque âme porte en elle des réponses — ensemble, nous les révélons.
         </p>
         <div class="hero-cards">
-            <a href="https://buy.stripe.com/3cI00i0Z2cyC4aL7wo4gg08" target="_blank" rel="noopener" class="hero-card">
+            <a href="/compte?offre=oneshot_ouinon" class="hero-card">
                 <div class="hero-card-badge hero-card-badge--muted">Dès 1€</div>
                 <div class="hero-card-price">1<span class="hero-card-currency">€</span></div>
                 <div class="hero-card-name">Réponse Oui / Non</div>
                 <div class="hero-card-hook">Une question vous ronge ?<br>Obtenez votre réponse.</div>
                 <span class="hero-card-btn">Tester maintenant →</span>
             </a>
-            <a href="https://buy.stripe.com/5kQ00ibDGfKOaz93g84gg07" target="_blank" rel="noopener" class="hero-card hero-card--featured">
+            <a href="/compte?offre=oneshot_ressenti" class="hero-card hero-card--featured">
                 <div class="hero-card-badge">✦ Populaire</div>
                 <div class="hero-card-price">10<span class="hero-card-currency">€</span></div>
                 <div class="hero-card-name">Consultation Ressenti</div>
                 <div class="hero-card-hook">Guidance complète, ressentis<br>profonds &amp; datation.</div>
                 <span class="hero-card-btn hero-card-btn--gold">Recevoir ma guidance →</span>
             </a>
+            <a href="#chat-direct" class="hero-card">
+                <div class="hero-card-badge">Nouveau · en direct</div>
+                <div class="hero-card-price">0,60<span class="hero-card-currency">€</span></div>
+                <div class="hero-card-name">Chat avec Laura</div>
+                <div class="hero-card-hook">Écrivez-lui en temps réel,<br>dès 0,60 € la minute.</div>
+                <span class="hero-card-btn">Voir les packs →</span>
+            </a>
         </div>
         <p class="hero-microcopy">Sans abonnement &nbsp;·&nbsp; Réponse sous 24h &nbsp;·&nbsp; Paiement sécurisé 🔒</p>
+        <p class="hero-account">Vos réponses et vos conversations sont gardées dans votre espace. <a href="/compte?inscription">Créer mon compte</a> · <a href="/compte">Me connecter</a></p>
     </section>
 
     <!-- À propos -->
@@ -382,7 +391,7 @@
             <div class="section-label">✦ Mes services</div>
             <h2 class="section-title">Consultations de voyance en ligne</h2>
             <div class="section-sep"><div class="line"></div><span class="diamond">◆</span><div class="line"></div></div>
-            <p class="section-desc">Choisissez la guidance qui vous correspond. Après votre paiement, vous pourrez m'écrire votre question en détail.</p>
+            <p class="section-desc">Choisissez la guidance qui vous correspond. Après votre paiement, vous m'écrivez votre question en détail ; ma réponse vous attend dans votre espace personnel.</p>
         </div>
 
         <div class="pricing-cards">
@@ -407,7 +416,7 @@
                     <span class="amount">10</span><span class="currency">€</span>
                 </div>
                 <p class="card-price-note">par consultation</p>
-                <a href="https://buy.stripe.com/5kQ00ibDGfKOaz93g84gg07" target="_blank" rel="noopener" class="btn btn-gold">
+                <a href="/compte?offre=oneshot_ressenti" class="btn btn-gold">
                     Payer & Réserver ✦
                 </a>
             </div>
@@ -430,11 +439,43 @@
                     <span class="amount">1</span><span class="currency">€</span>
                 </div>
                 <p class="card-price-note">par question</p>
-                <a href="https://buy.stripe.com/3cI00i0Z2cyC4aL7wo4gg08" target="_blank" rel="noopener" class="btn btn-wine">
+                <a href="/compte?offre=oneshot_ouinon" class="btn btn-wine">
                     Payer & Poser ma question ✦
                 </a>
             </div>
         </div>
+    </section>
+
+    <!-- Chat en direct -->
+    <section class="section pricing-section chat-section" id="chat-direct">
+        <div class="section-header reveal">
+            <div class="section-label">✦ Nouveau</div>
+            <h2 class="section-title">Le chat en direct avec Laura</h2>
+            <div class="section-sep"><div class="line"></div><span class="diamond">◆</span><div class="line"></div></div>
+            <p class="section-desc">Un échange privé, en temps réel. Vous achetez un pack de minutes, le temps n'est décompté qu'à la seconde pendant la conversation, et les minutes non utilisées restent sur votre compte.</p>
+        </div>
+        <ul class="chat-packs reveal">
+            <li class="chat-pack">
+                <span class="chat-pack-min">5 minutes</span>
+                <span class="chat-pack-price">4 €</span>
+                <span class="chat-pack-rate">0,80 € la minute</span>
+                <a href="/compte?offre=minutes_5" class="btn btn-wine">Choisir 5 minutes</a>
+            </li>
+            <li class="chat-pack">
+                <span class="chat-pack-min">10 minutes</span>
+                <span class="chat-pack-price">7 €</span>
+                <span class="chat-pack-rate">0,70 € la minute</span>
+                <a href="/compte?offre=minutes_10" class="btn btn-wine">Choisir 10 minutes</a>
+            </li>
+            <li class="chat-pack chat-pack--best">
+                <span class="card-badge">Le plus avantageux</span>
+                <span class="chat-pack-min">20 minutes</span>
+                <span class="chat-pack-price">12 €</span>
+                <span class="chat-pack-rate">0,60 € la minute</span>
+                <a href="/compte?offre=minutes_20" class="btn btn-gold">Choisir 20 minutes</a>
+            </li>
+        </ul>
+        <p class="chat-packs-note reveal">Le chat se fait depuis votre espace client. <a href="/compte?inscription">Créez-le en 30 secondes</a> ou <a href="/compte">connectez-vous</a>. Le temps d'attente n'est jamais décompté.</p>
     </section>
 
     <!-- FAQ -->

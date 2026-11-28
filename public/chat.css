@@ -8,3 +8,4 @@
 .ai-panel-head button{margin-left:auto}
 .ai-draft{margin:0;white-space:pre-wrap;font-size:.92rem;line-height:1.5;opacity:.92}
 .ai-panel .secondary-button{justify-self:start}
+.login-gate{margin:8px 0 6px;padding:18px 20px;border:1px solid #e2bc8745;border-radius:14px;background:#e2bc870a;max-width:420px}.login-gate p{color:var(--text)!important;font-size:.9375rem;margin:0 0 14px}.login-gate-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.login-gate-actions a{display:inline-flex;align-items:center;text-decoration:none}.credit-purchase select{width:250px}@media(max-width:760px){.credit-purchase select{width:auto}}

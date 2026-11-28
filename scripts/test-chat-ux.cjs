@@ -13,7 +13,7 @@ class Element {
   focus() { this.focused = true; }
   requestSubmit() { this.onsubmit({ preventDefault() {} }); }
 }
-async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false, ai = false, aiDraft = null } = {}) {
+async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false, ai = false, aiDraft = null, loggedOut = false } = {}) {
   const html = fs.readFileSync(admin ? 'public/chat-admin.html' : 'public/chat.html', 'utf8');
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element(m[1])]));
   for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
@@ -31,6 +31,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
       calls.push({ url, options });
       let data;
       if (url === '/api/chat/status') data = { enabled, available: enabled, ai };
+      else if (loggedOut) return { ok: false, status: 401, json: async () => ({ error: 'Connectez-vous à votre compte pour écrire à Laura.', login: true }) };
       else if (url.endsWith('/presence')) data = { success: true };
       else if (url.endsWith('/rooms')) data = [{ ...room }];
       else if (url.endsWith('/messages')) {
@@ -90,6 +91,13 @@ async function run() {
   const draft = await fixture({ admin: true, active: true, ai: true, aiDraft: { client_message_id: 'c1', body: 'Brouillon IA', provider: 'mock' } });
   assert.equal(draft.elements.aiPanel.hidden, false); assert.equal(draft.elements.aiDraft.textContent, 'Brouillon IA');
   draft.elements.aiUse.onclick(); assert.equal(draft.elements.message.value, 'Brouillon IA', 'Laura can use the AI draft');
+  const guest = await fixture({ loggedOut: true });
+  assert.equal(guest.elements.loginGate.hidden, false, 'Logged-out visitor sees the login invitation');
+  assert.equal(guest.elements.newRoom.hidden, true, 'No conversation without an account');
+  assert.equal(guest.elements.error.hidden, true, 'Login invitation is not shown as an error');
+  const member = await fixture({});
+  assert.equal(member.elements.loginGate.hidden, true, 'Logged-in client does not see the login invitation');
+  console.log('Account gate: 2 scenarios passed (logged out, logged in).');
   console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, modal pause) + 3 AI scenarios (notice, label, draft).');
 }
 module.exports = run();

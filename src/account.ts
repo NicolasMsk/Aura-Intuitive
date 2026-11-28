@@ -83,6 +83,15 @@ function emailLayout(title: string, body: string, cta?: { label: string; url: st
 </table></td></tr></table></body></html>`;
 }
 
+/** E-mail « Laura vous a répondu » : notification seule, la réponse se lit dans l'espace client. */
+export function answerNoticeEmail(name: string, service: string, url: string): string {
+  return emailLayout('Laura vous a répondu ✦',
+    `<p>Bonjour ${esc(name || '')},</p>
+     <p>Laura a répondu à votre <strong>${esc(service)}</strong>. Sa guidance vous attend dans votre espace personnel, où elle restera disponible pour la relire quand vous le souhaitez.</p>
+     <p style="color:#8a7178;font-size:13px">Par discrétion, la réponse n'est pas recopiée dans cet e-mail. Si vous n'avez pas encore d'espace, vous pourrez le créer en quelques secondes avec cette adresse.</p>`,
+    { label: 'Lire ma réponse', url });
+}
+
 /** Ajoute à l'e-mail de réponse de Laura un lien vers l'espace client. */
 export function withAccountInvite(html: string, hasAccount: boolean, appUrl: string): string {
   const text = hasAccount
@@ -148,6 +157,41 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   async function isReturning(userId: string): Promise<boolean> {
     const { count } = await db.from('consultations').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('status', 'answered');
     return (count ?? 0) > 0;
+  }
+
+  /* ── Rattachement des consultations passées sans compte ──
+     Le lien est envoyé à l'adresse concernée : l'ouvrir prouve qu'on la possède.
+     Format : base64url(email).expiration.signature */
+  function claimToken(email: string, days = 90): string {
+    const e = Buffer.from(email.trim().toLowerCase()).toString('base64url');
+    const exp = Date.now() + days * 86400000;
+    return `${e}.${exp}.${sign(`claim.${e}.${exp}`).slice(0, 40)}`;
+  }
+  function readClaimToken(token: string): string | null {
+    const [e, exp, sig] = token.split('.');
+    if (!e || !exp || !sig || !/^\d+$/.test(exp) || Number(exp) < Date.now()) return null;
+    const expected = sign(`claim.${e}.${exp}`).slice(0, 40);
+    if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    const email = Buffer.from(e, 'base64url').toString('utf8');
+    return EMAIL_RE.test(email) ? email : null;
+  }
+  // Correspondance exacte, insensible à la casse : on échappe les jokers de ILIKE.
+  const likeExact = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
+  async function claimConsultations(userId: string, email: string): Promise<number> {
+    let total = 0;
+    for (const col of ['email', 'customer_email']) {
+      const rows = ok(await db.from('consultations').update({ user_id: userId }).is('user_id', null).ilike(col, likeExact(email)).select('id')) as any[];
+      total += rows?.length ?? 0;
+    }
+    return total;
+  }
+  async function unclaimedCount(email: string): Promise<number> {
+    let total = 0;
+    for (const col of ['email', 'customer_email']) {
+      const { count } = await db.from('consultations').select('id', { count: 'exact', head: true }).is('user_id', null).ilike(col, likeExact(email));
+      total += count ?? 0;
+    }
+    return total;
   }
 
   async function sendMail(to: string, subject: string, html: string): Promise<void> {
@@ -295,6 +339,43 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     res.json({ success: true });
   }));
 
+  /* ── Retrouver ses consultations passées sans compte ── */
+  router.post('/claim-request', limiter(3, 60), wrap(async (req, res) => {
+    const user = await requireUser(req, res); if (!user) return;
+    // Réponse identique dans tous les cas : on ne révèle pas si l'adresse a un historique.
+    if (await unclaimedCount(user.email)) {
+      await sendMail(user.email, 'Retrouvez vos consultations ✦', emailLayout('Vos consultations passées',
+        `<p>Bonjour ${esc(user.name)},</p><p>Confirmez que cette adresse est bien la vôtre : vos consultations passées avec Laura seront ajoutées à votre espace, avec ses réponses.</p>
+         <p style="color:#8a7178;font-size:13px">Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.</p>`,
+        { label: 'Ajouter mes consultations', url: `${appUrl}/compte?reclamer=${claimToken(user.email, 7)}` }));
+    }
+    res.json({ success: true, message: 'Si des consultations existent pour votre adresse, un e-mail de confirmation vient de partir.' });
+  }));
+
+  router.post('/claim', limiter(20), wrap(async (req, res) => {
+    const user = await requireUser(req, res); if (!user) return;
+    const email = readClaimToken(String(req.body.token ?? ''));
+    if (!email) { res.status(400).json({ error: 'Ce lien a expiré. Demandez-en un nouveau depuis votre espace.' }); return; }
+    res.json({ claimed: await claimConsultations(user.id, email) });
+  }));
+
+  /** Adresse contenue dans un lien de rattachement valide (pour pré-remplir l'inscription). */
+  router.get('/claim-email', wrap(async (req, res) => {
+    res.json({ email: readClaimToken(String(req.query.token ?? '')) });
+  }));
+
+  /* ── Conversation de chat (lecture seule, depuis le journal) ── */
+  router.get('/chats/:id', wrap(async (req, res) => {
+    const user = await requireUser(req, res); if (!user) return;
+    const id = String(req.params.id);
+    if (!/^[0-9a-f-]{36}$/i.test(id)) { res.status(400).json({ error: 'Conversation introuvable.' }); return; }
+    const room = ok(await db.from('chat_rooms').select('id').eq('id', id).eq('user_id', user.id).maybeSingle());
+    if (!room) { res.status(404).json({ error: 'Conversation introuvable.' }); return; }
+    const messages = ok(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id', id)
+      .order('created_at', { ascending: true }).order('id', { ascending: true }).limit(2000));
+    res.json({ messages });
+  }));
+
   /* ── Achat (Stripe Checkout) ── */
   async function createCheckout(user: AccountUser, packageId: string, opts: { roomId?: string; successUrl?: string } = {}): Promise<string> {
     const pk = ok(await db.from('packages').select('*').eq('id', packageId).eq('active', true).maybeSingle()) as any;
@@ -380,8 +461,8 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
          <tr><td style="padding:6px 0;color:#8a7178">Durée décomptée</td><td style="text-align:right">${formatDuration(room.segment_seconds)}</td></tr>
          <tr><td style="padding:6px 0;color:#8a7178">Solde restant</td><td style="text-align:right"><strong>${formatDuration(user.balance_seconds)}</strong></td></tr>
        </table>
-       <p>L'intégralité de l'échange reste consultable et téléchargeable depuis votre espace.</p>`,
-      { label: 'Revoir la conversation', url: `${appUrl}/chat` }));
+       <p>L'intégralité de l'échange reste consultable dans votre espace, rubrique « Votre journal ».</p>`,
+      { label: 'Revoir la conversation', url: `${appUrl}/compte?chat=${room.id}` }));
   }
 
   /* ── Désinscription en un clic (lien dans chaque e-mail de relance) ── */
@@ -423,7 +504,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     res.status(500).json({ error: 'Une erreur est survenue. Réessayez dans un instant.' });
   });
 
-  return { router, currentUser, fulfill, createCheckout, chatSessionEnded, startRetentionJobs };
+  return { router, currentUser, fulfill, createCheckout, chatSessionEnded, startRetentionJobs, claimToken };
 }
 
 export type AccountModule = ReturnType<typeof installAccount>;

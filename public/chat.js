@@ -15,7 +15,7 @@
       headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(12000) });
     const data = await response.json();
-    if (!response.ok) throw new Error(response.status === 401 && admin ? 'Connectez-vous à l’administration avant d’ouvrir cet espace.' : data.error || 'Connexion impossible. Réessayez dans un instant.');
+    if (!response.ok) { const err = new Error(response.status === 401 && admin ? 'Connectez-vous à l’administration avant d’ouvrir cet espace.' : data.error || 'Connexion impossible. Réessayez dans un instant.'); err.login = data.login === true; throw err; }
     return data;
   }
   function showError(e) { $('error').textContent = e.message || String(e); $('error').hidden = false; }
@@ -152,10 +152,12 @@
       $('presenceDot').classList.toggle('online', online);
       $('status').textContent = !status.enabled ? 'Le chat ouvrira prochainement.' : online ? 'Laura est disponible' : admin ? 'Vous êtes indisponible' : 'Laura est absente pour le moment. Votre historique reste accessible.';
       if (!status.enabled) { if (current) updateControls(); return; }
-      if (!admin) $('newRoom').hidden = !online;
+      if (!admin) { $('newRoom').hidden = !online; $('loginGate').hidden = true; }
       await rooms();
       if (selected) { const id = selected, version = selectedVersion; const data = await api(base + '/' + id); if (version === selectedVersion && id === selected) render(data); }
     } catch (e) {
+      // Compte obligatoire : sans connexion, on invite à se connecter au lieu d’afficher une erreur.
+      if (e.login && !admin) { $('loginGate').hidden = false; $('newRoom').hidden = true; $('status').textContent = online ? 'Laura est disponible. Connectez-vous pour lui écrire.' : 'Connectez-vous pour retrouver vos conversations.'; return; }
       connected = false; $('presenceDot').classList.remove('online');
       $('status').textContent = 'Connexion interrompue · Nouvelle tentative automatique';
       if (current) updateControls();

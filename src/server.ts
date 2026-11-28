@@ -5,7 +5,7 @@
 
 import 'dotenv/config';
 import { installChat } from './chat';
-import { installAccount, withAccountInvite } from './account';
+import { installAccount, answerNoticeEmail } from './account';
 import { startAiWorker } from './ai';
 import express, { Request, Response, NextFunction } from 'express';
 import compression from 'compression';
@@ -407,6 +407,9 @@ app.post('/api/submit', async (req: Request, res: Response): Promise<void> => {
         message,
         submitted_at: new Date().toISOString(),
         lang: normalizedLang,
+        // Achat depuis l'espace client : la consultation reste rattachée au compte.
+        ...(session.metadata?.flow === 'account' && session.metadata.user_id
+          ? { user_id: session.metadata.user_id, package_id: session.metadata.package_id ?? null } : {}),
       });
 
       if (insertError) {
@@ -699,10 +702,13 @@ app.post('/api/admin/respond', requireAdmin, async (req: Request, res: Response)
       to: c.email!,
       subject: isEN
         ? `🔮 Your Aura Intuitive guidance — ${serviceEN}`
-        : `🔮 Votre guidance Aura Intuitive — ${c.service}`,
+        : 'Laura vous a répondu ✦',
+      // FR : notification seule, la réponse se lit dans l'espace client (compte obligatoire).
       html: isEN
         ? buildResponseEmailEN(c, response)
-        : withAccountInvite(buildResponseEmail(c, response), !!(c as any).user_id, APP_URL),
+        : answerNoticeEmail(c.name ?? '', c.service, (c as any).user_id
+          ? `${APP_URL}/compte?reponse=${c.id}`
+          : `${APP_URL}/compte?reclamer=${account.claimToken(c.email || c.customer_email || '')}&reponse=${c.id}`),
     });
     emailSent = true;
     resendEmailId = emailResult.data?.id || null;

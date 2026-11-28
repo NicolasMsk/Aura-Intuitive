@@ -7,6 +7,7 @@
   const euros = (cents) => (cents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: cents % 100 ? 2 : 0 });
   const longDate = (iso) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
   const shortDate = (iso) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: '2-digit' });
+  const perMinute = (p) => (p.price_cents / p.minutes / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
   const duration = (sec) => { sec = Math.abs(sec); const m = Math.floor(sec / 60), s = sec % 60; return s ? `${m} min ${String(s).padStart(2, '0')}` : `${m} min`; };
 
   async function api(path, body) {
@@ -50,10 +51,10 @@
   $('#backToLogin').addEventListener('click', () => showForm('login'));
 
   $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
-    try { await api('/login', v); await load(); } catch (err) { authError(err.message); }
+    try { await api('/login', v); await load(); await resumeIntent(); } catch (err) { authError(err.message); }
   }); });
   $('#registerForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
-    try { await api('/register', v); await load(); flash('Votre espace est créé. Un e-mail de bienvenue vient de partir.'); }
+    try { await api('/register', v); await load(); flash('Votre espace est créé. Un e-mail de bienvenue vient de partir.'); await resumeIntent(); }
     catch (err) { authError(err.message); }
   }); });
   $('#forgotForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
@@ -108,7 +109,7 @@
   function renderOffers() {
     const p = state.data.packages;
     $('#minuteOffers').innerHTML = p.filter((x) => x.kind === 'minutes').map((x) => `
-      <li><button type="button" data-package="${esc(x.id)}"><span class="name">Ajouter ${x.minutes} minutes</span><span class="price">${euros(x.price_cents)}</span></button></li>`).join('');
+      <li><button type="button" data-package="${esc(x.id)}"><span class="name">Ajouter ${x.minutes} minutes</span><span class="price">${euros(x.price_cents)}</span><span class="desc">soit ${perMinute(x)} la minute</span></button></li>`).join('');
     const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
     $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {
       const featured = x.id === 'oneshot_ressenti_fidelite';
@@ -127,18 +128,19 @@
     names.oneshot_ressenti = names.oneshot_ressenti || 'Consultation Ressenti';
     names.oneshot_ressenti_fidelite = 'Consultation Ressenti (fidélité)';
     const items = [
-      ...d.consultations.map((c) => ({ type: 'consultation', at: c.created_at, html: `
+      ...d.consultations.map((c) => ({ type: 'consultation', id: 'c-' + c.id, at: c.created_at, html: `
         <time datetime="${esc(c.created_at)}">${shortDate(c.created_at)}</time>
         <div><div class="what">${esc(c.service)}<span class="status ${esc(c.status)}">${statusLabel[c.status] || esc(c.status)}</span></div></div>
         <div class="value">${euros(Math.round(Number(c.amount) * 100))}</div>
         ${c.form_url ? `<div class="act"><a href="${esc(c.form_url)}">Écrire ma question</a></div>` : ''}
         ${c.message || c.response ? `<details${c.response ? '' : ' open'}><summary>${c.response ? 'Relire la question et la réponse' : 'Ma question'}</summary>
           ${c.message ? `<div class="quote plain">${esc(c.message)}</div>` : ''}${c.response ? `<div class="quote">${esc(c.response)}</div>` : ''}</details>` : ''}` })),
-      ...d.chat_sessions.map((s) => ({ type: 'chat', at: s.created_at, html: `
+      ...d.chat_sessions.map((s) => ({ type: 'chat', id: 'chat-' + s.id, at: s.created_at, html: `
         <time datetime="${esc(s.created_at)}">${shortDate(s.created_at)}</time>
         <div><div class="what">Chat avec Laura</div><div class="detail">${s.state === 'active' ? 'En cours' : s.used_seconds ? 'Échange terminé' : 'Pas encore commencé'}</div></div>
         <div class="value minus">${duration(s.used_seconds)}</div>
-        <div class="act"><a href="/chat">Revoir la conversation</a></div>` })),
+        ${s.state === 'active' ? '<div class="act"><a href="/chat">Reprendre la conversation</a></div>' : ''}
+        <details data-chat="${esc(s.id)}"><summary>Relire la conversation</summary><div class="transcript"><p class="detail">Chargement…</p></div></details>` })),
       // Dans « Tout », l'achat d'une consultation est déjà représenté par la consultation elle-même.
       ...d.transactions.filter((t) => t.kind === 'purchase' && (state.filter === 'payment' || !String(t.package_id).startsWith('oneshot'))).map((t) => ({ type: 'payment', at: t.created_at, html: `
         <time datetime="${esc(t.created_at)}">${shortDate(t.created_at)}</time>
@@ -153,7 +155,7 @@
       payment: 'Aucun paiement pour l’instant.',
     };
     $('#entries').innerHTML = items.length
-      ? items.map((i) => `<li class="entry">${i.html}</li>`).join('')
+      ? items.map((i) => `<li class="entry"${i.id ? ` id="${esc(i.id)}"` : ''}>${i.html}</li>`).join('')
       : `<li class="empty">${empties[state.filter]}</li>`;
   }
 
@@ -202,10 +204,78 @@
     catch (err) { flash(err.message, 'error'); }
   }); });
 
+  /* ── Intention à reprendre après connexion (achat, réponse à lire, chat) ── */
+  function intent() { try { return JSON.parse(sessionStorage.getItem('aura-intent') || '{}'); } catch { return {}; } }
+  function saveIntent(v) { try { if (Object.keys(v).length) sessionStorage.setItem('aura-intent', JSON.stringify(v)); else sessionStorage.removeItem('aura-intent'); } catch {} }
+
+  async function explainIntent(registerAsked) {
+    const i = intent(), ctx = $('#authContext');
+    const pk = i.offre && state.data.packages.find((p) => p.id === i.offre);
+    let text = '';
+    if (i.reponse || i.reclamer) text = 'Laura vous a répondu. Connectez-vous, ou créez votre espace avec l’adresse qui a reçu l’e-mail, pour lire sa réponse.';
+    else if (pk) text = `Pour ${pk.kind === 'minutes' ? `ajouter ${pk.minutes} minutes de chat (${euros(pk.price_cents)})` : `commander la ${pk.name} (${euros(pk.price_cents)})`}, connectez-vous ou créez votre espace. Le paiement s’ouvrira juste après.`;
+    else if (i.suite === 'chat') text = 'Le chat avec Laura se fait depuis votre espace. Connectez-vous ou créez-le en 30 secondes.';
+    if (text) { ctx.textContent = text; ctx.hidden = false; }
+    if (i.reclamer) {
+      const r = await api('/claim-email?token=' + encodeURIComponent(i.reclamer)).catch(() => null);
+      if (r && r.email) document.querySelectorAll('#loginForm input[name=email], #registerForm input[name=email]').forEach((el) => { el.value = r.email; });
+    }
+    // Un nouveau visiteur qui veut acheter arrive sur l'inscription ; une réponse à lire, sur la connexion.
+    if (!registerAsked && !i.reponse && !i.reclamer && (pk || i.suite === 'chat')) showForm('register');
+  }
+
+  async function resumeIntent() {
+    const i = intent(); saveIntent({});
+    $('#authContext').hidden = true;
+    if (i.reclamer) {
+      try {
+        const r = await api('/claim', { token: i.reclamer });
+        if (r.claimed) { flash(r.claimed > 1 ? `${r.claimed} consultations ont été ajoutées à votre espace.` : 'Une consultation a été ajoutée à votre espace.'); await load(); }
+      } catch (err) { flash(err.message, 'error'); }
+    }
+    if (i.offre) {
+      try { const { url } = await api('/checkout', { package_id: i.offre }); location.href = url; return; }
+      catch (err) { flash(err.message, 'error'); }
+    }
+    if (i.suite === 'chat') { location.href = '/chat'; return; }
+    const target = i.reponse ? 'c-' + i.reponse : i.chat ? 'chat-' + i.chat : null;
+    if (target) {
+      state.filter = 'all';
+      document.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === 'all')));
+      renderJournal();
+      const li = document.getElementById(target);
+      if (li) { const det = li.querySelector('details'); if (det) det.open = true; li.classList.add('focus'); li.scrollIntoView({ block: 'center' }); }
+      else if (i.reponse) flash('Cette réponse n’est pas rattachée à ce compte. Connectez-vous avec l’adresse qui a reçu l’e-mail.', 'error');
+    }
+  }
+
+  /* ── Conversations de chat : chargées à l'ouverture ── */
+  document.addEventListener('toggle', async (e) => {
+    const det = e.target;
+    if (!(det instanceof HTMLDetailsElement) || !det.open || !det.dataset.chat || det.dataset.loaded) return;
+    det.dataset.loaded = '1';
+    const box = det.querySelector('.transcript');
+    try {
+      const { messages } = await api('/chats/' + encodeURIComponent(det.dataset.chat));
+      box.innerHTML = messages.length
+        ? messages.map((m) => `<div class="line ${m.sender === 'laura' ? 'laura' : 'client'}"><span class="who">${m.sender === 'laura' ? (m.ai ? 'Laura · réponse IA' : 'Laura') : 'Vous'} <time>${new Date(m.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</time></span>${esc(m.body)}</div>`).join('')
+        : '<p class="detail">Aucun message dans cette conversation.</p>';
+    } catch (err) { box.innerHTML = `<p class="detail">${esc(err.message)}</p>`; delete det.dataset.loaded; }
+  }, true);
+
+  $('#claimBtn').addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { const r = await api('/claim-request', {}); flash(r.message); } catch (err) { flash(err.message, 'error'); b.disabled = false; }
+  });
+
   /* ── Démarrage ── */
   (async () => {
     const params = new URLSearchParams(location.search);
     if (params.has('inscription')) showForm('register');
+    const fresh = {};
+    for (const k of ['offre', 'reponse', 'reclamer', 'suite', 'chat']) if (params.get(k)) fresh[k] = params.get(k);
+    // Un nouveau lien remplace l'intention précédente (pas d'ancien achat relancé par erreur).
+    if (Object.keys(fresh).length) saveIntent(fresh);
     const paid = params.get('paiement');
     if (params.has('desabonne')) flash('C’est noté : vous ne recevrez plus nos e-mails de nouvelles.');
     if ([...params.keys()].length) history.replaceState(null, '', '/compte');
@@ -216,6 +286,7 @@
         else if (r) flash('Votre paiement est en cours de confirmation. Votre solde se mettra à jour dans un instant.', 'error');
       }
       await load();
+      if (state.data.user) await resumeIntent(); else await explainIntent(params.has('inscription'));
     } catch (err) {
       $('#loading').textContent = err.message;
     }

@@ -25,7 +25,8 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   }
   return createHash('sha256').update(token).digest('hex');
  };
- const owner=async(req:Request)=>{const u=account?await account.currentUser(req):null;const h=hash(req);return {user:u,filter:'and(visitor_hash.eq.'+h+',user_id.is.null)'+(u?',user_id.eq.'+u.id:'')};};
+ // Compte obligatoire : un client ne voit que les conversations de son compte.
+ const owner=async(req:Request)=>{const u=account?await account.currentUser(req):null;return {user:u,filter:'user_id.eq.'+(u?.id??'00000000-0000-0000-0000-000000000000')};};
  // Conversations rattachées à un compte : le temps disponible est le solde du compte.
  const withBalances=async(rooms:any[])=>{const ids=[...new Set(rooms.filter(r=>r.user_id).map(r=>r.user_id))];if(!ids.length)return rooms;
   const users=check(await db.from('users').select('id,balance_seconds').in('id',ids));const bal=new Map(users.map((u:any)=>[u.id,u.balance_seconds]));
@@ -39,6 +40,14 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  }));
  router.use((req,res,next)=>{if(!enabled()){res.status(503).json({error:'Le chat sera bientôt disponible.'});return;}
   if(req.method!=='GET' && req.get('origin') && req.get('origin')!==new URL(appUrl).origin){res.status(403).json({error:'Origine refusée.'});return;} next();
+ });
+ // Côté client, toutes les routes exigent un compte connecté (l'administration a sa propre protection).
+ router.use((req,res,next)=>{
+  if(req.path.startsWith('/admin')){next();return;}
+  (account?account.currentUser(req):Promise.resolve(null)).then(u=>{
+   if(!u){res.status(401).json({error:'Connectez-vous à votre compte pour écrire à Laura.',login:true});return;}
+   next();
+  }).catch(next);
  });
  const visitor=wrap(async(req,res)=>{
   const o=await owner(req);
@@ -88,18 +97,9 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.post('/rooms/:id/checkout',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
   const minutes=req.body.minutes;
   if(![5,10,20].includes(minutes)){res.status(400).json({error:'Choisissez 5, 10 ou 20 minutes.'});return;}
-  const target=check(await db.from('chat_rooms').select('user_id').eq('id',String(req.params.id)).single());
-  if(target.user_id){
-   // Conversation d'un compte : les minutes sont créditées sur le compte.
-   const user=account?await account.currentUser(req):null;
-   if(!user||user.id!==target.user_id){res.status(401).json({error:'Connectez-vous à votre compte pour ajouter des minutes.'});return;}
-   res.json({url:await account!.createCheckout(user,'minutes_'+minutes,{roomId:String(req.params.id),successUrl:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}'})});return;
-  }
-  const session=await stripe.checkout.sessions.create({mode:'payment',payment_method_types:['card'],
-   line_items:[{price_data:{currency:'eur',unit_amount:100,product_data:{name:'Chat privé avec Laura — 1 € / minute'}},quantity:minutes}],
-   metadata:{service:'live_chat',room_id:String(req.params.id),minutes:String(minutes)},
-   success_url:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}',cancel_url:appUrl+'/chat',
-  });res.json({url:session.url});
+  // Les minutes sont créditées sur le compte, au tarif des packs (table packages).
+  const user=(await account!.currentUser(req))!;
+  res.json({url:await account!.createCheckout(user,'minutes_'+minutes,{roomId:String(req.params.id),successUrl:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}'})});
  }));
  async function credit(session:Stripe.Checkout.Session){
   const minutes=Number(session.metadata?.minutes);const room=session.metadata?.room_id;
