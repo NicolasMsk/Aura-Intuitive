@@ -175,3 +175,6 @@ input:disabled{opacity:.6}
 .transcript .who{display:block;font-size:.78rem;font-weight:600;color:var(--gold-soft);margin-bottom:3px}
 .transcript .who time{font-weight:400;color:var(--mist);margin-left:6px}
 .claim{margin-top:16px;padding-top:14px;border-top:1px solid var(--faint);font-size:.9rem;color:var(--mist)}
+.top nav .nav-chat{display:inline-flex;align-items:center;gap:8px}
+.top nav .nav-chat .laura-live{font-size:.9rem}
+.sheet-live{margin-top:10px;font-size:.92rem;color:var(--gold-soft)}

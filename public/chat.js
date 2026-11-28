@@ -4,7 +4,7 @@
   const $ = id => document.getElementById(id);
   const base = admin ? '/api/chat/admin/rooms' : '/api/chat/rooms';
   let selected = null, current = null, messages = [], olderMessages = [];
-  let busy = false, online = false, available = false, polling = false, lastRender = '';
+  let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline';
   let pending = null, snapshotAt = 0, serverSeconds = 0, connected = false;
   let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
@@ -141,16 +141,19 @@
     }
     if (!selected && data.length) await select(data[0].id);
   }
-  async function presence() { await api('/api/chat/admin/presence', { available }); }
+  async function presence() { await api('/api/chat/admin/presence', { status: mode }); }
   async function refresh() {
     if (polling || loadingOlder) return;
     polling = true;
     try {
       const status = await api('/api/chat/status'); connected = status.enabled; aiOn = !!status.ai;
-      if (admin) { $('available').disabled = !status.enabled; if (status.enabled) { await presence(); status.available = available; } }
-      online = status.available;
-      $('presenceDot').classList.toggle('online', online);
-      $('status').textContent = !status.enabled ? 'Le chat ouvrira prochainement.' : online ? 'Laura est disponible' : admin ? 'Vous êtes indisponible' : 'Laura est absente pour le moment. Votre historique reste accessible.';
+      if (admin) { $('lauraStatus').disabled = !status.enabled; if (status.enabled) { await presence(); status.available = available; status.status = mode; } }
+      online = status.available; lauraStatus = status.status || (online ? 'online' : 'offline');
+      $('presenceDot').classList.toggle('online', lauraStatus === 'online');
+      $('presenceDot').classList.toggle('busy', lauraStatus === 'busy');
+      $('status').textContent = !status.enabled ? 'Le chat ouvrira prochainement.'
+        : admin ? { online: 'Vous êtes en ligne : le site l’annonce à vos clients.', busy: 'Vous êtes affichée « en consultation ».', offline: 'Vous êtes hors ligne.' }[lauraStatus]
+        : { online: 'Laura est en ligne', busy: 'Laura est en consultation. Préparez votre conversation : elle vous accueille dès qu’elle est libre.', offline: 'Laura est hors ligne pour le moment. Votre historique reste accessible.' }[lauraStatus];
       if (!status.enabled) { if (current) updateControls(); return; }
       if (!admin) { $('newRoom').hidden = !online; $('loginGate').hidden = true; }
       await rooms();
@@ -168,7 +171,10 @@
   if (admin) {
     $('aiToggle').onclick = () => task(async () => { await api(base + '/' + selected + '/ai', { paused: !current.ai_paused }); await refresh(); });
     $('aiUse').onclick = () => { $('message').value = $('aiDraft').textContent; storeDraft(); updateInput(); $('message').focus(); };
-    $('available').onchange = () => task(async () => { available = $('available').checked; try { await presence(); await refresh(); } catch (e) { available = false; $('available').checked = false; throw e; } });
+    for (const input of document.getElementsByName('lauraStatus')) input.onchange = () => task(async () => {
+      const previous = mode; mode = input.value; available = mode !== 'offline';
+      try { await presence(); await refresh(); } catch (e) { mode = previous; available = mode !== 'offline'; for (const r of document.getElementsByName('lauraStatus')) r.checked = r.value === mode; throw e; }
+    });
     $('start').onclick = () => task(async () => { await api(base + '/' + selected + '/start', {}); await refresh(); $('message').focus(); }, $('start'));
   } else {
     $('showCredit').onclick = () => showCredit($('creditPanel').hidden);

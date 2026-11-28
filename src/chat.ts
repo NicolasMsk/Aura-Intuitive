@@ -33,10 +33,16 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   return rooms.map(r=>r.user_id?{...r,remaining_seconds:bal.get(r.user_id)??0}:r);};
  const admin=(req:Request,res:Response,next:NextFunction)=>{if(!req.session?.admin){res.status(401).json({error:'Connectez-vous à l’administration.'});return;}next();};
  router.use((_req,res,next)=>{res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');next();});
+ // État choisi par Laura dans sa console (renvoyé à chaque battement de présence, toutes les 5 s).
+ let lauraMode:'online'|'busy'='online';
+ // online : disponible · busy : en consultation (choisi, ou automatique si un échange est en cours) · offline
  router.get('/status',wrap(async(_req,res)=>{
-  if(!enabled()){res.json({enabled:false,available:false});return;}
+  if(!enabled()){res.json({enabled:false,available:false,status:'offline'});return;}
   const p=check(await db.from('chat_presence').select('available,heartbeat').eq('id',true).single());
-  res.json({enabled:true,available:p.available && Date.now()-Date.parse(p.heartbeat)<30000,price_per_minute:1,ai:aiConfig().mode!=='off'});
+  const available=p.available && Date.now()-Date.parse(p.heartbeat)<30000;
+  let status:'online'|'busy'|'offline'=available?lauraMode:'offline';
+  if(status==='online'){const {count}=await db.from('chat_rooms').select('id',{count:'exact',head:true}).eq('state','active');if((count??0)>0)status='busy';}
+  res.json({enabled:true,available,status,from_cents_per_minute:60,ai:aiConfig().mode!=='off'});
  }));
  router.use((req,res,next)=>{if(!enabled()){res.status(503).json({error:'Le chat sera bientôt disponible.'});return;}
   if(req.method!=='GET' && req.get('origin') && req.get('origin')!==new URL(appUrl).origin){res.status(403).json({error:'Origine refusée.'});return;} next();
@@ -121,9 +127,12 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  }));
  router.use('/admin',admin);
  router.post('/admin/presence',wrap(async(req,res)=>{
-  if(typeof req.body.available!=='boolean'){res.status(400).json({error:'Disponibilité invalide.'});return;}
-  check(await db.from('chat_presence').update({available:req.body.available,heartbeat:new Date().toISOString()}).eq('id',true));
-  if(!req.body.available){
+  // { status: 'online' | 'busy' | 'offline' } (ou l'ancien format { available: boolean }).
+  const s=req.body.status??(req.body.available===true?'online':req.body.available===false?'offline':null);
+  if(!['online','busy','offline'].includes(s)){res.status(400).json({error:'Disponibilité invalide.'});return;}
+  const available=s!=='offline';if(available)lauraMode=s;
+  check(await db.from('chat_presence').update({available,heartbeat:new Date().toISOString()}).eq('id',true));
+  if(!available){
    const active=check(await db.from('chat_rooms').select('id').eq('state','active'));
    for(const r of active)await act(r.id,'laura','stop');
   }

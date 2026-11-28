@@ -19,7 +19,7 @@
       <nav aria-label="Navigation">
         <a href="/#services" class="hide-sm">Consultations</a>
         <a href="/blog" class="hide-sm">Blog</a>
-        <a href="/chat" class="nav-chat">Chat avec Laura</a>
+        <a href="/chat" class="nav-chat"><span class="laura-live" hidden><span class="laura-dot"></span></span><span class="nav-chat-label">Chat avec Laura</span></a>
       </nav>
     </header>
 
@@ -83,7 +83,8 @@
       <div class="columns">
         <section class="sheet" aria-labelledby="timeTitle">
           <h2 id="timeTitle">Votre temps avec Laura</h2>
-          <p class="sub">Chat privé, décompté à la seconde uniquement pendant l’échange.</p>
+          <p class="sub">Chat privé, dès 0,60 € la minute, décompté à la seconde uniquement pendant l’échange.</p>
+          <p class="sheet-live"><span class="laura-live" hidden><span class="laura-dot"></span><span class="laura-live-text">Laura est en ligne</span></span></p>
           <div class="time"><strong id="balanceMin">0</strong><span id="balanceRest">min disponibles</span></div>
           <div class="time-actions"><a id="startChat" class="btn btn-gold" href="/chat">Ouvrir le chat</a></div>
           <ul class="menu" id="minuteOffers" aria-label="Ajouter du temps"></ul>
@@ -134,5 +135,6 @@
     <footer class="foot"><span>Paiements sécurisés par Stripe. Aucun abonnement.</span><a href="/mentions-legales">Mentions légales</a></footer>
   </div>
   <script src="/compte.js" defer></script>
+  <script src="/laura-status.js" defer></script>
 </body>
 </html>
