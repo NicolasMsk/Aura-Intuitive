@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
+import { aiConfig } from './ai';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
@@ -34,7 +35,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.get('/status',wrap(async(_req,res)=>{
   if(!enabled()){res.json({enabled:false,available:false});return;}
   const p=check(await db.from('chat_presence').select('available,heartbeat').eq('id',true).single());
-  res.json({enabled:true,available:p.available && Date.now()-Date.parse(p.heartbeat)<30000,price_per_minute:1});
+  res.json({enabled:true,available:p.available && Date.now()-Date.parse(p.heartbeat)<30000,price_per_minute:1,ai:aiConfig().mode!=='off'});
  }));
  router.use((req,res,next)=>{if(!enabled()){res.status(503).json({error:'Le chat sera bientôt disponible.'});return;}
   if(req.method!=='GET' && req.get('origin') && req.get('origin')!==new URL(appUrl).origin){res.status(403).json({error:'Origine refusée.'});return;} next();
@@ -64,13 +65,13 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  };
  const snapshot=async(id:string,actor:string)=>{
   const room=await act(id,actor,'heartbeat');
-  const messages=check(await db.from('chat_messages').select('id,sender,body,created_at').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
+  const messages=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
   return {room,messages:messages.reverse()};
  };
  const older=async(req:Request,res:Response,id:string)=>{
   const before=String(req.query.before??'');const beforeId=String(req.query.before_id??'');
   if(!/^\d{4}-\d{2}-\d{2}T[0-9:.+Z-]+$/.test(before)||Number.isNaN(Date.parse(before))||!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(beforeId)){res.status(400).json({error:'Curseur invalide.'});return;}
-  const data=check(await db.from('chat_messages').select('id,sender,body,created_at').eq('room_id',id)
+  const data=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id)
    .or('created_at.lt.'+before+',and(created_at.eq.'+before+',id.lt.'+beforeId+')')
    .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));res.json(data.reverse());
  };
@@ -135,10 +136,18 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  }));
  // Admin uses :room rather than :id to avoid the visitor-only parameter hook.
  router.get('/admin/rooms/:room/history',wrap(async(req,res)=>{await older(req,res,String(req.params.room));}));
- router.get('/admin/rooms/:room',wrap(async(req,res)=>{res.json(await snapshot(String(req.params.room),'laura'));}));
+ router.get('/admin/rooms/:room',wrap(async(req,res)=>{
+  const id=String(req.params.room);const snap:any=await snapshot(id,'laura');
+  // Brouillon IA proposé pour le dernier message du client (mode draft).
+  const last=snap.messages[snap.messages.length-1];
+  if(last?.sender==='client'){const d=check(await db.from('ai_drafts').select('client_message_id,body,provider').eq('client_message_id',last.id).maybeSingle());if(d)snap.ai_draft=d;}
+  snap.ai_mode=aiConfig().mode;res.json(snap);
+ }));
  router.post('/admin/rooms/:room/:action',wrap(async(req,res)=>{
   const action=String(req.params.action),id=String(req.params.room);
   if(action==='messages'){await message(req,res,id,'laura');return;}
+  if(action==='ai'){if(typeof req.body.paused!=='boolean'){res.status(400).json({error:'Valeur invalide.'});return;}
+   check(await db.from('chat_rooms').update({ai_paused:req.body.paused}).eq('id',id));res.json({ai_paused:req.body.paused});return;}
   if(!['start','stop'].includes(action)){res.status(400).json({error:'Action invalide.'});return;}
   res.json(await act(id,'laura',action));
  }));

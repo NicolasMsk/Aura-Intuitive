@@ -19,6 +19,7 @@ export interface AccountUser {
   name: string;
   balance_seconds: number;
   password_hash: string;
+  marketing_opt_in: boolean;
   created_at: string;
 }
 
@@ -34,7 +35,7 @@ interface Deps {
 const COOKIE = 'aura_user';
 const SESSION_DAYS = 30;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
-const USER_COLS = 'id,email,name,balance_seconds,password_hash,created_at';
+const USER_COLS = 'id,email,name,balance_seconds,password_hash,marketing_opt_in,created_at';
 
 /* ── Mots de passe (scrypt, sel aléatoire) ──────────── */
 
@@ -80,6 +81,16 @@ function emailLayout(title: string, body: string, cta?: { label: string; url: st
 </td></tr>
 <tr><td style="padding:16px 28px;background:#faf6f3;font-size:12px;color:#8a7178">Aura Intuitive · voyance &amp; guidance en ligne<br>Cet e-mail concerne votre compte client.</td></tr>
 </table></td></tr></table></body></html>`;
+}
+
+/** Ajoute à l'e-mail de réponse de Laura un lien vers l'espace client. */
+export function withAccountInvite(html: string, hasAccount: boolean, appUrl: string): string {
+  const text = hasAccount
+    ? `Cette guidance est aussi enregistrée dans <a href="${appUrl}/compte" style="color:#7b2d3f;font-weight:600">votre espace client</a>, avec l'historique de vos échanges. Une nouvelle question ? Votre prochaine Consultation Ressenti est à 5 €.`
+    : `Gardez vos guidances au même endroit : <a href="${appUrl}/compte?inscription" style="color:#7b2d3f;font-weight:600">créez votre espace client</a> en 30 secondes pour retrouver vos réponses et suivre vos consultations.`;
+  const block = `<div style="max-width:560px;margin:24px auto 0;padding:18px 22px;border:1px solid #e8c99b;border-radius:14px;font-family:Inter,Arial,sans-serif;font-size:14px;line-height:1.55;color:#2b1a20;background:#fffaf5">${text}</div>`;
+  const i = html.lastIndexOf('</body>');
+  return i >= 0 ? html.slice(0, i) + block + html.slice(i) : html + block;
 }
 
 /* ═══════════════════════════════════════════════════════ */
@@ -130,7 +141,14 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     return user;
   }
 
-  const publicUser = (u: AccountUser) => ({ id: u.id, email: u.email, name: u.name, balance_seconds: u.balance_seconds, created_at: u.created_at });
+  const publicUser = (u: AccountUser) => ({ id: u.id, email: u.email, name: u.name, balance_seconds: u.balance_seconds, marketing_opt_in: u.marketing_opt_in, created_at: u.created_at });
+  const unsubscribeToken = (userId: string) => sign('unsubscribe.' + userId).slice(0, 32);
+  const unsubscribeUrl = (userId: string) => `${appUrl}/api/account/unsubscribe?u=${userId}&t=${unsubscribeToken(userId)}`;
+  /** Un client « fidèle » a déjà reçu au moins une réponse de Laura. */
+  async function isReturning(userId: string): Promise<boolean> {
+    const { count } = await db.from('consultations').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('status', 'answered');
+    return (count ?? 0) > 0;
+  }
 
   async function sendMail(to: string, subject: string, html: string): Promise<void> {
     try {
@@ -165,7 +183,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     if (!name || name.length > 80) { res.status(400).json({ error: 'Indiquez votre prénom (80 caractères maximum).' }); return; }
     if (password.length < 8 || password.length > 200) { res.status(400).json({ error: 'Le mot de passe doit contenir au moins 8 caractères.' }); return; }
 
-    const { data, error } = await db.from('users').insert({ email, name, password_hash: await hashPassword(password) }).select(USER_COLS).single();
+    const { data, error } = await db.from('users').insert({ email, name, password_hash: await hashPassword(password), marketing_opt_in: req.body.marketing_opt_in === true }).select(USER_COLS).single();
     if (error) {
       if (error.code === '23505') { res.status(409).json({ error: 'Un compte existe déjà avec cette adresse. Connectez-vous ou réinitialisez votre mot de passe.' }); return; }
       throw new Error(error.message);
@@ -234,8 +252,10 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   /* ── Tableau de bord ── */
   router.get('/me', wrap(async (req, res) => {
     const user = await currentUser(req);
-    const packages = ok(await db.from('packages').select('id,kind,name,description,minutes,price_cents').eq('active', true).order('sort'));
-    if (!user) { res.json({ user: null, packages }); return; }
+    const all = (ok(await db.from('packages').select('id,kind,name,description,minutes,price_cents,returning_only').eq('active', true).order('sort')) ?? []) as any[];
+    if (!user) { res.json({ user: null, packages: all.filter((p) => !p.returning_only) }); return; }
+    const returning = await isReturning(user.id);
+    const packages = all.filter((p) => !p.returning_only || returning);
     const [consultations, transactions, sessions] = await Promise.all([
       db.from('consultations').select('id,service,amount,status,message,response,created_at,submitted_at,answered_at,stripe_session_id')
         .eq('user_id', user.id).order('created_at', { ascending: false }).limit(100),
@@ -246,6 +266,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     res.json({
       user: publicUser(user),
       packages,
+      returning,
       consultations: (ok(consultations) ?? []).map((c: any) => ({ ...c, form_url: c.status === 'paid' ? `/form?session_id=${encodeURIComponent(c.stripe_session_id)}` : null, stripe_session_id: undefined })),
       transactions: ok(transactions),
       chat_sessions: ok(sessions),
@@ -256,7 +277,9 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     const user = await requireUser(req, res); if (!user) return;
     const name = String(req.body.name ?? '').trim();
     if (!name || name.length > 80) { res.status(400).json({ error: 'Indiquez votre prénom (80 caractères maximum).' }); return; }
-    const updated = ok(await db.from('users').update({ name, updated_at: new Date().toISOString() }).eq('id', user.id).select(USER_COLS).single()) as AccountUser;
+    const patch: Record<string, unknown> = { name, updated_at: new Date().toISOString() };
+    if (typeof req.body.marketing_opt_in === 'boolean') patch.marketing_opt_in = req.body.marketing_opt_in;
+    const updated = ok(await db.from('users').update(patch).eq('id', user.id).select(USER_COLS).single()) as AccountUser;
     res.json({ user: publicUser(updated) });
   }));
 
@@ -276,6 +299,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   async function createCheckout(user: AccountUser, packageId: string, opts: { roomId?: string; successUrl?: string } = {}): Promise<string> {
     const pk = ok(await db.from('packages').select('*').eq('id', packageId).eq('active', true).maybeSingle()) as any;
     if (!pk) throw Object.assign(new Error('Offre indisponible.'), { status: 400 });
+    if (pk.returning_only && !(await isReturning(user.id))) throw Object.assign(new Error('Cette offre est réservée aux clients ayant déjà reçu une guidance.'), { status: 400 });
     const success = opts.successUrl
       ?? (pk.kind === 'one_shot' ? `${appUrl}/form?session_id={CHECKOUT_SESSION_ID}` : `${appUrl}/compte?paiement={CHECKOUT_SESSION_ID}`);
     const session = await stripe.checkout.sessions.create({
@@ -360,12 +384,46 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       { label: 'Revoir la conversation', url: `${appUrl}/chat` }));
   }
 
+  /* ── Désinscription en un clic (lien dans chaque e-mail de relance) ── */
+  router.get('/unsubscribe', wrap(async (req, res) => {
+    const id = String(req.query.u ?? ''), t = String(req.query.t ?? '');
+    const expected = /^[0-9a-f-]{36}$/i.test(id) ? unsubscribeToken(id) : '';
+    if (!expected || t.length !== expected.length || !timingSafeEqual(Buffer.from(t), Buffer.from(expected))) { res.redirect('/compte'); return; }
+    await db.from('users').update({ marketing_opt_in: false }).eq('id', id);
+    res.redirect('/compte?desabonne=1');
+  }));
+
+  /* ── Relance unique ~7 jours après une réponse, uniquement avec consentement ── */
+  async function sendFollowUps(): Promise<void> {
+    const now = Date.now();
+    const { data } = await db.from('consultations').select('id,service,user_id,answered_at')
+      .eq('status', 'answered').not('user_id', 'is', null).is('followup_sent_at', null)
+      .lt('answered_at', new Date(now - 7 * 86400000).toISOString()).gt('answered_at', new Date(now - 30 * 86400000).toISOString()).limit(50);
+    for (const c of data ?? []) {
+      // Réservation atomique : une seule instance envoie la relance.
+      const { data: claimed } = await db.from('consultations').update({ followup_sent_at: new Date().toISOString() }).eq('id', c.id).is('followup_sent_at', null).select('id');
+      if (!claimed?.length) continue;
+      const { data: user } = await db.from('users').select('id,email,name,marketing_opt_in').eq('id', c.user_id).single();
+      if (!user?.marketing_opt_in) continue;
+      await sendMail(user.email, 'Comment les choses ont-elles évolué ? ✦', emailLayout(`Bonjour ${user.name}`,
+        `<p>Il y a quelques jours, Laura vous a répondu pour votre ${esc(c.service)}. Si la situation a évolué ou si une nouvelle question vous occupe, elle est là.</p>
+         <p>Pour vous remercier de votre fidélité, votre prochaine <strong>Consultation Ressenti est à 5 €</strong> au lieu de 10 €.</p>`,
+        { label: 'Poser ma nouvelle question', url: `${appUrl}/compte` }).replace('Cet e-mail concerne votre compte client.',
+        `Vous recevez cet e-mail car vous avez accepté les nouvelles d'Aura Intuitive. <a href="${unsubscribeUrl(user.id)}" style="color:#8a7178">Se désinscrire</a>`));
+    }
+  }
+  function startRetentionJobs(): void {
+    const run = () => { sendFollowUps().catch((e) => console.error('Relances:', e.message)); };
+    setTimeout(run, 60000).unref();
+    setInterval(run, 3600000).unref();
+  }
+
   router.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     console.error('Compte:', err.message);
     res.status(500).json({ error: 'Une erreur est survenue. Réessayez dans un instant.' });
   });
 
-  return { router, currentUser, fulfill, createCheckout, chatSessionEnded };
+  return { router, currentUser, fulfill, createCheckout, chatSessionEnded, startRetentionJobs };
 }
 
 export type AccountModule = ReturnType<typeof installAccount>;

@@ -6,7 +6,7 @@
   let selected = null, current = null, messages = [], olderMessages = [];
   let busy = false, online = false, available = false, polling = false, lastRender = '';
   let pending = null, snapshotAt = 0, serverSeconds = 0, connected = false;
-  let roomListKey = '', selectedVersion = 0, restoredRooms = new Set();
+  let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
   if (embedded) document.body.classList.add('embedded');
   function notifyParent() { if (embedded) parent.postMessage({ type: 'aura-chat-active', active: current?.state === 'active' }, location.origin); }
@@ -79,8 +79,8 @@
     for (const message of messages) {
       const date = new Date(message.created_at), dateKey = date.toLocaleDateString('fr-FR');
       if (dateKey !== day) { day = dateKey; const separator = document.createElement('p'); separator.className = 'chat-date'; separator.textContent = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }); fragment.append(separator); }
-      const bubble = document.createElement('div'); bubble.className = 'chat-bubble ' + message.sender;
-      const author = document.createElement('span'); author.className = 'chat-author'; author.textContent = message.sender === 'laura' ? 'Laura' : admin ? current.name : 'Vous';
+      const bubble = document.createElement('div'); bubble.className = 'chat-bubble ' + message.sender + (message.ai ? ' ai' : '');
+      const author = document.createElement('span'); author.className = 'chat-author'; author.textContent = message.sender === 'laura' ? (message.ai ? 'Laura · réponse IA' : 'Laura') : admin ? current.name : 'Vous';
       const text = document.createElement('span'); text.className = 'chat-text'; text.textContent = message.body;
       const time = document.createElement('time'); time.className = 'chat-meta'; time.dateTime = message.created_at; time.textContent = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
       bubble.append(author, text, time); fragment.append(bubble);
@@ -98,8 +98,20 @@
     $('welcome').hidden = true; $('conversation').hidden = false;
     $('roomName').textContent = admin ? current.name : 'Laura';
     $('roomSubtitle').textContent = admin ? 'Conversation privée avec votre client' : 'Votre guidance personnelle';
-    updateControls(); paintMessages(forceBottom);
+    updateControls(); paintMessages(forceBottom); aiUi(data);
   }
+  // IA : mention de transparence côté client ; brouillon et pause côté Laura.
+  function aiUi(data) {
+    if (!admin) { $('aiNotice').hidden = !aiOn; return; }
+    const mode = data.ai_mode || 'off';
+    $('aiPanel').hidden = mode === 'off';
+    $('aiState').textContent = current.ai_paused ? 'En pause pour ce client' : mode === 'auto' ? 'Répond automatiquement' : 'Propose des brouillons';
+    $('aiToggle').textContent = current.ai_paused ? 'Réactiver' : 'Mettre en pause';
+    const draft = mode === 'draft' && !current.ai_paused ? data.ai_draft : null;
+    $('aiDraft').hidden = $('aiUse').hidden = !draft;
+    if (draft) $('aiDraft').textContent = draft.body;
+  }
+
   async function select(id, focus = false) {
     if (selected === id && current) return;
     storeDraft(); selected = id; current = null; lastRender = ''; olderMessages = []; messages = [];
@@ -134,7 +146,7 @@
     if (polling || loadingOlder) return;
     polling = true;
     try {
-      const status = await api('/api/chat/status'); connected = status.enabled;
+      const status = await api('/api/chat/status'); connected = status.enabled; aiOn = !!status.ai;
       if (admin) { $('available').disabled = !status.enabled; if (status.enabled) { await presence(); status.available = available; } }
       online = status.available;
       $('presenceDot').classList.toggle('online', online);
@@ -152,6 +164,8 @@
   }
   $('historyToggle').onclick = () => { const open = $('sidebar').classList.toggle('history-open'); $('historyToggle').setAttribute('aria-expanded', String(open)); };
   if (admin) {
+    $('aiToggle').onclick = () => task(async () => { await api(base + '/' + selected + '/ai', { paused: !current.ai_paused }); await refresh(); });
+    $('aiUse').onclick = () => { $('message').value = $('aiDraft').textContent; storeDraft(); updateInput(); $('message').focus(); };
     $('available').onchange = () => task(async () => { available = $('available').checked; try { await presence(); await refresh(); } catch (e) { available = false; $('available').checked = false; throw e; } });
     $('start').onclick = () => task(async () => { await api(base + '/' + selected + '/start', {}); await refresh(); $('message').focus(); }, $('start'));
   } else {

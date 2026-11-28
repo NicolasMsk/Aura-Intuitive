@@ -5,7 +5,8 @@
 
 import 'dotenv/config';
 import { installChat } from './chat';
-import { installAccount } from './account';
+import { installAccount, withAccountInvite } from './account';
+import { startAiWorker } from './ai';
 import express, { Request, Response, NextFunction } from 'express';
 import compression from 'compression';
 import path from 'path';
@@ -127,9 +128,21 @@ app.use(
 );
 
 const account = installAccount({ db: supabase, stripe, resend, appUrl: APP_URL, emailFrom: EMAIL_FROM, secure: isProduction });
+account.startRetentionJobs();
 app.use('/api/account', account.router);
 
 const liveChat = installChat(supabase, stripe, APP_URL, account);
+startAiWorker(supabase, {
+  // Détresse détectée dans le chat : l'IA se retire et Laura est prévenue immédiatement.
+  onDistress: async (room, message) => {
+    await resend.emails.send({
+      from: EMAIL_FROM,
+      to: 'lizarragasanchezsarah@outlook.fr',
+      subject: `🚨 Chat : message de détresse — ${room.name}`,
+      html: `<p>Un message de détresse a été détecté dans le chat de <strong>${room.name.replace(/[<>&]/g, '')}</strong>. L'IA a répondu avec le message de sécurité (3114) et s'est retirée de cette conversation.</p><p><em>${message.replace(/[<>&]/g, '')}</em></p><p><a href="${APP_URL}/chat-admin">Ouvrir la console du chat</a></p>`,
+    });
+  },
+});
 app.use('/api/chat', rateLimit({ windowMs: 60000, max: 150, standardHeaders: true, legacyHeaders: false }), liveChat.router);
 
 // Static assets with cache (images, CSS, JS: 30 days)
@@ -689,7 +702,7 @@ app.post('/api/admin/respond', requireAdmin, async (req: Request, res: Response)
         : `🔮 Votre guidance Aura Intuitive — ${c.service}`,
       html: isEN
         ? buildResponseEmailEN(c, response)
-        : buildResponseEmail(c, response),
+        : withAccountInvite(buildResponseEmail(c, response), !!(c as any).user_id, APP_URL),
     });
     emailSent = true;
     resendEmailId = emailResult.data?.id || null;
