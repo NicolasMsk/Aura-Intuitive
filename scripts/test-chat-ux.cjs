@@ -32,7 +32,8 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
       let data;
       if (url === '/api/chat/status') data = { enabled, available: enabled && lauraStatus !== 'offline', status: lauraStatus || (enabled ? 'online' : 'offline'), ai };
       else if (loggedOut) return { ok: false, status: 401, json: async () => ({ error: 'Connectez-vous à votre compte pour écrire à Laura.', login: true }) };
-      else if (url.endsWith('/presence')) data = { success: true };
+      else if (url.endsWith('/admin/presence') && !options?.body) data = { status: lauraStatus || 'offline' };
+      else if (url.endsWith('/presence') || url.endsWith('/heartbeat')) data = { success: true };
       else if (url.endsWith('/rooms')) data = [{ ...room }];
       else if (url.endsWith('/messages')) {
         if (failSend) return { ok: false, status: 503, json: async () => ({ error: 'Test: connexion interrompue' }) };
@@ -100,13 +101,17 @@ async function run() {
   const busyClient = await fixture({ lauraStatus: 'busy' });
   assert.match(busyClient.elements.status.textContent, /en consultation/, 'Client sees Laura is busy');
   assert.ok(busyClient.elements.presenceDot.classes.has('busy'));
+  const kept = await fixture({ admin: true, lauraStatus: 'online' });
+  assert.equal(kept.context.document.getElementsByName('lauraStatus')[0].checked, true, 'Opening the console shows the saved status');
+  assert.equal(kept.calls.filter(c => c.url.endsWith('/presence') && c.options?.body).length, 0, 'Opening the console never changes the status');
+  assert.ok(kept.calls.some(c => c.url.endsWith('/heartbeat')), 'Console sends a heartbeat');
   const adm = await fixture({ admin: true });
   const radios = adm.context.document.getElementsByName('lauraStatus');
   radios[1].onchange(); await adm.flush();
   const last = adm.calls.filter(c => c.url.endsWith('/presence')).pop();
   assert.equal(JSON.parse(last.options.body).status, 'busy', 'Laura can set herself busy');
   assert.match(adm.elements.status.textContent, /en consultation/);
-  console.log('Laura status: 2 scenarios passed (client sees busy, admin sets busy).');
+  console.log('Laura status: 3 scenarios passed (client sees busy, console keeps saved status, admin sets busy).');
   console.log('Account gate: 2 scenarios passed (logged out, logged in).');
   console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, modal pause) + 3 AI scenarios (notice, label, draft).');
 }

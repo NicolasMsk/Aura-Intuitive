@@ -231,14 +231,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=7">
+    <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
-<div class="lang-switcher">
-  <a href="/" class="active">FR</a>
-  <span class="sep">|</span>
-  <a href="/en/">EN</a>
-</div>
 
     <!-- Background -->
     <div class="bg-aurora">
@@ -275,15 +270,24 @@
             Laissez la lumière de l'intuition éclairer votre chemin.
             Chaque âme porte en elle des réponses — ensemble, nous les révélons.
         </p>
-        <a href="#chat-direct" class="chat-promo">
-            <span class="chat-promo-new">Nouveau</span>
-            <span class="chat-promo-body">
-                <span class="chat-promo-title">Le chat en direct avec Laura</span>
-                <span class="chat-promo-price"><strong>0,60 €</strong> la minute</span>
-            </span>
-            <span class="laura-live" hidden><span class="laura-dot"></span><span class="laura-live-text">Laura est en ligne</span></span>
-        </a>
         <div class="hero-cards">
+            <a href="#chat-direct" class="chat-spotlight">
+                <span class="spot-main">
+                    <span class="spot-top"><span class="spot-new">Nouveau · chat en direct</span><span class="laura-live" hidden><span class="laura-dot"></span><span class="laura-live-text">Laura est en ligne</span></span></span>
+                    <span class="spot-title">Écrivez à Laura, elle vous répond en direct</span>
+                    <span class="spot-price"><span class="spot-amount">0,60<span class="spot-currency">€</span></span><span class="spot-unit">la minute</span></span>
+                    <span class="spot-detail">Packs de 5, 10 ou 20 minutes · Sans abonnement · Votre conversation reste dans votre espace</span>
+                    <span class="spot-btn">Discuter avec Laura</span>
+                </span>
+                <span class="spot-preview" aria-hidden="true">
+                    <span class="spot-window">
+                        <span class="spot-head"><span class="spot-avatar">L</span><span><b>Laura</b><small>répond en direct</small></span></span>
+                        <span class="spot-bubble spot-bubble--me">Est-ce qu’il va revenir vers moi ?</span>
+                        <span class="spot-bubble spot-bubble--laura">Je ressens un lien encore très vivant entre vous. Dites-moi son prénom…</span>
+                        <span class="spot-typing"><i></i><i></i><i></i></span>
+                    </span>
+                </span>
+            </a>
             <a href="/compte?offre=oneshot_ouinon" class="hero-card">
                 <div class="hero-card-badge hero-card-badge--muted">Dès 1€</div>
                 <div class="hero-card-price">1<span class="hero-card-currency">€</span></div>
@@ -297,14 +301,6 @@
                 <div class="hero-card-name">Consultation Ressenti</div>
                 <div class="hero-card-hook">Guidance complète, ressentis<br>profonds &amp; datation.</div>
                 <span class="hero-card-btn hero-card-btn--gold">Recevoir ma guidance →</span>
-            </a>
-            <a href="#chat-direct" class="hero-card">
-                <div class="hero-card-badge">Nouveau · en direct</div>
-                <div class="hero-card-price">0,60<span class="hero-card-currency">€</span></div>
-                <div class="hero-card-unit">la minute</div>
-                <div class="hero-card-name">Chat avec Laura</div>
-                <div class="hero-card-hook">Écrivez-lui en temps réel,<br>dès 0,60 € la minute.</div>
-                <span class="hero-card-btn">Voir les packs →</span>
             </a>
         </div>
         <p class="hero-microcopy">Sans abonnement &nbsp;·&nbsp; Réponse sous 24h &nbsp;·&nbsp; Paiement sécurisé 🔒</p>

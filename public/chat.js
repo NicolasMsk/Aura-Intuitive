@@ -4,7 +4,7 @@
   const $ = id => document.getElementById(id);
   const base = admin ? '/api/chat/admin/rooms' : '/api/chat/rooms';
   let selected = null, current = null, messages = [], olderMessages = [];
-  let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline';
+  let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
   let pending = null, snapshotAt = 0, serverSeconds = 0, connected = false;
   let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
@@ -147,7 +147,11 @@
     polling = true;
     try {
       const status = await api('/api/chat/status'); connected = status.enabled; aiOn = !!status.ai;
-      if (admin) { $('lauraStatus').disabled = !status.enabled; if (status.enabled) { await presence(); status.available = available; status.status = mode; } }
+      if (admin) { $('lauraStatus').disabled = !status.enabled; if (status.enabled) {
+        // Le statut est celui enregistré sur le serveur : ouvrir la console ne le change pas.
+        if (!synced) { mode = (await api('/api/chat/admin/presence')).status; available = mode !== 'offline'; synced = true;
+          for (const r of document.getElementsByName('lauraStatus')) r.checked = r.value === mode; }
+        await api('/api/chat/admin/heartbeat', {}); status.available = available; status.status = mode; } }
       online = status.available; lauraStatus = status.status || (online ? 'online' : 'offline');
       $('presenceDot').classList.toggle('online', lauraStatus === 'online');
       $('presenceDot').classList.toggle('busy', lauraStatus === 'busy');

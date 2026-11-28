@@ -2378,39 +2378,6 @@ a {
     .chat-packs { grid-template-columns: 1fr; max-width: 360px; }
 }
 
-/* Bandeau « chat en direct » du hero : l'offre mise en avant */
-.chat-promo {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    max-width: 620px;
-    width: 100%;
-    margin: 1.8rem auto 0;
-    padding: 0.9rem 1.3rem 0.9rem 0.9rem;
-    border-radius: 999px;
-    border: 1px solid rgba(212, 167, 106, 0.55);
-    background: linear-gradient(100deg, rgba(123, 45, 63, 0.55), rgba(30, 12, 20, 0.75));
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45), 0 0 30px rgba(212, 167, 106, 0.12);
-    color: var(--text);
-    text-decoration: none;
-    text-align: left;
-    transition: border-color 0.25s ease, transform 0.25s ease;
-}
-.chat-promo:hover { border-color: var(--gold); transform: translateY(-2px); }
-.chat-promo-new {
-    flex: none;
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: #1a0a10;
-    background: linear-gradient(135deg, var(--gold-light), var(--gold));
-    border-radius: 999px;
-    padding: 0.45rem 0.85rem;
-}
-.chat-promo-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.chat-promo-title { font-weight: 600; font-size: 1rem; }
-.chat-promo-price { font-size: 0.92rem; color: var(--text-muted); }
-.chat-promo-price strong { font-family: 'Playfair Display', serif; font-size: 1.35rem; color: var(--gold); }
-.chat-promo .laura-live { flex: none; font-size: 0.85rem; color: var(--gold-light); white-space: nowrap; }
 .hero-card-unit { font-size: 0.75rem; color: var(--text-muted); margin-top: -0.3rem; }
 
 .chat-live-row {
@@ -2423,20 +2390,126 @@ a {
 }
 .chat-live-row .laura-live { font-size: 0.95rem; color: var(--gold-light); }
 
-@media (max-width: 768px) {
-    .chat-promo { flex-wrap: wrap; border-radius: 22px; padding: 0.9rem 1rem; gap: 0.6rem 0.8rem; margin-top: 1.4rem; }
-    .chat-promo-body { flex-basis: calc(100% - 6rem); }
-    .chat-promo .laura-live { flex-basis: 100%; }
-    .chat-promo-title { font-size: 0.95rem; }
-}
 
-/* Le sélecteur FR/EN est fixé en haut à droite : la barre de navigation lui laisse sa place
-   (sinon il masque « Mon compte » sur ordinateur et le bouton menu sur mobile). */
-.navbar, .navbar.scrolled { padding-right: 132px; }
 .hero { padding-top: 6rem; }
+
+/* Carte « Chat avec Laura » : l'offre phare, en tête du hero */
+.chat-spotlight {
+    position: relative;
+    flex: 1 1 100%;
+    max-width: 700px;
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 1.6rem;
+    align-items: center;
+    padding: 1.8rem;
+    border-radius: 26px;
+    border: 1px solid rgba(212, 167, 106, 0.6);
+    background:
+        radial-gradient(circle at 12% 0%, rgba(232, 201, 155, 0.22), transparent 55%),
+        radial-gradient(circle at 100% 100%, rgba(158, 74, 94, 0.45), transparent 60%),
+        linear-gradient(140deg, rgba(92, 26, 46, 0.92), rgba(20, 8, 14, 0.92));
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55), 0 0 50px rgba(212, 167, 106, 0.16);
+    color: var(--text);
+    text-decoration: none;
+    text-align: left;
+    overflow: hidden;
+    transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+.chat-spotlight::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(120deg, transparent 30%, rgba(232, 201, 155, 0.9), transparent 70%);
+    background-size: 250% 100%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    animation: spot-shine 5s linear infinite;
+    pointer-events: none;
+}
+@keyframes spot-shine { from { background-position: 150% 0; } to { background-position: -100% 0; } }
+.chat-spotlight:hover { transform: translateY(-4px); box-shadow: 0 26px 70px rgba(0, 0, 0, 0.6), 0 0 60px rgba(212, 167, 106, 0.25); }
+.spot-main { display: flex; flex-direction: column; gap: 0.7rem; min-width: 0; }
+.spot-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; }
+.spot-new {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #1a0a10;
+    background: linear-gradient(135deg, var(--gold-light), var(--gold));
+    border-radius: 999px;
+    padding: 0.35rem 0.8rem;
+}
+.spot-top .laura-live { font-size: 0.82rem; color: var(--gold-light); white-space: nowrap; }
+.spot-title { font-family: 'Playfair Display', serif; font-size: 1.45rem; line-height: 1.25; color: #fff4ea; }
+.spot-price { display: flex; align-items: baseline; gap: 0.6rem; }
+.spot-amount {
+    font-family: 'Playfair Display', serif;
+    font-size: 4.6rem;
+    font-weight: 700;
+    line-height: 0.95;
+    letter-spacing: -2px;
+    background: linear-gradient(150deg, #fff1dc 0%, var(--gold-light) 35%, var(--gold) 80%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 4px 18px rgba(212, 167, 106, 0.35));
+}
+.spot-currency { font-size: 2.2rem; vertical-align: super; line-height: 0; letter-spacing: 0; }
+.spot-unit { font-size: 1.05rem; font-weight: 600; color: var(--gold-light); }
+.spot-detail { font-size: 0.8rem; line-height: 1.55; color: var(--text-muted); }
+.spot-btn {
+    align-self: flex-start;
+    margin-top: 0.3rem;
+    padding: 0.8rem 1.6rem;
+    border-radius: 999px;
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: #1a0a10;
+    background: linear-gradient(135deg, var(--gold-light), var(--gold));
+    box-shadow: 0 8px 24px rgba(212, 167, 106, 0.35);
+}
+.spot-preview { display: flex; justify-content: center; }
+.spot-window {
+    width: 100%;
+    max-width: 280px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding: 1rem;
+    border-radius: 20px;
+    background: rgba(14, 6, 10, 0.72);
+    border: 1px solid rgba(212, 167, 106, 0.22);
+    transform: rotate(2deg);
+}
+.spot-head { display: flex; align-items: center; gap: 0.6rem; padding-bottom: 0.6rem; border-bottom: 1px solid rgba(212, 167, 106, 0.15); }
+.spot-head b { display: block; font-size: 0.88rem; color: var(--text); }
+.spot-head small { font-size: 0.7rem; color: var(--gold-light); }
+.spot-avatar {
+    width: 34px; height: 34px; flex: none;
+    display: grid; place-items: center;
+    border-radius: 50%;
+    font-family: 'Playfair Display', serif; font-weight: 700; color: #1a0a10;
+    background: linear-gradient(135deg, var(--gold-light), var(--gold));
+    box-shadow: 0 0 0 3px rgba(212, 167, 106, 0.2);
+}
+.spot-bubble { max-width: 88%; padding: 0.55rem 0.8rem; font-size: 0.78rem; line-height: 1.45; border-radius: 14px; }
+.spot-bubble--me { align-self: flex-end; background: rgba(123, 45, 63, 0.75); border-bottom-right-radius: 4px; }
+.spot-bubble--laura { align-self: flex-start; background: rgba(212, 167, 106, 0.16); border: 1px solid rgba(212, 167, 106, 0.25); border-bottom-left-radius: 4px; }
+.spot-typing { align-self: flex-start; display: flex; gap: 4px; padding: 0.55rem 0.75rem; border-radius: 14px; background: rgba(212, 167, 106, 0.1); }
+.spot-typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--gold-light); animation: spot-dot 1.2s infinite ease-in-out; }
+.spot-typing i:nth-child(2) { animation-delay: 0.15s; }
+.spot-typing i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes spot-dot { 0%, 60%, 100% { opacity: 0.3; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .chat-spotlight::after, .spot-typing i { animation: none; } }
 @media (max-width: 768px) {
-    .navbar, .navbar.scrolled { padding-right: 112px; }
+    .chat-spotlight { grid-template-columns: 1fr; padding: 1.4rem 1.2rem; gap: 1.2rem; }
+    .spot-preview { order: -1; }
+    .spot-window { max-width: 100%; transform: none; }
+    .spot-title { font-size: 1.25rem; }
+    .spot-amount { font-size: 3.8rem; }
+    .spot-btn { align-self: stretch; text-align: center; }
 }
-@media (max-width: 600px) {
-    .navbar, .navbar.scrolled { padding-right: 100px; }
-}
+@media (max-width: 380px) { .spot-amount { font-size: 3.3rem; } .spot-bubble--laura { display: none; } }
