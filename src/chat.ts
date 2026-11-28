@@ -1,0 +1,147 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { randomBytes, createHash, createHmac, timingSafeEqual } from 'crypto';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type Stripe from 'stripe';
+import rateLimit from 'express-rate-limit';
+import type { AccountModule } from './account';
+
+export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
+ const router=Router();
+ const enabled=()=>process.env.CHAT_ENABLED==='true';
+ const wrap=(fn:(req:Request,res:Response)=>Promise<void>)=>(req:Request,res:Response,next:NextFunction)=>{fn(req,res).catch(next);};
+ const check=(result:any)=>{if(result.error) throw new Error('Chat indisponible. Réessayez dans un instant.'); return result.data;};
+ const visitorTokens=new WeakMap<Request,string>();
+ const hash=(req:Request)=>{
+  let token=visitorTokens.get(req);
+  if(!token){
+   const raw=(req.headers.cookie??'').split(';').map(s=>s.trim()).find(s=>s.startsWith('aura_chat='))?.slice(10)??'';
+   const parts=raw.split('.');const candidate=parts[0]??'';const signature=parts[1]??'';
+   const sign=(s:string)=>createHmac('sha256',process.env.CHAT_COOKIE_SECRET||process.env.ADMIN_PASSWORD!).update(s).digest('hex');
+   if(/^[a-f0-9]{64}$/.test(candidate)&&/^[a-f0-9]{64}$/.test(signature)&&timingSafeEqual(Buffer.from(signature),Buffer.from(sign(candidate))))token=candidate;
+   else token=randomBytes(32).toString('hex');
+   visitorTokens.set(req,token);
+   req.res!.cookie('aura_chat',token+'.'+sign(token),{httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production'||!!process.env.RAILWAY_ENVIRONMENT,maxAge:365*24*60*60*1000,path:'/'});
+  }
+  return createHash('sha256').update(token).digest('hex');
+ };
+ const owner=async(req:Request)=>{const u=account?await account.currentUser(req):null;const h=hash(req);return {user:u,filter:'and(visitor_hash.eq.'+h+',user_id.is.null)'+(u?',user_id.eq.'+u.id:'')};};
+ // Conversations rattachées à un compte : le temps disponible est le solde du compte.
+ const withBalances=async(rooms:any[])=>{const ids=[...new Set(rooms.filter(r=>r.user_id).map(r=>r.user_id))];if(!ids.length)return rooms;
+  const users=check(await db.from('users').select('id,balance_seconds').in('id',ids));const bal=new Map(users.map((u:any)=>[u.id,u.balance_seconds]));
+  return rooms.map(r=>r.user_id?{...r,remaining_seconds:bal.get(r.user_id)??0}:r);};
+ const admin=(req:Request,res:Response,next:NextFunction)=>{if(!req.session?.admin){res.status(401).json({error:'Connectez-vous à l’administration.'});return;}next();};
+ router.use((_req,res,next)=>{res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');next();});
+ router.get('/status',wrap(async(_req,res)=>{
+  if(!enabled()){res.json({enabled:false,available:false});return;}
+  const p=check(await db.from('chat_presence').select('available,heartbeat').eq('id',true).single());
+  res.json({enabled:true,available:p.available && Date.now()-Date.parse(p.heartbeat)<30000,price_per_minute:1});
+ }));
+ router.use((req,res,next)=>{if(!enabled()){res.status(503).json({error:'Le chat sera bientôt disponible.'});return;}
+  if(req.method!=='GET' && req.get('origin') && req.get('origin')!==new URL(appUrl).origin){res.status(403).json({error:'Origine refusée.'});return;} next();
+ });
+ const visitor=wrap(async(req,res)=>{
+  const o=await owner(req);
+  const rooms=check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,user_id').or(o.filter).order('created_at',{ascending:false}));res.json(await withBalances(rooms));
+ });
+ router.get('/rooms',visitor);
+ router.post('/rooms',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
+  const o=await owner(req);
+  const name=(typeof req.body.name==='string'?req.body.name.trim():'')||(o.user?.name??'');
+  if(!name || name.length>80){res.status(400).json({error:'Indiquez votre prénom (80 caractères maximum).'});return;}
+  const room=check(await db.from('chat_rooms').insert({name,visitor_hash:hash(req),user_id:o.user?.id??null}).select('id,name,state,remaining_seconds,user_id').single());res.json((await withBalances([room]))[0]);
+ }));
+ router.param('id',(req,res,next,id)=>{
+  if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id)){res.status(400).json({error:'Identifiant invalide.'});return;}
+  owner(req).then(o=>db.from('chat_rooms').select('id').eq('id',id).or(o.filter).maybeSingle()).then(result=>{
+   if(result.error){next(new Error('Chat indisponible'));return;}
+   if(!result.data){res.status(404).json({error:'Conversation introuvable.'});return;} next();
+  }).catch(next);
+ });
+ const act=async(id:string,actor:string,action:string,body?:string,request?:string)=>{
+  const room=check(await db.rpc('chat_action',{p_room:id,p_actor:actor,p_action:action,p_body:body??null,p_request:request??null}));
+  if(room?.ended&&room.user_id&&account)account.chatSessionEnded(room).catch(e=>console.error('Récap chat:',e.message));
+  return room;
+ };
+ const snapshot=async(id:string,actor:string)=>{
+  const room=await act(id,actor,'heartbeat');
+  const messages=check(await db.from('chat_messages').select('id,sender,body,created_at').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
+  return {room,messages:messages.reverse()};
+ };
+ const older=async(req:Request,res:Response,id:string)=>{
+  const before=String(req.query.before??'');const beforeId=String(req.query.before_id??'');
+  if(!/^\d{4}-\d{2}-\d{2}T[0-9:.+Z-]+$/.test(before)||Number.isNaN(Date.parse(before))||!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(beforeId)){res.status(400).json({error:'Curseur invalide.'});return;}
+  const data=check(await db.from('chat_messages').select('id,sender,body,created_at').eq('room_id',id)
+   .or('created_at.lt.'+before+',and(created_at.eq.'+before+',id.lt.'+beforeId+')')
+   .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));res.json(data.reverse());
+ };
+ router.get('/rooms/:id/history',wrap(async(req,res)=>{await older(req,res,String(req.params.id));}));
+ router.get('/rooms/:id',wrap(async(req,res)=>{res.json(await snapshot(String(req.params.id),'client'));}));
+ router.post('/rooms/:id/stop',wrap(async(req,res)=>{res.json(await act(String(req.params.id),'client','stop'));}));
+ const message=async(req:Request,res:Response,id:string,actor:string)=>{
+  const body=typeof req.body.body==='string'?req.body.body.trim():'';
+  if(!body || body.length>2000 || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(req.body.request_id??'')){res.status(400).json({error:'Message invalide (2 000 caractères maximum).'});return;}
+  res.json(await act(id,actor,'send',body,req.body.request_id));
+ };
+ const sendLimiter=rateLimit({windowMs:60000,max:40,standardHeaders:true,legacyHeaders:false});
+ router.post('/rooms/:id/messages',sendLimiter,wrap(async(req,res)=>{await message(req,res,String(req.params.id),'client');}));
+ router.post('/rooms/:id/checkout',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
+  const minutes=req.body.minutes;
+  if(![5,10,20].includes(minutes)){res.status(400).json({error:'Choisissez 5, 10 ou 20 minutes.'});return;}
+  const target=check(await db.from('chat_rooms').select('user_id').eq('id',String(req.params.id)).single());
+  if(target.user_id){
+   // Conversation d'un compte : les minutes sont créditées sur le compte.
+   const user=account?await account.currentUser(req):null;
+   if(!user||user.id!==target.user_id){res.status(401).json({error:'Connectez-vous à votre compte pour ajouter des minutes.'});return;}
+   res.json({url:await account!.createCheckout(user,'minutes_'+minutes,{roomId:String(req.params.id),successUrl:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}'})});return;
+  }
+  const session=await stripe.checkout.sessions.create({mode:'payment',payment_method_types:['card'],
+   line_items:[{price_data:{currency:'eur',unit_amount:100,product_data:{name:'Chat privé avec Laura — 1 € / minute'}},quantity:minutes}],
+   metadata:{service:'live_chat',room_id:String(req.params.id),minutes:String(minutes)},
+   success_url:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}',cancel_url:appUrl+'/chat',
+  });res.json({url:session.url});
+ }));
+ async function credit(session:Stripe.Checkout.Session){
+  const minutes=Number(session.metadata?.minutes);const room=session.metadata?.room_id;
+  if(session.metadata?.service!=='live_chat' || session.payment_status!=='paid')return;
+  if(!room || ![5,10,20].includes(minutes) || session.currency!=='eur' || session.amount_total!==minutes*100)throw new Error('Paiement chat incohérent');
+  check(await db.rpc('chat_credit',{p_session:session.id,p_room:room,p_seconds:minutes*60}));
+ }
+ router.post('/payment',wrap(async(req,res)=>{
+  if(typeof req.body.session_id!=='string'){res.status(400).json({error:'Paiement invalide.'});return;}
+  const session=await stripe.checkout.sessions.retrieve(req.body.session_id);
+  if(session.metadata?.flow==='account'){
+   const user=account?await account.currentUser(req):null;
+   if(!user||session.metadata.user_id!==user.id){res.status(404).json({error:'Paiement introuvable.'});return;}
+   await account!.fulfill(session);res.json({paid:session.payment_status==='paid',room_id:session.metadata.room_id??null});return;
+  }
+  const r=check(await db.from('chat_rooms').select('id').eq('id',session.metadata?.room_id??'00000000-0000-0000-0000-000000000000').eq('visitor_hash',hash(req)).maybeSingle());
+  if(!r){res.status(404).json({error:'Paiement introuvable.'});return;}
+  await credit(session);res.json({paid:session.payment_status==='paid',room_id:r.id});
+ }));
+ router.use('/admin',admin);
+ router.post('/admin/presence',wrap(async(req,res)=>{
+  if(typeof req.body.available!=='boolean'){res.status(400).json({error:'Disponibilité invalide.'});return;}
+  check(await db.from('chat_presence').update({available:req.body.available,heartbeat:new Date().toISOString()}).eq('id',true));
+  if(!req.body.available){
+   const active=check(await db.from('chat_rooms').select('id').eq('state','active'));
+   for(const r of active)await act(r.id,'laura','stop');
+  }
+  res.json({success:true});
+ }));
+ router.get('/admin/rooms',wrap(async(_req,res)=>{
+  const active=check(await db.from('chat_rooms').select('id').eq('state','active'));
+  for(const r of active)await act(r.id,'laura','heartbeat');
+  res.json(await withBalances(check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,client_seen,user_id').order('created_at',{ascending:false}).limit(200))));
+ }));
+ // Admin uses :room rather than :id to avoid the visitor-only parameter hook.
+ router.get('/admin/rooms/:room/history',wrap(async(req,res)=>{await older(req,res,String(req.params.room));}));
+ router.get('/admin/rooms/:room',wrap(async(req,res)=>{res.json(await snapshot(String(req.params.room),'laura'));}));
+ router.post('/admin/rooms/:room/:action',wrap(async(req,res)=>{
+  const action=String(req.params.action),id=String(req.params.room);
+  if(action==='messages'){await message(req,res,id,'laura');return;}
+  if(!['start','stop'].includes(action)){res.status(400).json({error:'Action invalide.'});return;}
+  res.json(await act(id,'laura',action));
+ }));
+ router.use((err:Error,_req:Request,res:Response,_next:NextFunction)=>{console.error('Chat:',err.message);res.status(503).json({error:'Action impossible. Vérifiez la connexion, le crédit et la présence des deux participants.'});});
+ return {router,credit};
+}

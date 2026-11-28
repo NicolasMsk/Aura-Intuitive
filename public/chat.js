@@ -1,0 +1,214 @@
+(() => {
+  'use strict';
+  const admin = document.body.dataset.chatAdmin === 'true';
+  const $ = id => document.getElementById(id);
+  const base = admin ? '/api/chat/admin/rooms' : '/api/chat/rooms';
+  let selected = null, current = null, messages = [], olderMessages = [];
+  let busy = false, online = false, available = false, polling = false, lastRender = '';
+  let pending = null, snapshotAt = 0, serverSeconds = 0, connected = false;
+  let roomListKey = '', selectedVersion = 0, restoredRooms = new Set();
+  const embedded = new URLSearchParams(location.search).get('embed') === '1';
+  if (embedded) document.body.classList.add('embedded');
+  function notifyParent() { if (embedded) parent.postMessage({ type: 'aura-chat-active', active: current?.state === 'active' }, location.origin); }
+  async function api(url, body) {
+    const response = await fetch(url, { method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(response.status === 401 && admin ? 'Connectez-vous à l’administration avant d’ouvrir cet espace.' : data.error || 'Connexion impossible. Réessayez dans un instant.');
+    return data;
+  }
+  function showError(e) { $('error').textContent = e.message || String(e); $('error').hidden = false; }
+  function clearError() { $('error').hidden = true; $('error').textContent = ''; }
+  async function task(fn, button) {
+    if (busy) return;
+    busy = true; clearError();
+    const label = button?.textContent;
+    if (button) { button.disabled = true; button.textContent = 'Un instant…'; button.setAttribute('aria-busy', 'true'); }
+    try { await fn(); } catch (e) { showError(e); }
+    finally { busy = false; if (button) { button.textContent = label; button.removeAttribute('aria-busy'); button.disabled = false; } if (current) updateControls(); }
+  }
+  function draftKey(id) { return 'aura-chat-draft-' + id; }
+  function storeDraft() { if (selected) try { sessionStorage.setItem(draftKey(selected), $('message').value); } catch {} }
+  function readDraft(id) { try { return sessionStorage.getItem(draftKey(id)) || ''; } catch { return ''; } }
+  function updateInput() {
+    $('charCount').textContent = $('message').value.length.toLocaleString('fr-FR') + ' / 2 000';
+    $('message').style.height = 'auto'; $('message').style.height = Math.min($('message').scrollHeight, 160) + 'px';
+    $('sendButton').disabled = busy || !connected || current?.state !== 'active' || !$('message').value.trim();
+  }
+  function showCredit(show) { if (admin) return; $('creditPanel').hidden = !show; $('showCredit').setAttribute('aria-expanded', String(show)); }
+  function updateControls() {
+    const active = current.state === 'active';
+    $('sessionBadge').textContent = active ? 'En cours' : current.state === 'waiting' ? 'En attente' : 'En pause';
+    $('sessionBadge').classList.toggle('active', active);
+    $('message').disabled = !active || !connected;
+    $('message').placeholder = !connected ? 'Reconnexion en cours…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Laura') + '…' : 'Votre échange est en attente ou en pause…';
+    $('stop').disabled = busy || !active || !connected;
+    if (admin) $('start').disabled = busy || active || !current.remaining_seconds || !available || !connected;
+    else { $('buy').disabled = busy || !online || !connected; $('showCredit').textContent = current.remaining_seconds ? 'Ajouter du temps' : 'Choisir mon temps'; }
+    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : 'Votre crédit est conservé. Laura pourra commencer ou reprendre l’échange.';
+    $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente ou la pause.';
+    updateInput(); drawTimer(); notifyParent();
+  }
+  function drawTimer() {
+    if (!current) return;
+    const estimate = connected && current.state === 'active' ? Math.floor((Date.now() - snapshotAt) / 1000) : 0;
+    const seconds = Math.max(0, serverSeconds - Math.min(estimate, 30));
+    $('timer').textContent = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+    $('timer').classList.toggle('low-credit', seconds < 60);
+    $('timer').setAttribute('aria-label', 'Crédit restant : ' + Math.floor(seconds / 60) + ' minutes et ' + seconds % 60 + ' secondes');
+  }
+  function scrollBottom() { const log = $('messages'); log.scrollTop = log.scrollHeight; $('newMessages').hidden = true; }
+  function paintMessages(forceBottom = false) {
+    const key = selected + JSON.stringify(messages);
+    if (key === lastRender) return;
+    const firstRender = !lastRender;
+    lastRender = key;
+    const log = $('messages');
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
+    const previousHeight = log.scrollHeight, previousTop = log.scrollTop;
+    const fragment = document.createDocumentFragment();
+    let day = '';
+    if (!messages.length) {
+      const empty = document.createElement('div'); empty.className = 'message-empty';
+      const star = document.createElement('span'); star.textContent = '✧'; star.setAttribute('aria-hidden', 'true');
+      const title = document.createElement('strong'); title.textContent = 'Votre conversation prend place ici.';
+      const description = document.createElement('span'); description.textContent = admin ? 'Les messages apparaîtront ici après le début de l’échange.' : 'Dès que Laura vous accueille, vous pouvez lui écrire.';
+      empty.append(star, title, description); fragment.append(empty);
+    }
+    for (const message of messages) {
+      const date = new Date(message.created_at), dateKey = date.toLocaleDateString('fr-FR');
+      if (dateKey !== day) { day = dateKey; const separator = document.createElement('p'); separator.className = 'chat-date'; separator.textContent = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }); fragment.append(separator); }
+      const bubble = document.createElement('div'); bubble.className = 'chat-bubble ' + message.sender;
+      const author = document.createElement('span'); author.className = 'chat-author'; author.textContent = message.sender === 'laura' ? 'Laura' : admin ? current.name : 'Vous';
+      const text = document.createElement('span'); text.className = 'chat-text'; text.textContent = message.body;
+      const time = document.createElement('time'); time.className = 'chat-meta'; time.dateTime = message.created_at; time.textContent = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      bubble.append(author, text, time); fragment.append(bubble);
+    }
+    log.replaceChildren(fragment);
+    $('older').hidden = messages.length < 500;
+    if (forceBottom || firstRender || nearBottom) scrollBottom();
+    else { log.scrollTop = previousTop + (loadingOlder ? log.scrollHeight - previousHeight : 0); if (!loadingOlder) $('newMessages').hidden = false; }
+  }
+  let loadingOlder = false;
+  function render(data, forceBottom = false) {
+    current = data.room; serverSeconds = current.remaining_seconds; snapshotAt = Date.now();
+    const combined = new Map([...olderMessages, ...data.messages].map(m => [m.id, m]));
+    messages = [...combined.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    $('welcome').hidden = true; $('conversation').hidden = false;
+    $('roomName').textContent = admin ? current.name : 'Laura';
+    $('roomSubtitle').textContent = admin ? 'Conversation privée avec votre client' : 'Votre guidance personnelle';
+    updateControls(); paintMessages(forceBottom);
+  }
+  async function select(id, focus = false) {
+    if (selected === id && current) return;
+    storeDraft(); selected = id; current = null; lastRender = ''; olderMessages = []; messages = [];
+    const version = ++selectedVersion;
+    const data = await api(base + '/' + id);
+    if (version !== selectedVersion) return;
+    connected = true; $('message').value = readDraft(id); render(data, true);
+    if (!admin && !data.room.remaining_seconds && !restoredRooms.has(id)) { showCredit(true); restoredRooms.add(id); }
+    else if (!admin) showCredit(false);
+    $('sidebar').classList.remove('history-open'); $('historyToggle').setAttribute('aria-expanded', 'false');
+    roomListKey = ''; if (focus && current.state === 'active') $('message').focus();
+  }
+  async function rooms() {
+    const data = await api(base);
+    const key = selected + JSON.stringify(data);
+    if (key !== roomListKey) {
+      roomListKey = key; const list = $('rooms'); const fragment = document.createDocumentFragment();
+      if (!data.length) { const empty = document.createElement('p'); empty.className = 'sidebar-empty'; empty.textContent = 'Vos conversations apparaîtront ici.'; fragment.append(empty); }
+      for (const room of data) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'chat-room'; b.setAttribute('aria-pressed', String(room.id === selected));
+        const title = document.createElement('span'); title.className = 'room-title'; title.textContent = admin ? room.name : 'Avec Laura';
+        const date = document.createElement('span'); date.className = 'room-date'; date.textContent = new Date(room.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+        const state = document.createElement('span'); state.className = 'room-state ' + room.state; state.textContent = room.state === 'active' ? 'En cours' : room.state === 'waiting' ? 'En attente' : 'En pause';
+        b.append(title, date, state); b.onclick = () => task(async () => { await select(room.id, true); await rooms(); }); fragment.append(b);
+      }
+      list.replaceChildren(fragment);
+    }
+    if (!selected && data.length) await select(data[0].id);
+  }
+  async function presence() { await api('/api/chat/admin/presence', { available }); }
+  async function refresh() {
+    if (polling || loadingOlder) return;
+    polling = true;
+    try {
+      const status = await api('/api/chat/status'); connected = status.enabled;
+      if (admin) { $('available').disabled = !status.enabled; if (status.enabled) { await presence(); status.available = available; } }
+      online = status.available;
+      $('presenceDot').classList.toggle('online', online);
+      $('status').textContent = !status.enabled ? 'Le chat ouvrira prochainement.' : online ? 'Laura est disponible' : admin ? 'Vous êtes indisponible' : 'Laura est absente pour le moment. Votre historique reste accessible.';
+      if (!status.enabled) { if (current) updateControls(); return; }
+      if (!admin) $('newRoom').hidden = !online;
+      await rooms();
+      if (selected) { const id = selected, version = selectedVersion; const data = await api(base + '/' + id); if (version === selectedVersion && id === selected) render(data); }
+    } catch (e) {
+      connected = false; $('presenceDot').classList.remove('online');
+      $('status').textContent = 'Connexion interrompue · Nouvelle tentative automatique';
+      if (current) updateControls();
+      if (!current) showError(e);
+    } finally { polling = false; }
+  }
+  $('historyToggle').onclick = () => { const open = $('sidebar').classList.toggle('history-open'); $('historyToggle').setAttribute('aria-expanded', String(open)); };
+  if (admin) {
+    $('available').onchange = () => task(async () => { available = $('available').checked; try { await presence(); await refresh(); } catch (e) { available = false; $('available').checked = false; throw e; } });
+    $('start').onclick = () => task(async () => { await api(base + '/' + selected + '/start', {}); await refresh(); $('message').focus(); }, $('start'));
+  } else {
+    $('showCredit').onclick = () => showCredit($('creditPanel').hidden);
+    $('newRoom').onsubmit = e => { e.preventDefault(); task(async () => { if (!online) throw new Error('Laura est actuellement indisponible.'); const room = await api(base, { name: $('name').value }); await select(room.id); await rooms(); }, $('newRoom').querySelector('button')); };
+    $('buy').onclick = () => task(async () => { storeDraft(); const result = await api(base + '/' + selected + '/checkout', { minutes: Number($('minutes').value) });
+      // Stripe Checkout opens at the top level, including from the site’s chat window.
+      if (embedded) parent.postMessage({ type: 'aura-chat-checkout', url: result.url }, location.origin); else location.assign(result.url);
+    }, $('buy'));
+  }
+  $('stop').onclick = () => task(async () => { await api(base + '/' + selected + '/stop', {}); await refresh(); }, $('stop'));
+  $('message').addEventListener('input', () => { storeDraft(); updateInput(); });
+  $('message').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!$('sendButton').disabled) $('send').requestSubmit(); } });
+  $('send').onsubmit = e => { e.preventDefault(); task(async () => {
+    const body = $('message').value.trim(); if (!body || !selected || current?.state !== 'active') return;
+    const room = selected, originalDraft = $('message').value;
+    if (!pending || pending.body !== body || pending.room !== room) pending = { body, room, request_id: crypto.randomUUID() };
+    await api(base + '/' + room + '/messages', { body: pending.body, request_id: pending.request_id }); pending = null;
+    if (selected === room && $('message').value === originalDraft) { $('message').value = ''; storeDraft(); }
+    await refresh(); scrollBottom(); $('message').focus();
+  }, $('sendButton')); };
+  async function loadOlder() {
+    const first = messages[0]; if (!first) return [];
+    const id = selected;
+    const items = await api(base + '/' + id + '/history?before=' + encodeURIComponent(first.created_at) + '&before_id=' + encodeURIComponent(first.id));
+    if (id !== selected) return [];
+    olderMessages = [...items, ...messages]; render({ room: current, messages });
+    if (!items.length) $('older').hidden = true;
+    return items;
+  }
+  $('older').onclick = () => task(async () => { loadingOlder = true; try { await loadOlder(); } finally { loadingOlder = false; } }, $('older'));
+  $('newMessages').onclick = scrollBottom;
+  $('messages').addEventListener('scroll', () => { const log = $('messages'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) $('newMessages').hidden = true; });
+  $('download').onclick = () => task(async () => {
+    loadingOlder = true;
+    try {
+      while (messages.length && (await loadOlder()).length) {}
+      const content = 'Aura Intuitive — Conversation avec ' + (admin ? current.name : 'Laura') + '\n\n' + messages.map(m => (m.sender === 'laura' ? 'Laura' : current.name) + ' — ' + new Date(m.created_at).toLocaleString('fr-FR') + '\n' + m.body).join('\n\n');
+      const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = 'aura-intuitive-conversation.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } finally { loadingOlder = false; }
+  }, $('download'));
+  async function init() {
+    if (!admin) {
+      const payment = new URLSearchParams(location.search).get('payment');
+      if (payment) try { const result = await api('/api/chat/payment', { session_id: payment }); if (!result.paid) showError(new Error('Paiement en attente de confirmation.')); else { window.history.replaceState({}, '', location.pathname + (embedded ? '?embed=1' : '')); await select(result.room_id); } } catch (e) { showError(e); }
+    }
+    await refresh(); setInterval(refresh, 5000); setInterval(drawTimer, 1000);
+    window.addEventListener('online', refresh);
+    window.addEventListener('offline', () => { connected = false; if (current) updateControls(); });
+  }
+  if (embedded) {
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); parent.postMessage({ type: 'aura-chat-request-close' }, location.origin); } });
+    window.addEventListener('message', async event => {
+      if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'aura-chat-pause-and-close') return;
+      try { if (selected && current?.state === 'active') { await api(base + '/' + selected + '/stop', {}); await refresh(); } parent.postMessage({ type: 'aura-chat-closed' }, location.origin); }
+      catch (e) { showError(new Error('La pause n’a pas pu être confirmée. Réessayez ou attendez la reconnexion.')); parent.postMessage({ type: 'aura-chat-close-failed' }, location.origin); }
+    });
+  }
+  init();
+})();

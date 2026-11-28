@@ -4,6 +4,8 @@
    ═══════════════════════════════════════════════════════ */
 
 import 'dotenv/config';
+import { installChat } from './chat';
+import { installAccount } from './account';
 import express, { Request, Response, NextFunction } from 'express';
 import compression from 'compression';
 import path from 'path';
@@ -46,7 +48,7 @@ const resend = new Resend(process.env.RESEND_API_KEY!);
 
 const PORT = Number(process.env.PORT) || 3000;
 const APP_URL = process.env.APP_URL || `http://localhost:${PORT}`;
-const EMAIL_FROM = process.env.EMAIL_FROM || 'Aura Intuitive <noreply@auraintuitive.com>';
+const EMAIL_FROM = process.env.EMAIL_FROM || 'Aura Intuitive <noreply@auraintuitive.fr>';
 
 /* ── Express setup ──────────────────────────────────── */
 
@@ -108,7 +110,10 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Apply general rate limiter to API routes
-app.use('/api/', generalLimiter);
+app.use('/api/', (req, res, next) => {
+  if (req.path.startsWith('/chat/')) { next(); return; }
+  generalLimiter(req, res, next);
+});
 
 app.use(
   cookieSession({
@@ -120,6 +125,12 @@ app.use(
     secure: isProduction, // HTTPS only in production
   }),
 );
+
+const account = installAccount({ db: supabase, stripe, resend, appUrl: APP_URL, emailFrom: EMAIL_FROM, secure: isProduction });
+app.use('/api/account', account.router);
+
+const liveChat = installChat(supabase, stripe, APP_URL, account);
+app.use('/api/chat', rateLimit({ windowMs: 60000, max: 150, standardHeaders: true, legacyHeaders: false }), liveChat.router);
 
 // Static assets with cache (images, CSS, JS: 30 days)
 app.use('/images', express.static(path.join(__dirname, '..', 'public', 'images'), {
@@ -199,6 +210,30 @@ async function webhookHandler(req: Request, res: Response): Promise<void> {
   } catch (err: any) {
     console.error('⚠️  Webhook signature verification failed:', err.message);
     res.status(400).json({ error: `Webhook Error: ${err.message}` });
+    return;
+  }
+
+  // Achats depuis l'espace client (minutes ou one-shot) — idempotent.
+  if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') &&
+      (event.data.object as Stripe.Checkout.Session).metadata?.flow === 'account') {
+    try {
+      await account.fulfill(event.data.object as Stripe.Checkout.Session);
+      res.json({ received: true });
+    } catch (err: any) {
+      console.error('❌  Account payment:', err.message);
+      res.status(500).json({ error: 'Account payment could not be recorded. Retry required.' });
+    }
+    return;
+  }
+
+  if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') &&
+      (event.data.object as Stripe.Checkout.Session).metadata?.service === 'live_chat') {
+    try {
+      await liveChat.credit(event.data.object as Stripe.Checkout.Session);
+      res.json({ received: true });
+    } catch {
+      res.status(500).json({ error: 'Chat payment could not be recorded. Retry required.' });
+    }
     return;
   }
 

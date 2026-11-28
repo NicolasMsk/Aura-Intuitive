@@ -131,3 +131,7 @@ git push
 | `EMAIL_FROM` | Adresse d'envoi (ex: `Aura Intuitive <noreply@votre-domaine.com>`) |
 | `ADMIN_PASSWORD` | Mot de passe pour le panel admin |
 | `APP_URL` | URL publique du site |
+
+## Chat privé avec Laura
+
+Interface client sur `/chat`, espace Laura sur `/chat-admin` après connexion à `/admin`. Activation, migration Supabase et vérifications : [guide du chat](docs/live-chat.md). Le chat reste désactivé par défaut. Tests UX : `node scripts/test-chat-ux.cjs`.

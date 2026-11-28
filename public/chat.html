@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+  <title>Votre espace avec Laura · Aura Intuitive</title>
+  <link rel="stylesheet" href="/chat.css">
+</head>
+<body data-chat-admin="false">
+  <main class="chat-app">
+    <header class="app-header"><a class="brand" href="/" target="_top"><span aria-hidden="true">✦</span> Aura Intuitive</a><a class="back-link" href="/" target="_top">Retour au site</a></header>
+    <div class="app-intro"><div><p class="eyebrow">VOTRE PARENTHÈSE PERSONNELLE</p><h1>Un moment pour vous.</h1></div><p>Posez vos mots. Laura vous accompagne.</p></div>
+    <p id="error" class="chat-error" role="alert" hidden></p>
+    <div class="chat-shell">
+      <aside class="sidebar" id="sidebar" aria-label="Vos conversations">
+        <div class="sidebar-heading"><h2>Votre espace</h2><button id="historyToggle" class="text-button mobile-only" type="button" aria-expanded="false" aria-controls="historyPanel">Historique</button></div>
+        <div class="presence-card"><span class="presence-dot" id="presenceDot" aria-hidden="true"></span><p id="status" role="status">Connexion à votre espace…</p></div>
+        <form id="newRoom" class="new-room" hidden><label for="name">Comment vous appelez-vous ?</label><input id="name" name="name" maxlength="80" autocomplete="given-name" placeholder="Votre prénom" required><button class="primary-button" type="submit"><span aria-hidden="true">＋</span> Nouvelle conversation</button></form>
+        <div id="historyPanel" class="history-panel"><p class="eyebrow history-label">MES CONVERSATIONS</p><div id="rooms" class="rooms-list"><p class="sidebar-empty">Vos conversations apparaîtront ici.</p></div><details class="history-help"><summary>À propos de l’historique</summary><p>Vos échanges restent accessibles sur ce navigateur. Si vous effacez ses cookies, cet accès est perdu. Vous pouvez aussi télécharger vos messages.</p></details></div>
+        <div class="sidebar-footer"><span aria-hidden="true">✧</span><span>Un espace privé.<br>À votre rythme.</span></div>
+      </aside>
+      <section id="welcome" class="welcome-panel" aria-labelledby="welcomeTitle"><div class="welcome-symbol" aria-hidden="true">✦</div><p class="eyebrow">ÉCOUTE & GUIDANCE</p><h2 id="welcomeTitle">Bienvenue dans votre bulle.</h2><p>Un échange personnel avec Laura, pour faire le point sur ce qui vous tient à cœur.</p><ol class="welcome-steps"><li><span>Votre espace</span>Indiquez votre prénom pour commencer.</li><li><span>Votre temps</span>Choisissez 5, 10 ou 20 minutes à 1 €/min.</li><li><span>Votre échange</span>Le compteur démarre quand Laura vous accueille.</li></ol><p class="welcome-note">Le temps d’attente n’est pas décompté.</p></section>
+      <section id="conversation" class="conversation" aria-labelledby="roomName" hidden>
+        <header class="conversation-header"><div class="person"><span class="avatar" aria-hidden="true">L</span><div><h2 id="roomName">Laura</h2><p id="roomSubtitle">Votre guidance personnelle</p></div></div><div class="session-badge" id="sessionBadge">En attente</div></header>
+        <div class="credit-bar"><div><span class="credit-label">TEMPS DISPONIBLE</span><strong id="timer" aria-label="Crédit restant">00:00</strong><span class="rate-label">1 € / min</span></div><div class="session-actions"><button id="showCredit" class="secondary-button" type="button" aria-expanded="false" aria-controls="creditPanel">Ajouter du temps</button><button id="stop" class="text-button" type="button" disabled>Pause</button></div></div>
+        <div id="creditPanel" class="credit-panel" hidden><div><h3>Un peu de temps pour vous</h3><p>Le temps inutilisé reste disponible dans cette conversation.</p></div><div class="credit-purchase"><label class="sr-only" for="minutes">Choisir la durée</label><select id="minutes"><option value="5">5 min · 5 €</option><option value="10">10 min · 10 €</option><option value="20">20 min · 20 €</option></select><button id="buy" class="primary-button" type="button">Continuer au paiement</button></div><small>Paiement sécurisé par Stripe · Aucun abonnement</small></div>
+        <p id="sessionHint" class="session-hint" role="status">Votre temps reste disponible tant que Laura n’a pas accepté l’échange.</p>
+        <div class="message-area"><button id="older" class="text-button older-button" type="button">Voir les messages précédents</button><div id="messages" class="chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages de la conversation"></div><button id="newMessages" class="new-messages" type="button" hidden>Nouveaux messages</button></div>
+        <form id="send" class="composer"><label for="message" class="sr-only">Votre message à Laura</label><div class="composer-box"><textarea id="message" maxlength="2000" rows="2" placeholder="Votre message à Laura…" disabled required></textarea><button id="sendButton" class="primary-button send-button" type="submit" disabled>Envoyer</button></div><div class="composer-footer"><span id="composerHint">L’échange commencera lorsque Laura sera prête.</span><span id="charCount">0 / 2 000</span></div></form>
+        <footer class="conversation-footer"><button id="download" class="text-button" type="button">Télécharger l’échange</button><details><summary>Comment le temps est-il calculé ?</summary><p>1 € par minute, décompté à la seconde pendant l’échange. Une pause conserve le crédit restant. En cas de coupure, le compteur s’arrête au plus tard 30 secondes après le dernier signal de présence.</p></details></footer>
+      </section>
+    </div><p class="app-footnote">✦ Aura Intuitive · Avec lumière et bienveillance</p>
+  </main><script src="/chat.js" defer></script>
+</body></html>
