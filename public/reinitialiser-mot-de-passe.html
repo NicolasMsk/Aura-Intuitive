@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Nouveau mot de passe · Aura Intuitive</title>
+  <link rel="icon" href="/favicon_io/favicon-32x32.png">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/compte.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="top"><a class="brand" href="/">✦ Aura Intuitive</a><nav><a href="/compte">Mon compte</a></nav></header>
+    <section style="max-width:440px;margin:40px auto 80px">
+      <div class="card">
+        <h1 style="font-size:1.7rem;margin-bottom:8px">Nouveau mot de passe</h1>
+        <p class="hint" style="margin:0 0 18px">Choisissez un mot de passe d’au moins 8 caractères.</p>
+        <div id="error" class="alert alert-error" role="alert" hidden></div>
+        <form id="resetForm">
+          <label>Nouveau mot de passe<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+          <label>Confirmer<input name="confirm" type="password" autocomplete="new-password" minlength="8" required></label>
+          <button class="btn btn-primary" type="submit">Enregistrer et me connecter</button>
+        </form>
+      </div>
+    </section>
+  </div>
+  <script>
+    (() => {
+      const token = new URLSearchParams(location.search).get('token') || '';
+      history.replaceState(null, '', '/reinitialiser-mot-de-passe'); // le jeton ne reste pas dans l'historique
+      const form = document.getElementById('resetForm'), err = document.getElementById('error');
+      const fail = (m) => { err.textContent = m; err.hidden = false; };
+      if (!/^[a-f0-9]{64}$/.test(token)) { fail('Ce lien est invalide. Refaites une demande depuis la page de connexion.'); form.hidden = true; }
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault(); err.hidden = true;
+        const { password, confirm } = Object.fromEntries(new FormData(form));
+        if (password !== confirm) return fail('Les deux mots de passe ne correspondent pas.');
+        const btn = form.querySelector('button'); btn.disabled = true;
+        try {
+          const res = await fetch('/api/account/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password }) });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(json.error || 'Une erreur est survenue.');
+          location.href = '/compte';
+        } catch (e2) { fail(e2.message); btn.disabled = false; }
+      });
+    })();
+  </script>
+</body>
+</html>

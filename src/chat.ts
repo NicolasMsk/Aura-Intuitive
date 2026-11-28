@@ -3,8 +3,9 @@ import { randomBytes, createHash, createHmac, timingSafeEqual } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
+import type { AccountModule } from './account';
 
-export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string) {
+export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
  const enabled=()=>process.env.CHAT_ENABLED==='true';
  const wrap=(fn:(req:Request,res:Response)=>Promise<void>)=>(req:Request,res:Response,next:NextFunction)=>{fn(req,res).catch(next);};
@@ -23,6 +24,11 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string) 
   }
   return createHash('sha256').update(token).digest('hex');
  };
+ const owner=async(req:Request)=>{const u=account?await account.currentUser(req):null;const h=hash(req);return {user:u,filter:'and(visitor_hash.eq.'+h+',user_id.is.null)'+(u?',user_id.eq.'+u.id:'')};};
+ // Conversations rattachées à un compte : le temps disponible est le solde du compte.
+ const withBalances=async(rooms:any[])=>{const ids=[...new Set(rooms.filter(r=>r.user_id).map(r=>r.user_id))];if(!ids.length)return rooms;
+  const users=check(await db.from('users').select('id,balance_seconds').in('id',ids));const bal=new Map(users.map((u:any)=>[u.id,u.balance_seconds]));
+  return rooms.map(r=>r.user_id?{...r,remaining_seconds:bal.get(r.user_id)??0}:r);};
  const admin=(req:Request,res:Response,next:NextFunction)=>{if(!req.session?.admin){res.status(401).json({error:'Connectez-vous à l’administration.'});return;}next();};
  router.use((_req,res,next)=>{res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');next();});
  router.get('/status',wrap(async(_req,res)=>{
@@ -34,22 +40,28 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string) 
   if(req.method!=='GET' && req.get('origin') && req.get('origin')!==new URL(appUrl).origin){res.status(403).json({error:'Origine refusée.'});return;} next();
  });
  const visitor=wrap(async(req,res)=>{
-  const rooms=check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at').eq('visitor_hash',hash(req)).order('created_at',{ascending:false}));res.json(rooms);
+  const o=await owner(req);
+  const rooms=check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,user_id').or(o.filter).order('created_at',{ascending:false}));res.json(await withBalances(rooms));
  });
  router.get('/rooms',visitor);
  router.post('/rooms',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
-  const name=typeof req.body.name==='string'?req.body.name.trim():'';
+  const o=await owner(req);
+  const name=(typeof req.body.name==='string'?req.body.name.trim():'')||(o.user?.name??'');
   if(!name || name.length>80){res.status(400).json({error:'Indiquez votre prénom (80 caractères maximum).'});return;}
-  const room=check(await db.from('chat_rooms').insert({name,visitor_hash:hash(req)}).select('id,name,state,remaining_seconds').single());res.json(room);
+  const room=check(await db.from('chat_rooms').insert({name,visitor_hash:hash(req),user_id:o.user?.id??null}).select('id,name,state,remaining_seconds,user_id').single());res.json((await withBalances([room]))[0]);
  }));
  router.param('id',(req,res,next,id)=>{
   if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id)){res.status(400).json({error:'Identifiant invalide.'});return;}
-  Promise.resolve(db.from('chat_rooms').select('id').eq('id',id).eq('visitor_hash',hash(req)).maybeSingle()).then(result=>{
+  owner(req).then(o=>db.from('chat_rooms').select('id').eq('id',id).or(o.filter).maybeSingle()).then(result=>{
    if(result.error){next(new Error('Chat indisponible'));return;}
    if(!result.data){res.status(404).json({error:'Conversation introuvable.'});return;} next();
   }).catch(next);
  });
- const act=async(id:string,actor:string,action:string,body?:string,request?:string)=>check(await db.rpc('chat_action',{p_room:id,p_actor:actor,p_action:action,p_body:body??null,p_request:request??null}));
+ const act=async(id:string,actor:string,action:string,body?:string,request?:string)=>{
+  const room=check(await db.rpc('chat_action',{p_room:id,p_actor:actor,p_action:action,p_body:body??null,p_request:request??null}));
+  if(room?.ended&&room.user_id&&account)account.chatSessionEnded(room).catch(e=>console.error('Récap chat:',e.message));
+  return room;
+ };
  const snapshot=async(id:string,actor:string)=>{
   const room=await act(id,actor,'heartbeat');
   const messages=check(await db.from('chat_messages').select('id,sender,body,created_at').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
@@ -75,6 +87,13 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string) 
  router.post('/rooms/:id/checkout',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
   const minutes=req.body.minutes;
   if(![5,10,20].includes(minutes)){res.status(400).json({error:'Choisissez 5, 10 ou 20 minutes.'});return;}
+  const target=check(await db.from('chat_rooms').select('user_id').eq('id',String(req.params.id)).single());
+  if(target.user_id){
+   // Conversation d'un compte : les minutes sont créditées sur le compte.
+   const user=account?await account.currentUser(req):null;
+   if(!user||user.id!==target.user_id){res.status(401).json({error:'Connectez-vous à votre compte pour ajouter des minutes.'});return;}
+   res.json({url:await account!.createCheckout(user,'minutes_'+minutes,{roomId:String(req.params.id),successUrl:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}'})});return;
+  }
   const session=await stripe.checkout.sessions.create({mode:'payment',payment_method_types:['card'],
    line_items:[{price_data:{currency:'eur',unit_amount:100,product_data:{name:'Chat privé avec Laura — 1 € / minute'}},quantity:minutes}],
    metadata:{service:'live_chat',room_id:String(req.params.id),minutes:String(minutes)},
@@ -90,6 +109,11 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string) 
  router.post('/payment',wrap(async(req,res)=>{
   if(typeof req.body.session_id!=='string'){res.status(400).json({error:'Paiement invalide.'});return;}
   const session=await stripe.checkout.sessions.retrieve(req.body.session_id);
+  if(session.metadata?.flow==='account'){
+   const user=account?await account.currentUser(req):null;
+   if(!user||session.metadata.user_id!==user.id){res.status(404).json({error:'Paiement introuvable.'});return;}
+   await account!.fulfill(session);res.json({paid:session.payment_status==='paid',room_id:session.metadata.room_id??null});return;
+  }
   const r=check(await db.from('chat_rooms').select('id').eq('id',session.metadata?.room_id??'00000000-0000-0000-0000-000000000000').eq('visitor_hash',hash(req)).maybeSingle());
   if(!r){res.status(404).json({error:'Paiement introuvable.'});return;}
   await credit(session);res.json({paid:session.payment_status==='paid',room_id:r.id});
@@ -107,7 +131,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string) 
  router.get('/admin/rooms',wrap(async(_req,res)=>{
   const active=check(await db.from('chat_rooms').select('id').eq('state','active'));
   for(const r of active)await act(r.id,'laura','heartbeat');
-  res.json(check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,client_seen').order('created_at',{ascending:false}).limit(200)));
+  res.json(await withBalances(check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,client_seen,user_id').order('created_at',{ascending:false}).limit(200))));
  }));
  // Admin uses :room rather than :id to avoid the visitor-only parameter hook.
  router.get('/admin/rooms/:room/history',wrap(async(req,res)=>{await older(req,res,String(req.params.room));}));

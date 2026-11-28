@@ -1,0 +1,371 @@
+/* ═══════════════════════════════════════════════════════
+   AURA INTUITIVE — Espace client
+   Comptes, session signée, offres, paiements, e-mails.
+   ═══════════════════════════════════════════════════════ */
+
+import { Router, Request, Response, NextFunction } from 'express';
+import { randomBytes, scrypt as scryptCb, createHash, createHmac, timingSafeEqual } from 'crypto';
+import { promisify } from 'util';
+import rateLimit from 'express-rate-limit';
+import type Stripe from 'stripe';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Resend } from 'resend';
+
+const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+
+export interface AccountUser {
+  id: string;
+  email: string;
+  name: string;
+  balance_seconds: number;
+  password_hash: string;
+  created_at: string;
+}
+
+interface Deps {
+  db: SupabaseClient;
+  stripe: Stripe;
+  resend: Resend;
+  appUrl: string;
+  emailFrom: string;
+  secure: boolean;
+}
+
+const COOKIE = 'aura_user';
+const SESSION_DAYS = 30;
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+const USER_COLS = 'id,email,name,balance_seconds,password_hash,created_at';
+
+/* ── Mots de passe (scrypt, sel aléatoire) ──────────── */
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const key = await scrypt(password, salt, 64);
+  return `scrypt$${salt.toString('hex')}$${key.toString('hex')}`;
+}
+
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [algo, saltHex, keyHex] = stored.split('$');
+  if (algo !== 'scrypt' || !saltHex || !keyHex) return false;
+  const key = await scrypt(password, Buffer.from(saltHex, 'hex'), 64);
+  const expected = Buffer.from(keyHex, 'hex');
+  return expected.length === key.length && timingSafeEqual(expected, key);
+}
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/* ── Formatage ──────────────────────────────────────── */
+
+export const formatDuration = (seconds: number): string => {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return s ? `${m} min ${String(s).padStart(2, '0')} s` : `${m} min`;
+};
+const euros = (cents: number) => (cents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+/* ── Gabarit e-mail ─────────────────────────────────── */
+
+function emailLayout(title: string, body: string, cta?: { label: string; url: string }): string {
+  const button = cta
+    ? `<p style="text-align:center;margin:28px 0 8px"><a href="${esc(cta.url)}" style="display:inline-block;background:#7b2d3f;color:#fff;text-decoration:none;padding:13px 26px;border-radius:999px;font-weight:600">${esc(cta.label)}</a></p>`
+    : '';
+  return `<!doctype html><html lang="fr"><body style="margin:0;background:#f6f0ec;font-family:Inter,Arial,sans-serif;color:#2b1a20">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border-radius:16px;overflow:hidden">
+<tr><td style="background:#5c1a2e;padding:22px 28px;color:#e8c99b;font-family:Georgia,serif;font-size:20px">✦ Aura Intuitive</td></tr>
+<tr><td style="padding:28px">
+<h1 style="font-family:Georgia,serif;font-size:22px;margin:0 0 16px;color:#5c1a2e">${esc(title)}</h1>
+<div style="font-size:15px;line-height:1.6">${body}</div>${button}
+</td></tr>
+<tr><td style="padding:16px 28px;background:#faf6f3;font-size:12px;color:#8a7178">Aura Intuitive · voyance &amp; guidance en ligne<br>Cet e-mail concerne votre compte client.</td></tr>
+</table></td></tr></table></body></html>`;
+}
+
+/* ═══════════════════════════════════════════════════════ */
+
+export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }: Deps) {
+  const router = Router();
+  const secret = process.env.ACCOUNT_SESSION_SECRET || process.env.CHAT_COOKIE_SECRET || process.env.ADMIN_PASSWORD!;
+  if (!process.env.ACCOUNT_SESSION_SECRET) console.warn('⚠️  ACCOUNT_SESSION_SECRET non défini — secret de repli utilisé pour les sessions client.');
+
+  const wrap = (fn: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response, next: NextFunction) => { fn(req, res).catch(next); };
+  const ok = <T>(r: { data: T; error: any }): T => { if (r.error) throw new Error(r.error.message); return r.data; };
+
+  /* ── Session signée : uid.expiry.hmac(uid.expiry.passwordFingerprint) ── */
+
+  const fingerprint = (u: AccountUser) => sha256(u.password_hash).slice(0, 16);
+  const sign = (payload: string) => createHmac('sha256', secret).update(payload).digest('hex');
+
+  function setSession(res: Response, user: AccountUser): void {
+    const exp = Date.now() + SESSION_DAYS * 86400000;
+    const sig = sign(`${user.id}.${exp}.${fingerprint(user)}`);
+    res.cookie(COOKIE, `${user.id}.${exp}.${sig}`, { httpOnly: true, sameSite: 'lax', secure, maxAge: SESSION_DAYS * 86400000, path: '/' });
+  }
+  const clearSession = (res: Response) => res.clearCookie(COOKIE, { path: '/' });
+
+  const cache = new WeakMap<Request, Promise<AccountUser | null>>();
+  function currentUser(req: Request): Promise<AccountUser | null> {
+    let p = cache.get(req);
+    if (!p) {
+      p = (async () => {
+        const raw = (req.headers.cookie ?? '').split(';').map((s) => s.trim()).find((s) => s.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1) ?? '';
+        const [id, exp, sig] = decodeURIComponent(raw).split('.');
+        if (!id || !exp || !sig || !/^[0-9a-f-]{36}$/i.test(id) || !/^[a-f0-9]{64}$/.test(sig) || Number(exp) < Date.now()) return null;
+        const { data } = await db.from('users').select(USER_COLS).eq('id', id).maybeSingle();
+        if (!data) return null;
+        const user = data as AccountUser;
+        const expected = sign(`${id}.${exp}.${fingerprint(user)}`);
+        return timingSafeEqual(Buffer.from(sig), Buffer.from(expected)) ? user : null;
+      })().catch(() => null);
+      cache.set(req, p);
+    }
+    return p;
+  }
+
+  async function requireUser(req: Request, res: Response): Promise<AccountUser | null> {
+    const user = await currentUser(req);
+    if (!user) res.status(401).json({ error: 'Connectez-vous à votre compte.' });
+    return user;
+  }
+
+  const publicUser = (u: AccountUser) => ({ id: u.id, email: u.email, name: u.name, balance_seconds: u.balance_seconds, created_at: u.created_at });
+
+  async function sendMail(to: string, subject: string, html: string): Promise<void> {
+    try {
+      // Le SDK Resend renvoie ses erreurs au lieu de les lever.
+      const { error } = await resend.emails.send({ from: emailFrom, to, subject, html });
+      if (error) console.error(`⚠️  E-mail "${subject}" refusé par Resend:`, error.message);
+    } catch (err: any) {
+      console.error(`⚠️  E-mail "${subject}" non envoyé:`, err.message);
+    }
+  }
+
+  /* ── Limites de débit ── */
+  const limiter = (max: number, minutes = 15) => rateLimit({
+    windowMs: minutes * 60000, max, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Trop de tentatives. Réessayez dans quelques minutes.' },
+  });
+
+  router.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    // Protection CSRF : les écritures doivent venir du site lui-même.
+    const origin = req.get('origin');
+    if (req.method !== 'GET' && origin && origin !== new URL(appUrl).origin) { res.status(403).json({ error: 'Origine refusée.' }); return; }
+    next();
+  });
+
+  /* ── Inscription ── */
+  router.post('/register', limiter(10, 60), wrap(async (req, res) => {
+    const email = String(req.body.email ?? '').trim().toLowerCase();
+    const name = String(req.body.name ?? '').trim();
+    const password = String(req.body.password ?? '');
+    if (!EMAIL_RE.test(email) || email.length > 254) { res.status(400).json({ error: 'Adresse e-mail invalide.' }); return; }
+    if (!name || name.length > 80) { res.status(400).json({ error: 'Indiquez votre prénom (80 caractères maximum).' }); return; }
+    if (password.length < 8 || password.length > 200) { res.status(400).json({ error: 'Le mot de passe doit contenir au moins 8 caractères.' }); return; }
+
+    const { data, error } = await db.from('users').insert({ email, name, password_hash: await hashPassword(password) }).select(USER_COLS).single();
+    if (error) {
+      if (error.code === '23505') { res.status(409).json({ error: 'Un compte existe déjà avec cette adresse. Connectez-vous ou réinitialisez votre mot de passe.' }); return; }
+      throw new Error(error.message);
+    }
+    const user = data as AccountUser;
+    setSession(res, user);
+    await sendMail(user.email, 'Bienvenue sur Aura Intuitive ✦', emailLayout(`Bienvenue ${user.name}`,
+      `<p>Votre compte client est créé. Vous pouvez désormais :</p>
+       <ul><li>acheter des minutes de chat avec Laura et suivre votre solde ;</li>
+       <li>commander une consultation par e-mail (Oui / Non ou Ressenti) ;</li>
+       <li>retrouver l'historique de vos consultations et de vos paiements.</li></ul>`,
+      { label: 'Accéder à mon espace', url: `${appUrl}/compte` }));
+    res.json({ user: publicUser(user) });
+  }));
+
+  /* ── Connexion / déconnexion ── */
+  router.post('/login', limiter(10), wrap(async (req, res) => {
+    const email = String(req.body.email ?? '').trim().toLowerCase();
+    const password = String(req.body.password ?? '');
+    const { data } = await db.from('users').select(USER_COLS).eq('email', email).maybeSingle();
+    const user = data as AccountUser | null;
+    // Toujours calculer un hachage pour ne pas révéler l'existence du compte par le temps de réponse.
+    const valid = user ? await verifyPassword(password, user.password_hash) : (await hashPassword(password), false);
+    if (!user || !valid) { res.status(401).json({ error: 'E-mail ou mot de passe incorrect.' }); return; }
+    setSession(res, user);
+    res.json({ user: publicUser(user) });
+  }));
+
+  router.post('/logout', (_req, res) => { clearSession(res); res.json({ success: true }); });
+
+  /* ── Mot de passe oublié ── */
+  router.post('/forgot', limiter(5), wrap(async (req, res) => {
+    const email = String(req.body.email ?? '').trim().toLowerCase();
+    const generic = { success: true, message: 'Si un compte existe pour cette adresse, un e-mail de réinitialisation vient d\'être envoyé.' };
+    if (!EMAIL_RE.test(email)) { res.json(generic); return; }
+    const { data } = await db.from('users').select('id,name,email').eq('email', email).maybeSingle();
+    if (data) {
+      const token = randomBytes(32).toString('hex');
+      ok(await db.from('password_resets').insert({ token_hash: sha256(token), user_id: data.id, expires_at: new Date(Date.now() + 3600000).toISOString() }));
+      const url = `${appUrl}/reinitialiser-mot-de-passe?token=${token}`;
+      await sendMail(data.email, 'Réinitialisation de votre mot de passe — Aura Intuitive', emailLayout('Réinitialiser votre mot de passe',
+        `<p>Bonjour ${esc(data.name)},</p><p>Vous avez demandé à réinitialiser votre mot de passe. Ce lien est valable <strong>1 heure</strong> et ne fonctionne qu'une fois.</p>
+         <p style="color:#8a7178;font-size:13px">Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : votre mot de passe reste inchangé.</p>`,
+        { label: 'Choisir un nouveau mot de passe', url }));
+    }
+    res.json(generic);
+  }));
+
+  router.post('/reset', limiter(10), wrap(async (req, res) => {
+    const token = String(req.body.token ?? '');
+    const password = String(req.body.password ?? '');
+    if (!/^[a-f0-9]{64}$/.test(token)) { res.status(400).json({ error: 'Lien invalide ou expiré.' }); return; }
+    if (password.length < 8 || password.length > 200) { res.status(400).json({ error: 'Le mot de passe doit contenir au moins 8 caractères.' }); return; }
+    // Consommation atomique du jeton : une seule requête peut le marquer utilisé.
+    const used = ok(await db.from('password_resets').update({ used_at: new Date().toISOString() })
+      .eq('token_hash', sha256(token)).is('used_at', null).gt('expires_at', new Date().toISOString()).select('user_id'));
+    if (!used || !used.length) { res.status(400).json({ error: 'Lien invalide ou expiré. Refaites une demande.' }); return; }
+    const userId = used[0]!.user_id;
+    const user = ok(await db.from('users').update({ password_hash: await hashPassword(password), updated_at: new Date().toISOString() })
+      .eq('id', userId).select(USER_COLS).single()) as AccountUser;
+    await db.from('password_resets').delete().eq('user_id', userId).is('used_at', null);
+    setSession(res, user);
+    res.json({ user: publicUser(user) });
+  }));
+
+  /* ── Tableau de bord ── */
+  router.get('/me', wrap(async (req, res) => {
+    const user = await currentUser(req);
+    const packages = ok(await db.from('packages').select('id,kind,name,description,minutes,price_cents').eq('active', true).order('sort'));
+    if (!user) { res.json({ user: null, packages }); return; }
+    const [consultations, transactions, sessions] = await Promise.all([
+      db.from('consultations').select('id,service,amount,status,message,response,created_at,submitted_at,answered_at,stripe_session_id')
+        .eq('user_id', user.id).order('created_at', { ascending: false }).limit(100),
+      db.from('transactions').select('id,kind,package_id,amount_cents,seconds_delta,created_at,updated_at')
+        .eq('user_id', user.id).order('created_at', { ascending: false }).limit(200),
+      db.from('chat_rooms').select('id,name,state,used_seconds,created_at').eq('user_id', user.id).order('created_at', { ascending: false }).limit(100),
+    ]);
+    res.json({
+      user: publicUser(user),
+      packages,
+      consultations: (ok(consultations) ?? []).map((c: any) => ({ ...c, form_url: c.status === 'paid' ? `/form?session_id=${encodeURIComponent(c.stripe_session_id)}` : null, stripe_session_id: undefined })),
+      transactions: ok(transactions),
+      chat_sessions: ok(sessions),
+    });
+  }));
+
+  router.post('/profile', wrap(async (req, res) => {
+    const user = await requireUser(req, res); if (!user) return;
+    const name = String(req.body.name ?? '').trim();
+    if (!name || name.length > 80) { res.status(400).json({ error: 'Indiquez votre prénom (80 caractères maximum).' }); return; }
+    const updated = ok(await db.from('users').update({ name, updated_at: new Date().toISOString() }).eq('id', user.id).select(USER_COLS).single()) as AccountUser;
+    res.json({ user: publicUser(updated) });
+  }));
+
+  router.post('/password', limiter(10), wrap(async (req, res) => {
+    const user = await requireUser(req, res); if (!user) return;
+    const current = String(req.body.current ?? '');
+    const next = String(req.body.password ?? '');
+    if (!(await verifyPassword(current, user.password_hash))) { res.status(400).json({ error: 'Mot de passe actuel incorrect.' }); return; }
+    if (next.length < 8 || next.length > 200) { res.status(400).json({ error: 'Le nouveau mot de passe doit contenir au moins 8 caractères.' }); return; }
+    const updated = ok(await db.from('users').update({ password_hash: await hashPassword(next), updated_at: new Date().toISOString() })
+      .eq('id', user.id).select(USER_COLS).single()) as AccountUser;
+    setSession(res, updated); // les autres sessions sont invalidées (empreinte du mot de passe)
+    res.json({ success: true });
+  }));
+
+  /* ── Achat (Stripe Checkout) ── */
+  async function createCheckout(user: AccountUser, packageId: string, opts: { roomId?: string; successUrl?: string } = {}): Promise<string> {
+    const pk = ok(await db.from('packages').select('*').eq('id', packageId).eq('active', true).maybeSingle()) as any;
+    if (!pk) throw Object.assign(new Error('Offre indisponible.'), { status: 400 });
+    const success = opts.successUrl
+      ?? (pk.kind === 'one_shot' ? `${appUrl}/form?session_id={CHECKOUT_SESSION_ID}` : `${appUrl}/compte?paiement={CHECKOUT_SESSION_ID}`);
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      payment_method_types: ['card'],
+      customer_email: user.email,
+      client_reference_id: user.id,
+      line_items: [{ price_data: { currency: 'eur', unit_amount: pk.price_cents, product_data: { name: pk.kind === 'minutes' ? `${pk.name} de chat avec Laura` : pk.name } }, quantity: 1 }],
+      // `service` garde le nom de la prestation : le parcours /form existant s'en sert.
+      metadata: { flow: 'account', user_id: user.id, package_id: pk.id, service: pk.kind === 'one_shot' ? pk.service : 'account_minutes', ...(opts.roomId ? { room_id: opts.roomId } : {}) },
+      success_url: success,
+      cancel_url: `${appUrl}/compte`,
+    });
+    return session.url!;
+  }
+
+  router.post('/checkout', limiter(10, 5), wrap(async (req, res) => {
+    const user = await requireUser(req, res); if (!user) return;
+    try {
+      res.json({ url: await createCheckout(user, String(req.body.package_id ?? '')) });
+    } catch (err: any) {
+      if (err.status === 400) { res.status(400).json({ error: err.message }); return; }
+      throw err;
+    }
+  }));
+
+  /* ── Crédit après paiement (webhook + retour de paiement) ── */
+  async function fulfill(session: Stripe.Checkout.Session): Promise<{ inserted: boolean; kind?: string } | null> {
+    if (session.metadata?.flow !== 'account' || session.payment_status !== 'paid') return null;
+    const userId = session.metadata.user_id;
+    const packageId = session.metadata.package_id;
+    if (!userId || !packageId || session.currency !== 'eur' || typeof session.amount_total !== 'number') throw new Error('Paiement compte incohérent');
+    const result = ok(await db.rpc('account_purchase', {
+      p_session: session.id, p_user: userId, p_package: packageId, p_amount: session.amount_total,
+      p_email: session.customer_details?.email ?? null,
+    })) as { inserted: boolean; kind: string; balance_seconds?: number };
+    if (result.inserted) {
+      const [{ data: user }, { data: pk }] = await Promise.all([
+        db.from('users').select('email,name,balance_seconds').eq('id', userId).single(),
+        db.from('packages').select('name,kind,minutes').eq('id', packageId).single(),
+      ]);
+      if (user && pk) {
+        const isMinutes = pk.kind === 'minutes';
+        await sendMail(user.email, isMinutes ? `Vos ${pk.minutes} minutes sont créditées ✦` : `Confirmation : ${pk.name} ✦`, emailLayout('Merci pour votre achat',
+          `<p>Bonjour ${esc(user.name)},</p>
+           <table role="presentation" style="width:100%;border-collapse:collapse;margin:12px 0">
+             <tr><td style="padding:6px 0;color:#8a7178">Offre</td><td style="text-align:right">${esc(isMinutes ? `${pk.name} de chat` : pk.name)}</td></tr>
+             <tr><td style="padding:6px 0;color:#8a7178">Montant</td><td style="text-align:right">${euros(session.amount_total!)}</td></tr>
+             ${isMinutes ? `<tr><td style="padding:6px 0;color:#8a7178">Nouveau solde</td><td style="text-align:right"><strong>${formatDuration(user.balance_seconds)}</strong></td></tr>` : ''}
+           </table>
+           <p>${isMinutes ? 'Vos minutes sont disponibles dès maintenant pour un chat avec Laura. Le temps est décompté à la seconde, uniquement pendant l\'échange.' : 'Si ce n\'est pas déjà fait, posez votre question via le formulaire : Laura vous répond par e-mail. La consultation apparaît dans votre espace client.'}</p>`,
+          { label: isMinutes ? 'Voir mon solde' : 'Mon espace client', url: `${appUrl}/compte` }));
+      }
+    }
+    return result;
+  }
+
+  router.post('/confirm', wrap(async (req, res) => {
+    const user = await requireUser(req, res); if (!user) return;
+    const id = String(req.body.session_id ?? '');
+    if (!/^cs_[A-Za-z0-9_]+$/.test(id)) { res.status(400).json({ error: 'Paiement invalide.' }); return; }
+    const session = await stripe.checkout.sessions.retrieve(id);
+    if (session.metadata?.user_id !== user.id) { res.status(404).json({ error: 'Paiement introuvable.' }); return; }
+    await fulfill(session);
+    res.json({ paid: session.payment_status === 'paid' });
+  }));
+
+  /* ── Récapitulatif de séance de chat ── */
+  async function chatSessionEnded(room: { id: string; user_id?: string | null; segment_seconds?: number; remaining_seconds?: number }): Promise<void> {
+    if (!room.user_id || !room.segment_seconds) return;
+    const { data: user } = await db.from('users').select('email,name,balance_seconds').eq('id', room.user_id).single();
+    if (!user) return;
+    const when = new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'long', timeStyle: 'short' });
+    await sendMail(user.email, 'Récapitulatif de votre consultation ✦', emailLayout('Récapitulatif de votre consultation',
+      `<p>Bonjour ${esc(user.name)}, merci pour cet échange avec Laura.</p>
+       <table role="presentation" style="width:100%;border-collapse:collapse;margin:12px 0">
+         <tr><td style="padding:6px 0;color:#8a7178">Date</td><td style="text-align:right">${esc(when)}</td></tr>
+         <tr><td style="padding:6px 0;color:#8a7178">Durée décomptée</td><td style="text-align:right">${formatDuration(room.segment_seconds)}</td></tr>
+         <tr><td style="padding:6px 0;color:#8a7178">Solde restant</td><td style="text-align:right"><strong>${formatDuration(user.balance_seconds)}</strong></td></tr>
+       </table>
+       <p>L'intégralité de l'échange reste consultable et téléchargeable depuis votre espace.</p>`,
+      { label: 'Revoir la conversation', url: `${appUrl}/chat` }));
+  }
+
+  router.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('Compte:', err.message);
+    res.status(500).json({ error: 'Une erreur est survenue. Réessayez dans un instant.' });
+  });
+
+  return { router, currentUser, fulfill, createCheckout, chatSessionEnded };
+}
+
+export type AccountModule = ReturnType<typeof installAccount>;
