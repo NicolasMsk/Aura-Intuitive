@@ -108,12 +108,15 @@
   /* ── Offres ── */
   function renderOffers() {
     const p = state.data.packages;
-    $('#minuteOffers').innerHTML = p.filter((x) => x.kind === 'minutes').map((x) => `
-      <li><button type="button" data-package="${esc(x.id)}"><span class="name">Ajouter ${x.minutes} minutes</span><span class="price">${euros(x.price_cents)}</span><span class="desc">soit ${perMinute(x)} la minute</span></button></li>`).join('');
+    const minutePacks = p.filter((x) => x.kind === 'minutes');
+    const best = Math.max(...minutePacks.map((x) => x.minutes));
+    $('#minuteOffers').innerHTML = minutePacks.map((x) => `
+      <li class="${x.minutes === best ? 'best' : ''}"><button type="button" data-package="${esc(x.id)}">${x.minutes === best ? '<span class="tile-flag">Le plus avantageux</span>' : ''}
+        <span class="tile-min">${x.minutes}<small> min</small></span><span class="price">${euros(x.price_cents)}</span><span class="desc">${perMinute(x)} la minute</span></button></li>`).join('');
     const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
     $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {
       const featured = x.id === 'oneshot_ressenti_fidelite';
-      return `<li class="${featured ? 'featured' : ''}"><button type="button" data-package="${esc(x.id)}">
+      return `<li class="${featured ? 'featured' : ''}"><button type="button" data-package="${esc(x.id)}">${featured ? '<span class="tile-flag">Tarif fidélité</span>' : ''}
         <span class="name">${esc(featured ? 'Consultation Ressenti' : x.name)}</span>
         <span class="price">${featured ? '<s>10 €</s>' : ''}${euros(x.price_cents)}</span>
         <span class="desc">${esc(x.description)}</span></button></li>`;
@@ -155,7 +158,7 @@
       payment: 'Aucun paiement pour l’instant.',
     };
     $('#entries').innerHTML = items.length
-      ? items.map((i) => `<li class="entry"${i.id ? ` id="${esc(i.id)}"` : ''}>${i.html}</li>`).join('')
+      ? items.map((i) => `<li class="entry entry--${i.type}"${i.id ? ` id="${esc(i.id)}"` : ''}>${i.html}</li>`).join('')
       : `<li class="empty">${empties[state.filter]}</li>`;
   }
 

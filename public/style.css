@@ -2513,3 +2513,39 @@ a {
     .spot-btn { align-self: stretch; text-align: center; }
 }
 @media (max-width: 380px) { .spot-amount { font-size: 3.3rem; } .spot-bubble--laura { display: none; } }
+
+/* Menu mobile : panneau plus large, liens alignés, « Mon compte » en bouton pleine largeur, page assombrie */
+@media (max-width: 768px) {
+    .nav-links {
+        width: min(320px, 86vw);
+        right: -110%;
+        padding: 5.5rem 1.6rem 2rem;
+        gap: 0.35rem;
+        align-items: stretch;
+    }
+    .nav-links.open { box-shadow: -100vw 0 0 100vw rgba(6, 2, 4, 0.6); }
+    .nav-links li { width: 100%; }
+    .nav-links a {
+        display: block;
+        padding: 0.8rem 0.2rem;
+        border-bottom: 1px solid rgba(212, 167, 106, 0.1);
+    }
+    .nav-links a::after { display: none; }
+    .nav-links li:last-child { margin-top: 1.4rem; }
+    .nav-links a.nav-account {
+        display: block;
+        width: 100%;
+        text-align: center;
+        padding: 0.9rem 1rem;
+        border: 0;
+        border-radius: 999px;
+        color: #1a0a10;
+        font-weight: 700;
+        background: linear-gradient(135deg, var(--gold-light), var(--gold));
+        box-shadow: 0 8px 24px rgba(212, 167, 106, 0.3);
+    }
+    .nav-links a.nav-account:hover { background: linear-gradient(135deg, #f3dcb8, var(--gold-light)); color: #1a0a10; }
+}
+
+/* Menu mobile ouvert : le bouton flottant du chat ne le recouvre pas */
+body:has(.nav-links.open) .aura-launcher { display: none; }
