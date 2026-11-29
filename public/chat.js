@@ -5,7 +5,7 @@
   const base = admin ? '/api/chat/admin/rooms' : '/api/chat/rooms';
   let selected = null, current = null, messages = [], olderMessages = [];
   let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
-  let pending = null, outgoing = null, pollTimer = null, endedRoom = null, creditOffered = null, openRequested = false, unread = 0, baseTitle = document.title, snapshotAt = 0, serverSeconds = 0, connected = false;
+  let pending = null, outgoing = null, pollTimer = null, endedRoom = null, creditOffered = null, openRequested = false, starting = false, lastState = {}, unread = 0, baseTitle = document.title, snapshotAt = 0, serverSeconds = 0, connected = false;
   let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
   if (embedded) document.body.classList.add('embedded');
@@ -57,9 +57,13 @@
   // Côté client : fin de conversation, crédit épuisé, reprise.
   function clientState(active) {
     if (active) endedRoom = null;
+    // Laura accepte l'échange depuis sa console : même signal clair de début.
+    if (active && lastState[selected] && lastState[selected] !== 'active' && !starting) go();
+    lastState[selected] = current.state;
     const ended = endedRoom === selected && !active;
     const hasMessages = messages.some(m => !m.pending);
     $('end').disabled = busy || !connected || ended || (!active && !hasMessages);
+    $('stop').hidden = !active;
     $('endPanel').hidden = !ended;
     $('send').hidden = ended;
     if (ended) {
@@ -164,7 +168,8 @@
   // Mobile : la conversation passe en plein écran seulement si la personne l'ouvre (ou si un échange est en cours).
   async function select(id, focus = false) {
     if (focus) openRequested = true;
-    if (selected === id && current) return;
+    // Déjà chargée (sélectionnée en arrière-plan) : on l'ouvre simplement.
+    if (selected === id && current) { if (focus) { document.body.classList.add('in-conversation'); scrollBottom(); } return; }
     storeDraft(); selected = id; current = null; lastRender = ''; olderMessages = []; messages = [];
     const version = ++selectedVersion;
     const data = await api(base + '/' + id);
@@ -241,9 +246,39 @@
       if (embedded) parent.postMessage({ type: 'aura-chat-checkout', url: result.url }, location.origin); else location.assign(result.url);
     }, $('buy'));
   }
-  if (!admin) $('begin').onclick = () => task(async () => { await api(base + '/' + selected + '/begin', {}); await refresh(); $('message').focus(); }, $('begin'));
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  const STEPS = ['Installez-vous confortablement…', 'Respirez profondément.', 'Pensez à ce que vous voulez savoir.', 'Laura se connecte à votre énergie.', 'C’est presque à vous…'];
+  async function countdown() {
+    const box = $('countdown');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    box.hidden = false; box.classList.remove('go');
+    for (let n = 5; n >= 1; n--) {
+      box.classList.remove('tick'); void box.offsetWidth; box.classList.add('tick');
+      $('countdownNum').textContent = String(n); $('countdownText').textContent = STEPS[5 - n];
+      await pause(1000);
+    }
+  }
+  async function go() {
+    const box = $('countdown');
+    box.hidden = false; box.classList.remove('tick'); box.classList.add('go');
+    $('countdownNum').textContent = '✦'; $('countdownText').textContent = 'C’est parti ! Vous pouvez écrire, Laura arrive.';
+    await pause(1600);
+    box.hidden = true; box.classList.remove('go');
+  }
+  // Décompte (aucun temps décompté), puis « C'est parti » affiché pendant que l'échange démarre.
+  async function startExchange(room) {
+    starting = true;
+    try {
+      await countdown();
+      const shown = go();
+      try { await api(base + '/' + room + '/begin', {}); }
+      catch (e) { $('countdown').hidden = true; throw e; }
+      endedRoom = null; await refresh(); await shown;
+    } finally { starting = false; }
+    $('message').focus();
+  }
+  if (!admin) $('begin').onclick = () => task(() => startExchange(selected), $('begin'));
   if (!admin) {
-    $('backToList').onclick = () => { openRequested = false; document.body.classList.remove('in-conversation'); };
     // Terminer : un second clic confirme (évite une fin par erreur).
     let endTimer = null;
     $('end').onclick = () => {
@@ -252,10 +287,11 @@
       const room = selected;
       task(async () => { if (current?.state === 'active') await api(base + '/' + room + '/stop', {}); endedRoom = room; await refresh(); });
     };
-    $('endResume').onclick = () => task(async () => { endedRoom = null; await api(base + '/' + selected + '/begin', {}); await refresh(); $('message').focus(); }, $('endResume'));
+    $('endResume').onclick = () => task(() => startExchange(selected), $('endResume'));
     $('endNew').onclick = () => { const form = $('newRoom'); if (form.requestSubmit) form.requestSubmit(); else form.onsubmit({ preventDefault() {} }); };
     $('lowCreditBuy').onclick = () => showCredit(true);
   }
+  $('backToList').onclick = () => { openRequested = false; document.body.classList.remove('in-conversation'); };
   $('stop').onclick = () => task(async () => { await api(base + '/' + selected + '/stop', {}); await refresh(); }, $('stop'));
   $('message').addEventListener('input', () => { storeDraft(); updateInput(); });
   $('message').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!$('sendButton').disabled) $('send').requestSubmit(); } });

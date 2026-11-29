@@ -84,6 +84,17 @@ async function sendParts(db: SupabaseClient, roomId: string, parts: string[], se
   } finally { typingRooms.delete(roomId); }
 }
 
+/** Accueils de test (mode mock) : un au hasard, pour vérifier la variété sans appel externe. */
+function mockGreeting(name: string): string {
+  const list = [
+    `Coucou ${name} ❤️\n\nDis-moi ce qui te trotte dans la tête aujourd'hui ?`,
+    `Bonjour ${name} :)\n\nRavie de te retrouver, de quoi veux-tu qu'on parle ?`,
+    `Hello ${name} !!\n\nAllez, raconte-moi tout, je t'écoute`,
+    `Bonsoir ${name} 💫\n\nQu'est-ce qui t'amène ce soir ?`,
+  ];
+  return list[Math.floor(Math.random() * list.length)]!;
+}
+
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 const day = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -118,9 +129,7 @@ export async function generateReply(history: Msg[], clientName: string, memory =
 
   const { provider } = aiConfig();
   if (provider === 'mock') {
-    if (greeting) return { body: `Coucou ${clientName.split(' ')[0]} ❤️
-
-Je suis là, dis-moi ce qui te préoccupe en ce moment.`, provider: 'mock', distress: false };
+    if (greeting) return { body: mockGreeting(clientName.split(' ')[0] ?? ''), provider: 'mock', distress: false };
     const turn = history.filter((m) => m.sender === 'laura').length;
     return { body: mockReply(last!.body, turn), provider: 'mock', distress: false };
   }
@@ -133,7 +142,9 @@ Je suis là, dis-moi ce qui te préoccupe en ce moment.`, provider: 'mock', dist
     system += `\n\nHISTORIQUE DE CETTE PERSONNE AVEC LAURA (à garder en tête)\n- Reste cohérente avec ces réponses : ne contredis pas une prédiction déjà faite, fais-y référence naturellement si c'est utile (« comme je te le disais… »), et ne redemande pas ce que tu sais déjà (prénoms, contexte).\n- Si les dates prévues sont passées, demande avec douceur comment ça s'est passé.\n\n${memory}`;
   }
   if (greeting) {
-    system += `\n\nLa personne vient d'ouvrir l'échange et n'a encore rien écrit. Accueille-la en une ou deux phrases courtes${memory ? ', en montrant que tu te souviens d\'elle et de sa situation' : ''}, puis invite-la à poser sa question.`;
+    const hour = Number(new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hour12: false }));
+    const moment = hour < 6 ? 'la nuit' : hour < 12 ? 'le matin' : hour < 18 ? "l'après-midi" : 'le soir';
+    system += `\n\nLa personne vient d'ouvrir l'échange et n'a encore rien écrit (il est ${hour} h, ${moment}). Accueille-la en un ou deux messages courts${memory ? ', en montrant que tu te souviens d\'elle et de sa situation' : ''}, puis invite-la à poser sa question.\nChaque accueil doit être différent : varie l'ouverture (« Coucou », « Bonjour », « Bonsoir », « Hello », son prénom…), la tournure et la question d'invitation. N'utilise pas « Je suis là ». Graine de variation : ${Math.random().toString(36).slice(2, 7)}.`;
   }
   const messages = [
     { role: 'system', content: system },
