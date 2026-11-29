@@ -246,7 +246,7 @@ export async function generateReply(history: Msg[], clientName: string, profile:
     relationRules(profile, clientTutoie(history)),
     `Prénom indiqué par la personne : ${firstName.slice(0, 40)}.`,
     rel !== 'new' && profile.memory
-      ? `HISTORIQUE (échanges PASSÉS, seulement pour rester cohérente : n'en parle que si la personne y fait référence ou si c'est la même situation ; ne mélange jamais les personnes ni les dates)\n${profile.memory}`
+      ? `HISTORIQUE (échanges PASSÉS, uniquement pour rester cohérente). Ne fais JAMAIS allusion de toi-même à l'historique : c'est toujours la personne qui amène le sujet ou la personne dont elle veut parler. Sers-t'en seulement quand elle en reparle elle-même (même prénom, même situation), pour ne pas contredire ce qui a été dit. Ne mélange jamais les personnes ni les dates.\n${profile.memory}`
       : '',
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind)}`,
     `RÉFÉRENCES DE TON ET DE LONGUEUR (situations fictives, à ne jamais citer ni réutiliser)\n${TONE_REFERENCES}`,

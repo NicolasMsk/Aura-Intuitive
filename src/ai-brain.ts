@@ -123,7 +123,8 @@ export function greetingPrompt(name: string, p: Profile): string {
     `Prénom de la personne : ${name.slice(0, 40) || 'inconnu'}.`,
     rel === 'new'
       ? "C'est une NOUVELLE personne : vouvoiement, ton chaleureux et posé, une seule phrase de 15 mots maximum, qui l'invite à dire ce qui l'amène. N'évoque AUCUN sujet, aucune situation, aucune prédiction. Pas de surnom, pas d'argot."
-      : `Vous vous connaissez (${p.visits} échanges${recent ? ', le dernier il y a moins de 48 h : commence par « Re »' : ''}). ${rel === 'regular' ? 'Tutoiement, ton complice.' : 'Vouvoiement chaleureux.'} 1 ou 2 phrases courtes.${p.lastTopic ? ` Tu peux faire une allusion de quelques mots au sujet de la dernière fois (« ${p.lastTopic} »), sans rien prédire.` : ''} N'invente aucun autre sujet.`,
+      : `Vous vous connaissez (${p.visits} échanges${recent ? ', le dernier il y a moins de 48 h : commence par « Re »' : ''}). ${rel === 'regular' ? 'Tutoiement, ton complice.' : 'Vouvoiement chaleureux.'} 1 ou 2 phrases courtes.`,
+    "Laisse TOUJOURS la personne amener elle-même le sujet ou la personne dont elle veut parler : ne fais aucune allusion aux échanges passés, à une situation, à une personne ou à une prédiction. Invite-la simplement à dire ce qui l'amène.",
     "Varie la formulation à chaque fois. Ne mets pas de guillemets. Pas de « Je suis là ».",
     `Graine : ${Math.random().toString(36).slice(2, 7)}`,
   ].join('\n');
