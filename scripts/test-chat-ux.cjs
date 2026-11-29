@@ -115,10 +115,17 @@ async function run() {
   assert.match(adm.elements.status.textContent, /en consultation/);
   const covered = await fixture({ aiLive: true, credit: 600 });
   assert.equal(covered.elements.begin.hidden, false, 'Client can start when the AI covers the chat');
+  assert.equal(covered.elements.readyCard.hidden, false, 'Ready card is shown before the start');
+  assert.match(covered.elements.readyTitle.textContent, /prête/);
+  assert.match(covered.elements.readyNote.textContent, /10 min/);
   covered.elements.begin.onclick(); await covered.flush();
   assert.ok(covered.calls.some(c => c.url.endsWith('/begin') && c.options?.method === 'POST'), 'Begin calls the server');
   const waitingLaura = await fixture({ aiLive: false, credit: 600 });
   assert.equal(waitingLaura.elements.begin.hidden, true, 'No start button when Laura is on her console');
+  assert.equal(waitingLaura.elements.readyCard.hidden, false, 'Card tells the client Laura was notified');
+  assert.match(waitingLaura.elements.readyTitle.textContent, /prévenue/);
+  const running = await fixture({ active: true, aiLive: true });
+  assert.equal(running.elements.readyCard.hidden, true, 'No ready card during the exchange');
   // Terminer : fenêtre de confirmation, puis fin définitive (statut « Terminée »).
   const ending = await fixture({ active: true, ai: true });
   assert.equal(ending.elements.end.hidden, false, 'End button is visible during the conversation');

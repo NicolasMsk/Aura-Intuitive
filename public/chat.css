@@ -122,3 +122,23 @@
   .danger-button{min-height:36px;padding:6px 14px}
   body.in-conversation .session-badge{padding:4px 9px}
 }
+
+/* Carte « Laura est prête » : au centre de la conversation, avant le début de l'échange */
+.ready-card{position:absolute;inset:0;z-index:5;display:grid;place-items:center;padding:20px;background:radial-gradient(circle at 50% 45%,#2a1c25f2,#1d1219e6 70%)}
+.ready-inner{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;width:min(100%,380px);padding:28px 24px 22px;border-radius:22px;background:radial-gradient(circle at 50% 0,#e2bc871c,transparent 65%),#2a1c25;border:1px solid #e2bc8755;box-shadow:0 24px 60px #0008,0 0 40px #e2bc8714}
+.ready-avatar{position:relative;margin-bottom:6px}
+.ready-avatar .avatar{width:68px;height:68px;font-size:1.8rem;box-shadow:0 0 0 6px #e2bc8712}
+.ready-dot{position:absolute;right:2px;bottom:2px;width:16px;height:16px;border-radius:50%;background:#7fd19b;border:3px solid #2a1c25}
+.ready-dot::after{content:'';position:absolute;inset:-3px;border-radius:50%;border:2px solid #7fd19b;animation:ready-ping 1.8s ease-out infinite}
+@keyframes ready-ping{0%{transform:scale(1);opacity:.9}100%{transform:scale(2.2);opacity:0}}
+.ready-status{margin:0;font-size:.75rem;font-weight:650;letter-spacing:.08em;color:#a9dcb9}
+.ready-inner h3{margin:2px 0 0;font:1.45rem/1.25 Georgia,serif;color:#fff1e8}
+.ready-text{margin:0;color:var(--muted);font-size:.9rem;line-height:1.55}
+.ready-button{width:100%;min-height:52px;margin-top:10px;font-size:1rem;border-radius:14px;box-shadow:0 10px 28px #e2bc8740}
+.ready-note{margin:4px 0 0;font-size:.75rem;color:#b69eaa}
+@media(prefers-reduced-motion:reduce){.ready-dot::after{animation:none}}
+@media(max-width:760px){.ready-inner{padding:24px 18px 18px}.ready-inner h3{font-size:1.3rem}}
+/* La zone des messages s'agrandit pour accueillir la carte, rien ne transparaît derrière */
+.message-area:has(.ready-card:not([hidden])){min-height:470px}
+.message-area:has(.ready-card:not([hidden])) .chat-log{visibility:hidden}
+.ready-card{background:radial-gradient(circle at 50% 45%,#2a1c25,#1d1219 70%)}

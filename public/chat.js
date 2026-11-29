@@ -77,7 +77,23 @@
       $('sessionBadge').textContent = 'Terminée'; $('sessionBadge').classList.add('ended');
       $('sessionHint').textContent = 'Conversation terminée. Pour écrire à nouveau à Laura, ouvrez une nouvelle conversation.';
     }
-    $('begin').textContent = hasMessages ? 'Reprendre' : 'Commencer';
+    $('begin').textContent = hasMessages ? 'Reprendre l’échange' : 'Commencer mon échange';
+    // Carte « Laura est prête » : le moment de démarrer est clair, le temps ne court qu'après le décompte.
+    const ready = !$('begin').hidden && !ended;
+    const waitingLaura = !aiLive && online && !active && !ended && current.remaining_seconds > 0;
+    $('readyCard').hidden = !(ready || waitingLaura);
+    if (ready) {
+      $('readyStatus').textContent = 'Laura est en ligne';
+      $('readyTitle').textContent = hasMessages ? 'Laura est prête à reprendre' : 'Laura est prête à vous écouter';
+      $('readyText').textContent = hasMessages ? 'Votre conversation vous attend, là où vous l’avez laissée. Un court compte à rebours relance l’échange.' : 'Prenez un instant pour vous installer. Quand vous êtes prête, un court compte à rebours lance l’échange.';
+      $('readyNote').textContent = 'Il vous reste ' + fmtDuration(current.remaining_seconds) + ' · décompté seulement pendant l’échange';
+    } else if (waitingLaura) {
+      $('readyStatus').textContent = lauraStatus === 'busy' ? 'Laura termine une consultation' : 'Laura est en ligne';
+      $('readyTitle').textContent = 'Laura a été prévenue';
+      $('readyText').textContent = 'Elle vous accueille dans un instant. Le compte à rebours démarrera dès qu’elle sera là, rien n’est décompté d’ici là.';
+      $('readyNote').textContent = 'Il vous reste ' + fmtDuration(current.remaining_seconds);
+    }
+    if (ready || waitingLaura) $('sessionHint').textContent = '';
     if (!ended && !active && !current.remaining_seconds && hasMessages) {
       $('sessionHint').textContent = 'Votre temps est écoulé. Ajoutez du temps pour poursuivre l’échange : la conversation reste ici.';
       if (creditOffered !== selected && !ended) { creditOffered = selected; showCredit(true); }
