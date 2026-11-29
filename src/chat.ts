@@ -172,7 +172,14 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   const out:any={mode:cfg.mode,provider:cfg.provider,model:process.env.AI_MODEL||null,key_present:cfg.provider==='openai'?!!process.env.OPENAI_API_KEY:cfg.provider==='grok'?!!process.env.XAI_API_KEY:null,...aiHealth};
   if(req.query.probe==='1'){
    const t=Date.now();
-   try{const r=await generateSafe([{id:'probe',sender:'client',body:'Bonjour Laura, est-ce que tu me reçois ?',created_at:new Date().toISOString()}],'Test');out.probe={ok:true,ms:Date.now()-t,reply:r.body.slice(0,200),provider:r.provider};}
+   const now=new Date().toISOString();
+   const c=(id:string,body:string)=>({id,sender:'client' as const,body,created_at:now});
+   try{
+    const greet=await generateSafe([],'Camille');
+    const ask=await generateSafe([c('p1',"Bonjour, est-ce qu'il va revenir vers moi ?")],'Camille');
+    const reading=await generateSafe([c('p2',"Bonjour, est-ce que Julien va revenir vers moi ? Il est né le 12/03/1990, on ne se parle plus depuis trois semaines.")],'Camille');
+    out.probe={ok:true,ms:Date.now()-t,provider:greet.provider,greeting_new_client:greet.body,question_without_context:ask.body,reading:reading.body};
+   }
    catch(e:any){out.probe={ok:false,ms:Date.now()-t,error:String(e?.message??e).slice(0,300)};}
   }
   res.json(out);

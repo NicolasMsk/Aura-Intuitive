@@ -14,6 +14,8 @@
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY } from './laura-persona';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, type Profile } from './ai-brain';
+export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
 type Msg = { id: string; sender: 'client' | 'laura'; body: string; created_at: string; ai?: boolean };
@@ -139,17 +141,6 @@ async function sendParts(db: SupabaseClient, roomId: string, parts: string[], se
   } finally { typingRooms.delete(roomId); }
 }
 
-/** Accueils de test (mode mock) : un au hasard, pour vérifier la variété sans appel externe. */
-function mockGreeting(name: string): string {
-  const list = [
-    `Coucou ${name} ❤️\n\nDis-moi ce qui te trotte dans la tête aujourd'hui ?`,
-    `Bonjour ${name} :)\n\nRavie de te retrouver, de quoi veux-tu qu'on parle ?`,
-    `Hello ${name} !!\n\nAllez, raconte-moi tout, je t'écoute`,
-    `Bonsoir ${name} 💫\n\nQu'est-ce qui t'amène ce soir ?`,
-  ];
-  return list[Math.floor(Math.random() * list.length)]!;
-}
-
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 const day = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -157,16 +148,29 @@ const day = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'n
  * Mémoire du client : ses consultations par e-mail (question + réponse de Laura) et ses
  * conversations précédentes, pour rester cohérente avec ce que Laura lui a déjà dit.
  */
-export type Profile = { memory: string; visits: number };
+const EMPTY_PROFILE: Profile = { memory: '', visits: 0, hoursSinceLast: null, lastTopic: '' };
 export async function clientProfile(db: SupabaseClient, room: Room): Promise<Profile> {
-  if (!room.user_id) return { memory: '', visits: 0 };
-  const memory = await clientMemory(db, room);
-  const [{ count: cons }, { data: rooms }] = await Promise.all([
-    db.from('consultations').select('id', { count: 'exact', head: true }).eq('user_id', room.user_id).not('response', 'is', null),
-    db.from('chat_rooms').select('id,used_seconds').eq('user_id', room.user_id).neq('id', room.id),
+  if (!room.user_id) return EMPTY_PROFILE;
+  const [memory, { data: cons }, { data: rooms }] = await Promise.all([
+    clientMemory(db, room),
+    db.from('consultations').select('message,answered_at,created_at').eq('user_id', room.user_id).not('response', 'is', null).order('created_at', { ascending: false }).limit(20),
+    db.from('chat_rooms').select('id,used_seconds,created_at').eq('user_id', room.user_id).neq('id', room.id).order('created_at', { ascending: false }).limit(30),
   ]);
-  const chats = (rooms ?? []).filter((r: any) => (r.used_seconds ?? 0) > 60).length;
-  return { memory, visits: (cons ?? 0) + chats };
+  const chats = (rooms ?? []).filter((r: any) => (r.used_seconds ?? 0) > 60);
+  // Dernier contact et dernier sujet (dernier message du client dans la dernière conversation, sinon dernière question par e-mail).
+  let lastAt = 0, lastTopic = '';
+  if (chats[0]) {
+    const { data: m } = await db.from('chat_messages').select('body,created_at').eq('room_id', chats[0].id).eq('sender', 'client').order('created_at', { ascending: false }).limit(1);
+    lastAt = Date.parse(m?.[0]?.created_at ?? chats[0].created_at); lastTopic = String(m?.[0]?.body ?? '');
+  }
+  const c0 = cons?.[0];
+  if (c0 && Date.parse(c0.answered_at || c0.created_at) > lastAt) { lastAt = Date.parse(c0.answered_at || c0.created_at); lastTopic = String(c0.message ?? ''); }
+  return {
+    memory,
+    visits: (cons?.length ?? 0) + chats.length,
+    hoursSinceLast: lastAt ? (Date.now() - lastAt) / 3600000 : null,
+    lastTopic: clip(lastTopic.replace(/\s+/g, ' '), 100),
+  };
 }
 export async function clientMemory(db: SupabaseClient, room: Room): Promise<string> {
   if (!room.user_id) return '';
@@ -186,63 +190,73 @@ export async function clientMemory(db: SupabaseClient, room: Room): Promise<stri
   return clip(parts.join('\n\n'), 9000);
 }
 
-/** Génère une réponse à partir de l'historique (le plus ancien d'abord). Sans message client en dernier : message d'accueil. */
-export async function generateReply(history: Msg[], clientName: string, profile: Profile = { memory: '', visits: 0 }): Promise<{ body: string; provider: string; distress: boolean }> {
-  const memory = profile.memory;
+/** Références de ton (conversations réécrites) : données comme exemples fictifs, jamais comme historique. */
+const TONE_REFERENCES = LAURA_FEW_SHOTS.reduce((acc: string[], m, i, all) => {
+  if (m.role === 'user' && all[i + 1]?.role === 'assistant') acc.push(`Personne : « ${m.content} »\nLaura : ${all[i + 1]!.content.split(/\n\s*\n/).map((p) => '« ' + p + ' »').join(' puis ')}`);
+  return acc;
+}, []).join('\n\n');
+
+async function callModel(messages: Array<{ role: string; content: string }>, maxTokens: number, temperature: number): Promise<string> {
+  const { provider } = aiConfig();
+  const cfg = PROVIDERS[provider as 'openai' | 'grok'];
+  const apiKey = process.env[cfg.key];
+  if (!apiKey) throw new Error(`${cfg.key} manquante pour AI_PROVIDER=${provider}`);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25000);
+  try {
+    const res = await fetch(cfg.url, {
+      method: 'POST', signal: ctrl.signal,
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: process.env.AI_MODEL || cfg.model, messages, temperature, max_tokens: maxTokens }),
+    });
+    if (!res.ok) throw new Error(`${provider} HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const json: any = await res.json();
+    const body = String(json.choices?.[0]?.message?.content ?? '').trim().replace(/^["«»“”]+|["«»“”]+$/g, '').slice(0, 2000);
+    if (!body) throw new Error(`${provider}: réponse vide`);
+    return body;
+  } finally { clearTimeout(timer); }
+}
+
+/** Génère une réponse (le plus ancien d'abord). Sans message du client en dernier : message d'accueil. */
+export async function generateReply(history: Msg[], clientName: string, profile: Profile = EMPTY_PROFILE): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
   const last = history[history.length - 1];
   const greeting = !last || last.sender !== 'client';
+  const firstName = clientName.split(' ')[0] ?? '';
   const recentClientText = history.filter((m) => m.sender === 'client').slice(-3).map((m) => m.body).join(' ');
   if (!greeting && DISTRESS_RE.test(recentClientText)) return { body: DISTRESS_REPLY, provider: 'safety', distress: true };
 
   const { provider } = aiConfig();
   if (provider === 'mock') {
-    if (greeting) return { body: mockGreeting(clientName.split(' ')[0] ?? ''), provider: 'mock', distress: false };
+    if (greeting) return { body: fallbackGreeting(firstName, profile), provider: 'mock', distress: false, kind: 'greeting' };
     const turn = history.filter((m) => m.sender === 'laura').length;
-    return { body: mockReply(last!.body, turn), provider: 'mock', distress: false };
+    return { body: mockReply(last!.body, turn), provider: 'mock', distress: false, kind: classify(history) };
   }
 
-  const cfg = PROVIDERS[provider];
-  const apiKey = process.env[cfg.key];
-  if (!apiKey) throw new Error(`${cfg.key} manquante pour AI_PROVIDER=${provider}`);
-  let system = `${LAURA_SYSTEM_PROMPT}\n\nPrénom indiqué par la personne : ${clientName.slice(0, 80)}.`;
-  const v = profile.visits;
-  system += v === 0
-    ? `\n\nRELATION : NOUVELLE PERSONNE (premier échange avec Laura). Vouvoie-la. Ton chaleureux mais posé et respectueux : pas de surnoms (« ma belle », « ma chérie »), pas d'argot (« mdr », « ptdr », « relou »), pas de « Coucouuu !! ». Si elle te tutoie et écrit de façon très familière, adapte-toi un peu, en restant mesurée.`
-    : v < 4
-      ? `\n\nRELATION : PERSONNE DÉJÀ VENUE (${v} échange${v > 1 ? 's' : ''} avec Laura). Ton chaleureux et un peu plus proche ; tutoie seulement si elle te tutoie ; familiarité modérée.`
-      : `\n\nRELATION : HABITUÉE (${v} échanges avec Laura). Vous vous connaissez bien : complicité, tutoiement et ton familier bienvenus (« Coucouuu !! », humour), comme avec une amie.`;
-  system += `\n\nGENRE : ne présume pas du genre de la personne. Tant qu'elle ne l'a pas montré elle-même (accords dans ses messages, « je suis contente »…), évite « ma belle », « ma chérie », « mon beau » et les accords genrés : formule de façon neutre.`;
-  system += `\n\nUNE CONVERSATION À LA FOIS : tu réponds uniquement à la conversation en cours. L'historique ci-dessous n'est qu'un contexte : ne reprends un ancien sujet que si la personne en parle ou si c'est clairement la même situation. Ne mélange jamais les personnes, les prénoms ou les dates d'une situation à l'autre ; en cas de doute, demande.`;
-  if (memory) {
-    system += `\n\nHISTORIQUE DE CETTE PERSONNE AVEC LAURA (contexte des échanges passés, à ne pas confondre avec la conversation en cours)\n- Reste cohérente avec ces réponses : ne contredis pas une prédiction déjà faite, fais-y référence naturellement si c'est utile (« comme je te le disais… »), et ne redemande pas ce que tu sais déjà (prénoms, contexte).\n- Si les dates prévues sont passées, demande avec douceur comment ça s'est passé.\n\n${memory}`;
-  }
+  // Accueil : consigne isolée, sans exemples ni historique, pour qu'aucun sujet ne puisse être inventé.
   if (greeting) {
-    const hour = Number(new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hour12: false }));
-    const moment = hour < 6 ? 'la nuit' : hour < 12 ? 'le matin' : hour < 18 ? "l'après-midi" : 'le soir';
-    system += `\n\nLa personne vient d'ouvrir l'échange et n'a encore rien écrit (il est ${hour} h, ${moment}). Accueille-la en un ou deux messages courts${memory ? ', en montrant que tu te souviens d\'elle et de sa situation' : ''}, puis invite-la à poser sa question.\nChaque accueil doit être différent : varie l'ouverture (« Coucou », « Bonjour », « Bonsoir », « Hello », son prénom…), la tournure et la question d'invitation. N'utilise pas « Je suis là ». Graine de variation : ${Math.random().toString(36).slice(2, 7)}.`;
+    const body = await callModel([{ role: 'system', content: greetingPrompt(firstName, profile) }], 70, 0.9);
+    return { body: splitParts(body).slice(0, 2).join('\n\n'), provider, distress: false, kind: 'greeting' };
   }
+
+  const kind = classify(history);
+  const rel = relationOf(profile);
+  const system = [
+    LAURA_SYSTEM_PROMPT,
+    RULES,
+    relationRules(profile, clientTutoie(history)),
+    `Prénom indiqué par la personne : ${firstName.slice(0, 40)}.`,
+    rel !== 'new' && profile.memory
+      ? `HISTORIQUE (échanges PASSÉS, seulement pour rester cohérente : n'en parle que si la personne y fait référence ou si c'est la même situation ; ne mélange jamais les personnes ni les dates)\n${profile.memory}`
+      : '',
+    `SITUATION (ce que tu dois faire maintenant) : ${situation(kind)}`,
+    `RÉFÉRENCES DE TON ET DE LONGUEUR (situations fictives, à ne jamais citer ni réutiliser)\n${TONE_REFERENCES}`,
+  ].filter(Boolean).join('\n\n');
   const messages = [
     { role: 'system', content: system },
-    ...LAURA_FEW_SHOTS,
-    ...history.slice(-60).map((m) => ({ role: m.sender === 'client' ? 'user' : 'assistant', content: m.body })),
+    ...history.slice(-40).map((m) => ({ role: m.sender === 'client' ? 'user' : 'assistant', content: m.body })),
   ];
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25000);
-  try {
-    const res = await fetch(cfg.url, {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: process.env.AI_MODEL || cfg.model, messages, temperature: 0.8, max_tokens: 350 }),
-    });
-    if (!res.ok) throw new Error(`${provider} HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    const json: any = await res.json();
-    const body = String(json.choices?.[0]?.message?.content ?? '').trim().slice(0, 2000);
-    if (!body) throw new Error(`${provider}: réponse vide`);
-    return { body, provider, distress: false };
-  } finally {
-    clearTimeout(timer);
-  }
+  const raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  return { body: splitParts(raw).slice(0, LIMITS[kind].parts).join('\n\n'), provider, distress: false, kind };
 }
 
 /**
@@ -275,8 +289,9 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
     typingRooms.add(room.id);
     try {
       let body: string;
-      try { body = (await generateSafe(history, room.name, await clientProfile(db, room))).body; }
-      catch { body = mockGreeting(room.name.split(' ')[0] ?? ''); }
+      const profile = await clientProfile(db, room);
+      try { body = (await generateSafe(history, room.name, profile)).body; }
+      catch { body = fallbackGreeting(room.name.split(' ')[0] ?? '', profile); }
       const parts = humanize(splitParts(body));
       await sendParts(db, room.id, parts, `ai-greet:${room.id}:${history.length}`, Math.min(14000, 3000 + parts[0]!.length * 110) - (Date.now() - startedAt));
     } finally { typingRooms.delete(room.id); }
