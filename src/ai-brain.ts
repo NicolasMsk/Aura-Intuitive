@@ -100,7 +100,7 @@ export type TarotMove = 'drawn' | 'offer' | 'none';
 
 /* ── Tarot : proposé très souvent, en alternant « j'ai tiré quelques cartes » et « on approfondit avec un tirage ? » ── */
 const OFFER_RE = /(tirage (du |de )?tarot|tirer (quelques |les |des )?cartes|on approfondi|approfondir avec)/i;
-const DRAWN_RE = /(je me suis permise|j'ai tir|cartes? (sortie|qui (res)?sort)|la carte (de |du |des |d')|le tirage (montre|indique|dit))/i;
+const DRAWN_RE = /(je me suis permise|j'ai tir|fait un tirage|procede a un tirage|suite au tirage|d'apres le tirage|le tirage nous|les cartes (sont sorties|me montrent)|avec les cartes|cartes? (sortie|qui (res)?sort)|la carte (de |du |des |d')|le tirage (montre|indique|dit))/i;
 /** Arcanes majeurs (sans les cartes anxiogènes), tirés au hasard par le code. */
 export const ARCANES = ["l'Amoureux", 'la Roue de Fortune', "l'Étoile", 'le Soleil', 'la Lune', 'la Tempérance', 'le Monde', 'la Force', "l'Impératrice", "l'Empereur", 'le Chariot', 'la Justice', "l'Ermite", 'le Pendu', 'le Jugement', 'la Papesse', 'le Pape', 'le Bateleur', 'le Mat'];
 export function drawCards(n: number, rnd = Math.random): string[] {
@@ -147,9 +147,47 @@ export function energyUsed(history: Msg[]): boolean {
 export function stripLeadingGreeting(text: string): string {
   return text.replace(/^\s*(hello|bonjour|bonsoir|coucou+|salut|re|hey|cc)\b[^,!.?\n]{0,25}[,!.]?\s*/i, (m) => (m.trim().length < 40 ? '' : m)).replace(/^\s+/, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
 }
-export function tarotInstruction(move: TarotMove, cards: string[], sensitive = false, tutoie = false): string {
-  if (sensitive) return `TAROT : le sujet est délicat. Appuie-toi sur une carte : dis avec douceur que tu as tiré une carte pour elle (${cards[0]}) et ce qu'elle lui conseille, dans un message à part. Rien d'alarmant, aucune certitude.`;
-  if (move === 'drawn') return `TAROT : dans ta réponse, dis que tu t'es permise de tirer quelques cartes (cartes sorties : ${cards.join(', ')}) et explique simplement ce qui en ressort pour sa situation, dans un message à part.`;
+/** Formules d'annonce d'un tirage : elles tournent, jamais « je me suis permise ». */
+export const TAROT_INTROS = ["J'ai fait un tirage", "J'ai procédé à un tirage", 'Suite au tirage', "D'après le tirage", 'Le tirage nous indique que',
+  'Les cartes sont sorties', 'Avec les cartes', 'Le tirage est clair', 'Je regarde avec les cartes', 'Les cartes me montrent'];
+
+export function tarotIntro(history: Msg[]): string {
+  const said = flat(history.filter((m) => m.sender === 'laura').map((m) => m.body).join(' '));
+  const unused = TAROT_INTROS.filter((x) => !said.includes(flat(x)));
+  const pool = unused.length ? unused : TAROT_INTROS;
+  return pool[Math.floor(Math.random() * pool.length)]!;
+}
+
+export function tarotPhraseRule(history: Msg[]): string {
+  return ` Si tu annonces le tirage, fais-le avec « ${tarotIntro(history)} » (ou sans l'annoncer). Jamais « je me suis permise », jamais la même annonce que plus haut.`;
+}
+
+const STOCK_THANKS_RE = /^\s*merci (beaucoup |bien )?(pour|de) (votre|ta|ton|vos|tes|ces|cette|les|l') ?(reponse|question|confiance|precisions?|infos?|informations?|message|retour|elements?|details?)s?\s*[,!:.]?\s*/;
+const flat = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+/** Retire les phrases bateau : « merci pour ta confiance », « merci pour votre réponse », « je me suis permise de tirer ». */
+export function cleanStockPhrases(text: string): string {
+  let t = text.replace(/je me suis permise? de tirer/gi, "j'ai tiré").replace(/je me suis permise? de faire/gi, "j'ai fait").replace(/je me suis permise? de regarder/gi, "j'ai regardé");
+  const f = flat(t);
+  const m = f.length === t.length ? STOCK_THANKS_RE.exec(f) : null;
+  if (m) t = t.slice(m[0].length).replace(/^[\s,!:.]+/, '');
+  t = t.trim();
+  return t ? t[0]!.toUpperCase() + t.slice(1) : '';
+}
+
+/** « xD », « mdr » seulement si la personne plaisante elle-même. */
+export function stripLol(parts: string[], clientText: string): string[] {
+  if (/(xd|mdr|lol|ptdr|haha|hihi|😂|🤣|😅|😆)/.test(flat(clientText))) return parts;
+  return parts.map((p) => p.replace(/\s*(?<![\p{L}\d])(xd|mdr+|ptdr+)(?![\p{L}\d])/giu, '').trim());
+}
+
+/** Formules vagues qui font « évasif » : la réponse est redemandée avec une conclusion nette. */
+export const HEDGE_RE = /(equilibre|energie|dynamique|patien|tournant|lach\w* prise|le temps au temps|ne forcez pas|ne force pas)/;
+export const hasHedges = (text: string) => HEDGE_RE.test(flat(text));
+
+export function tarotInstruction(move: TarotMove, cards: string[], sensitive = false, tutoie = false, history: Msg[] = []): string {
+  if (sensitive) return `TAROT : le sujet est délicat. Appuie-toi sur une carte (${cards[0]}), annoncée simplement, et dis avec douceur ce qu'elle lui conseille, dans un message à part. Rien d'alarmant, aucune certitude.${tarotPhraseRule(history)}`;
+  if (move === 'drawn') return `TAROT : dans ta réponse, appuie-toi sur un tirage (cartes sorties : ${cards.join(', ')}) et dis simplement ce qui en ressort pour sa situation, dans un message à part.${tarotPhraseRule(history)}`;
   // L'exemple est donné dans la bonne forme : sinon le modèle recopie « Tu veux… » à une personne qu'il vouvoie.
   if (move === 'offer') return `TAROT : termine en lui proposant d'approfondir avec un tirage du tarot (une question courte, par exemple ${tutoie ? "« Tu veux qu'on approfondisse avec un tirage du tarot ? »" : "« Voulez-vous qu'on approfondisse avec un tirage du tarot ? » : tu la VOUVOIES, ne passe pas au « tu »"}).`;
   return '';
@@ -247,6 +285,9 @@ export function relationRules(p: Profile, tutoie: boolean): string {
 }
 
 export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
+- PHRASES BATEAU INTERDITES : « merci pour ta/votre confiance », « merci pour votre réponse / question / ces précisions », « je me suis permise », « je regarde ça pour vous ». Entre directement dans le vif.
+- Réponds à CHAQUE question de son dernier message, y compris quand elle te demande d'en dire plus sur ce que tu as vu (« dis-m'en plus » : donne des détails concrets).
+- Humour : « xD », « mdr » seulement après une vraie blague ou si elle plaisante, jamais dans une phrase sérieuse.
 - Sois curieuse et empathique, mais naturelle : une formule d'empathie seulement quand elle exprime une émotion forte, jamais à chaque message. Le reste du temps, réponds directement.
 - Varie toujours tes formules, ne commence jamais deux messages de la même façon. Au lieu de « Je comprends… », alterne par exemple : « Ah mince », « Oh non… », « C'est pas facile ça », « Ça se comprend », « Je vois », « D'accord », « Ah oui quand même », ou entre directement dans la réponse.
 - Pose presque toujours UNE question ouverte à la fin (depuis quand, comment elle le vit, ce qu'elle espère, ce qui s'est passé, ce qu'elle ressent pour lui/elle). Une seule question à la fois.
@@ -258,7 +299,7 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - Les références de ton plus bas sont des situations FICTIVES : n'en reprends jamais le contenu, les prénoms ni les sujets.
 - Écris comme dans un chat : messages séparés par une ligne vide, chacun d'une phrase ou deux, sans listes ni mise en forme.
 - Respecte strictement le nombre de messages et la longueur demandés dans SITUATION.
-- Ne présume pas du genre de la personne : ne l'accorde JAMAIS au féminin (ni au masculin) tant qu'elle ne l'a pas montré elle-même par ses propres accords (« je suis perdue », « je suis content »). Pas de « ma belle » / « mon beau », et choisis des tournures neutres : « gardez confiance » (pas « restez confiante »), « ne vous découragez pas » (pas « restez motivée »), « soyez à l'écoute » (pas « restez ouverte »), « il faut de la patience » (pas « rester patiente »), « continuez vos démarches » (pas « restez active »). Toi, Aura, tu es une femme : « je me suis permise », « je suis ravie ».`;
+- Ne présume pas du genre de la personne : ne l'accorde JAMAIS au féminin (ni au masculin) tant qu'elle ne l'a pas montré elle-même par ses propres accords (« je suis perdue », « je suis content »). Pas de « ma belle » / « mon beau », et choisis des tournures neutres : « gardez confiance » (pas « restez confiante »), « ne vous découragez pas » (pas « restez motivée »), « soyez à l'écoute » (pas « restez ouverte »), « il faut de la patience » (pas « rester patiente »), « continuez vos démarches » (pas « restez active »). Toi, Aura, tu es une femme : « je suis ravie », « je suis sûre ».`;
 
 /** Accueils tout prêts (secours si l'IA ne répond pas), par relation et moment de la journée. */
 export function fallbackGreeting(name: string, p: Profile, rnd = Math.random): string {

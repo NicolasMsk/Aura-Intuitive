@@ -106,12 +106,29 @@
   function renderOffers() {
     const p = state.data.packages;
     const minutePacks = p.filter((x) => x.kind === 'minutes');
-    const best = Math.max(...minutePacks.map((x) => x.minutes));
     const welcome = !!state.data.welcome_offer;
-    $('#minuteOffers').innerHTML = minutePacks.map((x) => {
-      const w = welcome && x.id === 'minutes_5';
-      return `<li class="${x.minutes === best ? 'best' : ''}${w ? ' welcome' : ''}"><button type="button" data-package="${esc(x.id)}">${w ? '<span class="tile-flag tile-flag--welcome">Bienvenue : +3 min</span>' : x.minutes === best ? '<span class="tile-flag">Le plus avantageux</span>' : ''}
-        <span class="tile-min">${w ? '8' : x.minutes}<small> min</small></span><span class="price">${euros(x.price_cents)}</span><span class="desc">${w ? '5 min + 3 offertes · 0,50 € la minute' : perMinute(x) + ' la minute'}</span></button></li>`;
+    // Un seul repère par tuile : l'offre de bienvenue si elle existe, sinon le meilleur tarif.
+    // L'économie est calculée par rapport au tarif le plus cher à la minute (le plus petit pack).
+    const WELCOME_ID = 'minutes_5', WELCOME_BONUS = 3;
+    const offers = minutePacks.map((x) => {
+      const gift = welcome && x.id === WELCOME_ID ? WELCOME_BONUS : 0;
+      const total = x.minutes + gift;
+      return { x, gift, total, ppm: x.price_cents / total };
+    });
+    const base = Math.max(...minutePacks.map((x) => x.price_cents / x.minutes));
+    const cheapest = Math.min(...offers.map((o) => o.ppm));
+    const ppmText = (c) => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+    $('#minuteOffers').innerHTML = offers.map(({ x, gift, total, ppm }) => {
+      const save = Math.round((1 - ppm / base) * 100);
+      const flag = gift ? 'Offre de bienvenue' : !welcome && ppm === cheapest ? 'Meilleur tarif' : '';
+      const label = `${total} minutes pour ${euros(x.price_cents)}${gift ? `, dont ${gift} offertes` : ''}, soit ${ppmText(ppm)} la minute`;
+      return `<li class="${gift ? 'welcome' : flag ? 'best' : ''}"><button type="button" data-package="${esc(x.id)}" aria-label="${esc(label)}">
+        ${flag ? `<span class="tile-flag${gift ? ' tile-flag--welcome' : ''}">${flag}</span>` : ''}
+        <span class="tile-min">${total}<small> min</small></span>
+        ${gift ? `<span class="tile-gift">dont ${gift} min offertes</span>` : ''}
+        <span class="tile-price"><span class="price">${euros(x.price_cents)}</span>${save >= 5 ? `<span class="tile-save">−${save} %</span>` : ''}</span>
+        <span class="desc">soit ${ppmText(ppm)} / min</span>
+        <span class="tile-cta" aria-hidden="true">Choisir</span></button></li>`;
     }).join('');
     const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
     $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {
@@ -171,8 +188,15 @@
     $('#memberSince').textContent = `Votre espace depuis le ${new Date(d.user.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}`;
     const min = Math.floor(d.user.balance_seconds / 60), sec = d.user.balance_seconds % 60;
     $('#balanceMin').textContent = String(min);
-    $('#balanceRest').textContent = `${sec ? `min ${String(sec).padStart(2, '0')} s` : (min === 1 ? 'minute' : 'minutes')} disponibles`;
-    $('#startChat').textContent = d.user.balance_seconds > 0 ? 'Ouvrir le chat' : 'Voir le chat';
+    $('#balanceRest').textContent = sec ? `min ${String(sec).padStart(2, '0')} s` : 'min';
+    // Avec du temps : le chat est l'action principale. Sans temps : on oriente vers le choix d'une durée.
+    const hasTime = d.user.balance_seconds > 0;
+    $('.balance-card').classList.toggle('is-empty', !hasTime);
+    $('#balanceHint').textContent = hasTime
+      ? 'Prêt quand vous l’êtes : le compteur ne démarre qu’au début de l’échange.'
+      : 'Choisissez une durée pour écrire à Aura. Le temps ne sera décompté qu’au début de l’échange.';
+    $('#startChat').textContent = hasTime ? 'Ouvrir le chat' : 'Découvrir le chat';
+    $('#startChat').className = 'btn balance-cta ' + (hasTime ? 'btn-gold' : 'btn-quiet');
     const pf = $('#profileForm');
     pf.name.value = d.user.name; pf.email.value = d.user.email; pf.marketing_opt_in.checked = !!d.user.marketing_opt_in;
     renderLetter(); renderOffers(); renderJournal();

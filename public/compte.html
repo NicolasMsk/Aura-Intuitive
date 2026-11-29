@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/compte.css?v=3">
+  <link rel="stylesheet" href="/compte.css?v=4">
 </head>
 <body>
   <div class="wrap">
@@ -81,16 +81,27 @@
       <section id="letter" class="letter" aria-live="polite"></section>
 
       <section class="sheet sheet-chat" aria-labelledby="timeTitle">
-        <div class="chat-side">
-          <div class="sheet-head"><span class="sheet-icon" aria-hidden="true">✦</span><div><h2 id="timeTitle">Votre temps avec Aura</h2>
-          <p class="sub">Chat privé, décompté à la seconde, seulement pendant l’échange.</p></div></div>
-          <p class="sheet-live"><span class="laura-live" hidden><span class="laura-dot"></span><span class="laura-live-text">Aura est en ligne</span></span></p>
-          <div class="time"><strong id="balanceMin">0</strong><span id="balanceRest">min disponibles</span></div>
-          <div class="time-actions"><a id="startChat" class="btn btn-gold" href="/chat">Ouvrir le chat</a></div>
-        </div>
-        <div class="chat-packs-side">
-          <p class="tiles-label">Ajouter du temps · dès <strong>0,60 €</strong> la minute</p>
-          <ul class="tiles" id="minuteOffers" aria-label="Ajouter du temps"></ul>
+        <div class="sheet-head"><span class="sheet-icon" aria-hidden="true">✦</span><div><h2 id="timeTitle">Chat privé avec Aura</h2>
+        <p class="sub">Vous écrivez, Aura vous répond en direct. Le temps n’est décompté que pendant l’échange, à la seconde près.</p></div></div>
+        <div class="chat-layout">
+          <!-- 1. Votre solde : l'action principale -->
+          <div class="balance-card">
+            <div class="balance-top">
+              <span class="balance-label">Votre temps disponible</span>
+              <span class="laura-live" hidden><span class="laura-dot"></span><span class="laura-live-text">Aura est en ligne</span></span>
+            </div>
+            <div class="time"><strong id="balanceMin">0</strong><span id="balanceRest">min</span></div>
+            <p id="balanceHint" class="balance-hint"></p>
+            <a id="startChat" class="btn btn-gold balance-cta" href="/chat">Ouvrir le chat</a>
+          </div>
+          <!-- 2. Ajouter du temps -->
+          <div class="packs">
+            <h3 class="packs-title">Ajouter du temps</h3>
+            <ul class="tiles tiles-time" id="minuteOffers" aria-label="Choisir une durée"></ul>
+            <ul class="reassure" aria-label="Bon à savoir">
+              <li>Paiement sécurisé</li><li>Sans abonnement</li><li>Le temps non utilisé reste sur votre compte</li>
+            </ul>
+          </div>
         </div>
       </section>
 

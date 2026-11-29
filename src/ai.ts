@@ -14,7 +14,7 @@
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, type Profile } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, type Profile } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -113,6 +113,16 @@ export function idleSecondsLeft(roomId: string, last: { sender: string; body: st
   if (!last || !isIdleNudge(last) || Date.now() - (clientTyping.get(roomId) ?? 0) < 8000) return null;
   return Math.max(0, Math.ceil((IDLE_CLOSE_MS - (Date.now() - lastActivity(roomId, last.created_at))) / 1000));
 }
+/**
+ * Fin du crédit en pleine conversation : on ne coupe pas net. Aura offre 1 minute (une fois par
+ * conversation) pour que le client lise tranquillement le dernier message, puis elle lui dit au revoir
+ * juste avant la fin. Réservé aux vraies conversations (au moins 2 minutes d'échange) pour éviter les abus.
+ */
+export const GRACE_SECONDS = 60, GRACE_TRIGGER_S = 20, GOODBYE_AT_S = 25, GRACE_MIN_USED_S = 120;
+export const GOODBYE_MESSAGES = {
+  vous: "Notre temps touche à sa fin 🙏\n\nMerci pour cette belle conversation, je vous souhaite le meilleur. À très vite si vous voulez qu'on en reparle ❤️",
+  tu: "Notre temps touche à sa fin 🙏\n\nMerci pour cet échange, je t'embrasse fort. À très vite si tu veux qu'on en reparle ❤️",
+};
 /** Plus de reprise : un échange qui s'arrête (pause, crédit épuisé, absence) est terminé. */
 export async function closeStopped(db: SupabaseClient, roomId: string): Promise<boolean> {
   const { data, error } = await db.from('chat_rooms').update({ state: 'ended', ended_at: new Date().toISOString() }).eq('id', roomId).eq('state', 'paused').select('id');
@@ -306,9 +316,9 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
       ? `HISTORIQUE (vos échanges PASSÉS). Sers-t'en naturellement, comme une voyante qui connaît sa cliente : rappelle ce que tu avais vu (« je reste sur ce que je vous avais dit »), reprends les prénoms, réagis aux nouvelles, sans contredire ce qui a été dit. N'invente rien qui n'y figure pas, ne mélange jamais les personnes ni les dates.\n${profile.memory}`
       : '',
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind)}`,
-    kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3).join(', ')}.` : '',
+    kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3).join(', ')}.${tarotPhraseRule(history)}` : '',
     kind === 'reading' || kind === 'followup'
-      ? (isSensitive(history) ? tarotInstruction('drawn', drawCards(1), true) : tarotInstruction(tarotMove(history), drawCards(2), false, clientTutoie(history) || !!profile.tutoie || rel === 'regular'))
+      ? (isSensitive(history) ? tarotInstruction('drawn', drawCards(1), true, false, history) : tarotInstruction(tarotMove(history), drawCards(2), false, clientTutoie(history) || !!profile.tutoie || rel === 'regular', history))
       : '',
     energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
     empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
@@ -319,10 +329,17 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     { role: 'system', content: system },
     ...history.slice(-40).map((m) => ({ role: m.sender === 'client' ? 'user' : 'assistant', content: m.body })),
   ];
-  const raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  let raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  if (hasHedges(raw) && (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw')) {
+    // Formules vagues (« patience », « équilibre », « un tournant ») : réponse redemandée avec une conclusion nette.
+    messages[0]!.content += "\n\nIMPORTANT : réécris sans « équilibre », « énergie », « dynamique », « patience », « tournant », « lâcher prise ». Conclus par une réponse nette (oui / non, une date, ce qui va se passer concrètement).";
+    raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  }
   // En cours d'échange, jamais de salutation en tête (« Hello Nicolas, … »), sauf réponse à une salutation.
   let parts = splitParts(raw);
   if (kind !== 'greeting' && history.some((m) => m.sender === 'laura')) parts = parts.map((p, i) => (i === 0 ? stripLeadingGreeting(p) : p)).filter(Boolean);
+  // Pas de phrases bateau (« merci pour ta confiance », « je me suis permise »), pas de « xD » dans une phrase sérieuse.
+  parts = stripLol(parts.map(cleanStockPhrases).filter(Boolean), last?.body ?? '').filter(Boolean);
   return { body: parts.slice(0, LIMITS[kind].parts).join('\n\n'), provider, distress: false, kind };
 }
 
@@ -376,14 +393,36 @@ export function startAiWorker(db: SupabaseClient, hooks: {
   const inFlight = new Set<string>();
   const midChecked = new Set<string>(); // conversations déjà examinées pour le cadeau du milieu
   const sending = new Set<string>(); // conversations dont la réponse en plusieurs messages est en cours d'envoi
+  const graceGiven = new Set<string>(); // minute offerte en fin de crédit (déjà examinée)
+  const saidGoodbye = new Set<string>();
   let running = false;
 
-  async function handleRoom(room: Room, mode: AiMode): Promise<void> {
+  async function handleRoom(room: Room & { segment_seconds?: number }, mode: AiMode, remaining?: number): Promise<void> {
     const { data, error } = await db.from('chat_messages').select('id,sender,body,created_at,ai')
       .eq('room_id', room.id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(60);
     if (error || !data?.length) return;
     const history = (data as Msg[]).reverse();
     const last = history[history.length - 1]!;
+    // Fin du crédit en pleine conversation : 1 minute offerte pour lire le dernier message, puis au revoir.
+    const talking = (room.segment_seconds ?? 0) >= GRACE_MIN_USED_S && history.some((m) => m.sender === 'client')
+      && history.some((m) => m.sender === 'laura' && !GIFT_RE.test(m.body) && !isIdleNudge(m));
+    if (remaining !== undefined && room.user_id && talking) {
+      if (remaining <= GRACE_TRIGGER_S && !graceGiven.has(room.id)) {
+        graceGiven.add(room.id);
+        // La clé unique empêche de l'offrir deux fois (même après un redémarrage) : false = déjà offerte.
+        if (await giftSeconds(db, room.user_id, GRACE_SECONDS, 'grace:' + room.id, room.id)) return;
+      }
+      if (graceGiven.has(room.id) && remaining <= GOODBYE_AT_S) {
+        // L'IA dit au revoir (quand Aura est sur sa console, c'est elle qui conclut).
+        if (mode === 'auto' && !saidGoodbye.has(room.id) && !sending.has(room.id) && !typingRooms.has(room.id)) {
+          saidGoodbye.add(room.id);
+          const body = clientTutoie(history) ? GOODBYE_MESSAGES.tu : GOODBYE_MESSAGES.vous;
+          const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: body, p_request: requestIdFor('ai-bye:' + room.id) });
+          if (sent.error) console.error('IA au revoir:', sent.error.message);
+        }
+        if (saidGoodbye.has(room.id)) return; // plus de nouvelle réponse : la conversation se termine
+      }
+    }
     // Client silencieux : relance au bout d'1 minute, puis fermeture 30 s plus tard sans réponse.
     if (mode === 'auto' && last.sender !== 'client' && !sending.has(room.id) && !typingRooms.has(room.id)) {
       const idle = Date.now() - lastActivity(room.id, last.created_at);
@@ -465,7 +504,11 @@ export function startAiWorker(db: SupabaseClient, hooks: {
           if ((r as any)?.state === 'paused' && await closeStopped(db, room.id)) closed.add(room.id);
         }
       }
-      for (const room of rooms) if (!closed.has(room.id)) void handleRoom(room, effective);
+      // Crédit restant de chaque client (déjà décompté par le battement ci-dessus ou par le chat ouvert).
+      const balances = new Map<string, number>();
+      const uids = [...new Set(rooms.map((r) => r.user_id).filter((u): u is string => !!u))];
+      if (uids.length) { const { data: us } = await db.from('users').select('id,balance_seconds').in('id', uids); for (const u of us ?? []) balances.set(u.id, u.balance_seconds); }
+      for (const room of rooms) if (!closed.has(room.id)) void handleRoom(room, effective, room.user_id ? balances.get(room.user_id) : undefined);
     } catch (err: any) {
       console.error('IA boucle:', err.message);
     } finally {
