@@ -101,3 +101,24 @@
 @keyframes cd-pop{0%{transform:scale(1.35);opacity:0}25%{transform:scale(1);opacity:1}85%{opacity:1}100%{opacity:.25}}
 @keyframes cd-in{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.countdown,.countdown.tick .ring-arc,.countdown.tick .countdown-num{animation:none}}
+
+/* Terminer : bouton rouge, toujours visible dans l'en-tête de la conversation */
+.header-actions{display:flex;align-items:center;gap:10px;flex:none}
+.danger-button{border:1px solid #f08a8a33;border-radius:10px;background:#d64550;color:#fff;font-weight:700;font-size:.875rem;min-height:40px;padding:8px 16px;box-shadow:0 4px 14px #d6455044}
+.danger-button:not(:disabled):hover{background:#e25762}
+.danger-button:disabled{opacity:.5}
+.session-badge.ended{border-color:#a05a66;color:#f0c2ca;background:#d6455014}
+.end-confirm{position:absolute;inset:0;z-index:25;display:grid;place-items:center;padding:20px;background:#0d0609b8;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.end-confirm-card{width:min(100%,400px);padding:24px 22px;border-radius:18px;background:#2a1c25;border:1px solid #805568;box-shadow:0 20px 60px #000a;text-align:center}
+.end-confirm-card h3{font:1.25rem Georgia,serif;margin:0 0 10px}
+.end-confirm-card p{color:var(--muted);font-size:.9rem;margin:0 0 18px;line-height:1.55}
+.end-confirm-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.end-confirm-actions button{flex:1;min-width:140px}
+@media(max-width:760px){
+  .conversation-header{gap:10px}
+  .person{min-width:0;flex:1}
+  .person p{display:none}
+  .header-actions{gap:8px}
+  .danger-button{min-height:36px;padding:6px 14px}
+  body.in-conversation .session-badge{padding:4px 9px}
+}

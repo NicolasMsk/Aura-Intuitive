@@ -41,6 +41,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
         const payload = JSON.parse(options.body);
         history.push({ id: String(++messageNumber), sender: 'client', body: payload.body, created_at: '2026-11-27T10:01:00Z' }); data = {};
       } else if (url.endsWith('/stop')) { room.state = 'paused'; data = room; }
+      else if (url.endsWith('/end')) { room.state = 'ended'; data = snapshot(); }
       else data = snapshot();
       return { ok: true, status: 200, json: async () => data };
     },
@@ -118,15 +119,20 @@ async function run() {
   assert.ok(covered.calls.some(c => c.url.endsWith('/begin') && c.options?.method === 'POST'), 'Begin calls the server');
   const waitingLaura = await fixture({ aiLive: false, credit: 600 });
   assert.equal(waitingLaura.elements.begin.hidden, true, 'No start button when Laura is on her console');
-  // Terminer : premier clic = confirmation, second clic = fin, puis résumé.
+  // Terminer : fenêtre de confirmation, puis fin définitive (statut « Terminée »).
   const ending = await fixture({ active: true, ai: true });
+  assert.equal(ending.elements.end.hidden, false, 'End button is visible during the conversation');
   ending.elements.end.onclick();
-  assert.equal(ending.calls.filter(c => c.url.endsWith('/stop')).length, 0, 'First click only asks for confirmation');
-  assert.match(ending.elements.end.textContent, /Confirmer/);
-  ending.elements.end.onclick(); await ending.flush();
-  assert.equal(ending.calls.filter(c => c.url.endsWith('/stop')).length, 1, 'Second click ends the conversation');
+  assert.equal(ending.elements.endConfirm.hidden, false, 'Confirmation dialog opens');
+  assert.equal(ending.calls.filter(c => c.url.endsWith('/end')).length, 0, 'Nothing ends before confirming');
+  ending.elements.endCancel.onclick();
+  assert.equal(ending.elements.endConfirm.hidden, true, 'Cancel keeps the conversation');
+  ending.elements.end.onclick(); ending.elements.endConfirmBtn.onclick(); await ending.flush();
+  assert.equal(ending.calls.filter(c => c.url.endsWith('/end')).length, 1, 'Confirm ends the conversation on the server');
+  assert.equal(ending.elements.sessionBadge.textContent, 'Terminée', 'Status becomes Terminée');
   assert.equal(ending.elements.endPanel.hidden, false, 'End summary is shown');
   assert.equal(ending.elements.send.hidden, true, 'Composer is hidden after the end');
+  assert.equal(ending.elements.end.hidden, true, 'No end button once ended');
   assert.match(ending.elements.endSummary.textContent, /Temps restant/);
   // Crédit faible : alerte sous une minute.
   const low = await fixture({ active: true, credit: 45 });

@@ -50,6 +50,28 @@ const requestIdFor = (seed: string) => {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 };
 
+/** État de l'IA, visible dans la console (diagnostic sans exposer de clé). */
+export const aiHealth = { lastError: '', lastErrorAt: '', lastOkAt: '' };
+
+/** Appel à l'IA avec un second essai ; l'erreur est gardée pour le diagnostic. */
+export async function generateSafe(history: Msg[], clientName: string, memory = ''): Promise<{ body: string; provider: string; distress: boolean }> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await generateReply(history, clientName, memory);
+      aiHealth.lastOkAt = new Date().toISOString();
+      return r;
+    } catch (err: any) {
+      aiHealth.lastError = String(err?.message ?? err).slice(0, 300); aiHealth.lastErrorAt = new Date().toISOString();
+      console.error('IA (essai ' + (attempt + 1) + '):', aiHealth.lastError);
+      if (attempt >= 1) throw err;
+      await sleep(2500);
+    }
+  }
+}
+
+/** Message envoyé si l'IA ne répond pas : l'échange est mis en pause pour ne pas décompter l'attente. */
+export const AI_TROUBLE_MESSAGE = "Oups, petit souci de connexion de mon côté 🙏\n\nJe mets notre échange en pause pour que votre temps ne soit pas décompté. Cliquez sur « Reprendre » dans quelques instants ❤️";
+
 /** Sans message du client pendant ce délai, un échange tenu par l'IA se met en pause. */
 export const IDLE_PAUSE_MS = Number(process.env.AI_IDLE_PAUSE_MS) || 3 * 60 * 1000;
 
@@ -199,8 +221,10 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
     const startedAt = Date.now();
     typingRooms.add(room.id);
     try {
-      const reply = await generateReply(history, room.name, await clientMemory(db, room));
-      const parts = splitParts(reply.body);
+      let body: string;
+      try { body = (await generateSafe(history, room.name, await clientMemory(db, room))).body; }
+      catch { body = mockGreeting(room.name.split(' ')[0] ?? ''); }
+      const parts = splitParts(body);
       await sendParts(db, room.id, parts, `ai-greet:${room.id}:${history.length}`, Math.min(6000, 1500 + parts[0]!.length * 30) - (Date.now() - startedAt));
     } finally { typingRooms.delete(room.id); }
   })().catch((e) => console.error('IA accueil:', e.message));
@@ -243,7 +267,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     inFlight.add(last.id);
     try {
       if (mode === 'auto') typingRooms.add(room.id);
-      const reply = await generateReply(history, room.name, await clientMemory(db, room));
+      const reply = await generateSafe(history, room.name, await clientMemory(db, room));
       if (mode === 'draft') {
         await db.from('ai_drafts').upsert({ client_message_id: last.id, room_id: room.id, body: reply.body, provider: reply.provider }, { onConflict: 'client_message_id', ignoreDuplicates: true });
       } else {
@@ -259,6 +283,13 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       }
     } catch (err: any) {
       console.error('IA:', err.message);
+      // L'IA ne répond pas : on prévient le client et on met l'échange en pause (aucune attente facturée).
+      if (mode === 'auto') {
+        const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: AI_TROUBLE_MESSAGE, p_request: requestIdFor('ai-trouble:' + last.id) });
+        if (sent.error) console.error('IA secours:', sent.error.message);
+        const { data: r } = await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
+        if (r?.ended && r.user_id) await hooks.onEnded?.(r).catch((e) => console.error('Récap chat:', e.message));
+      }
     } finally {
       typingRooms.delete(room.id);
       // On garde la trace quelques secondes pour éviter un double traitement pendant l'écriture.

@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
-import { aiConfig, aiCovering, aiStart, typingRooms } from './ai';
+import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe } from './ai';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
@@ -98,8 +98,21 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  };
  router.get('/rooms/:id/history',wrap(async(req,res)=>{await older(req,res,String(req.params.id));}));
  router.get('/rooms/:id',wrap(async(req,res)=>{res.json(await snapshot(String(req.params.id),'client'));}));
+ // Le client termine la conversation : définitif (le temps est arrêté, plus de reprise ni de message).
+ router.post('/rooms/:id/end',wrap(async(req,res)=>{
+  const id=String(req.params.id);
+  const cur=check(await db.from('chat_rooms').select('state').eq('id',id).single());
+  if(cur.state!=='ended'){
+   if(cur.state==='active')await act(id,'client','stop');
+   const up=await db.from('chat_rooms').update({state:'ended',ended_at:new Date().toISOString()}).eq('id',id).neq('state','active');
+   if(up.error){console.error('Fin de conversation (migration 20261129b ?):',up.error.message);res.json({...(await snapshot(id,'client')),ended_pending:true});return;}
+  }
+  res.json(await snapshot(id,'client'));
+ }));
  router.post('/rooms/:id/begin',rateLimit({windowMs:60000,max:10}),wrap(async(req,res)=>{
   const id=String(req.params.id);
+  const st=check(await db.from('chat_rooms').select('state').eq('id',id).single());
+  if(st.state==='ended'){res.status(409).json({error:'Cette conversation est terminée. Ouvrez une nouvelle conversation.'});return;}
   if(!await aiCovering(db)){res.status(409).json({error:'Laura va accepter l’échange depuis sa console.'});return;}
   const room=check(await db.from('chat_rooms').select('id,name,user_id').eq('id',id).single());
   await act(id,'client','heartbeat');
@@ -153,6 +166,17 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    for(const r of active)await act(r.id,'laura','stop');
   }
   res.json({success:true});
+ }));
+ // Diagnostic de l'IA (console de Laura) : ?probe=1 fait un vrai appel de test. Aucune clé n'est renvoyée.
+ router.get('/admin/ai-health',wrap(async(req,res)=>{
+  const cfg=aiConfig();
+  const out:any={mode:cfg.mode,provider:cfg.provider,model:process.env.AI_MODEL||null,key_present:cfg.provider==='openai'?!!process.env.OPENAI_API_KEY:cfg.provider==='grok'?!!process.env.XAI_API_KEY:null,...aiHealth};
+  if(req.query.probe==='1'){
+   const t=Date.now();
+   try{const r=await generateSafe([{id:'probe',sender:'client',body:'Bonjour Laura, est-ce que tu me reçois ?',created_at:new Date().toISOString()}],'Test');out.probe={ok:true,ms:Date.now()-t,reply:r.body.slice(0,200),provider:r.provider};}
+   catch(e:any){out.probe={ok:false,ms:Date.now()-t,error:String(e?.message??e).slice(0,300)};}
+  }
+  res.json(out);
  }));
  router.get('/admin/presence',wrap(async(_req,res)=>{res.json({status:await chosenStatus()});}));
  // Battement de la console ouverte : nécessaire pour démarrer un échange, ne change jamais le statut.

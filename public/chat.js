@@ -5,7 +5,7 @@
   const base = admin ? '/api/chat/admin/rooms' : '/api/chat/rooms';
   let selected = null, current = null, messages = [], olderMessages = [];
   let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
-  let pending = null, outgoing = null, pollTimer = null, endedRoom = null, creditOffered = null, openRequested = false, starting = false, lastState = {}, unread = 0, baseTitle = document.title, snapshotAt = 0, serverSeconds = 0, connected = false;
+  let pending = null, outgoing = null, pollTimer = null, endedRoom = null, creditOffered = null, openRequested = false, starting = false, topUpOpen = false, lastState = {}, unread = 0, baseTitle = document.title, snapshotAt = 0, serverSeconds = 0, connected = false;
   let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
   if (embedded) document.body.classList.add('embedded');
@@ -37,16 +37,18 @@
     $('sendButton').disabled = busy || !connected || current?.state !== 'active' || !$('message').value.trim();
   }
   function showCredit(show) { if (admin) return; $('creditPanel').hidden = !show; $('showCredit').setAttribute('aria-expanded', String(show)); }
+  const STATE_LABEL = { active: 'En cours', waiting: 'En attente', paused: 'En pause', ended: 'Terminée' };
   function updateControls() {
     const active = current.state === 'active';
-    $('sessionBadge').textContent = active ? 'En cours' : current.state === 'waiting' ? 'En attente' : 'En pause';
+    $('sessionBadge').textContent = STATE_LABEL[current.state] || 'En pause';
     $('sessionBadge').classList.toggle('active', active);
+    $('sessionBadge').classList.toggle('ended', current.state === 'ended');
     $('message').disabled = !active || !connected;
     $('message').placeholder = !connected ? 'Reconnexion en cours…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Laura') + '…' : 'Votre échange est en attente ou en pause…';
     $('stop').disabled = busy || !active || !connected;
     // Console de Laura fermée : le client démarre lui-même l'échange, la réponse arrive tout de suite.
     if (!admin) { $('begin').hidden = !aiLive || active || !current.remaining_seconds; $('begin').disabled = busy || !connected; }
-    if (admin) $('start').disabled = busy || active || !current.remaining_seconds || !available || !connected;
+    if (admin) $('start').disabled = busy || active || current.state === 'ended' || !current.remaining_seconds || !available || !connected;
     else { $('buy').disabled = busy || !online || !connected; $('showCredit').textContent = current.remaining_seconds ? 'Ajouter du temps' : 'Choisir mon temps'; }
     $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prête : la réponse arrive tout de suite.' : 'Votre crédit est conservé. Laura pourra commencer ou reprendre l’échange.';
     $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente ou la pause.';
@@ -60,18 +62,20 @@
     // Laura accepte l'échange depuis sa console : même signal clair de début.
     if (active && lastState[selected] && lastState[selected] !== 'active' && !starting) go();
     lastState[selected] = current.state;
-    const ended = endedRoom === selected && !active;
+    const ended = current.state === 'ended' || (endedRoom === selected && !active);
     const hasMessages = messages.some(m => !m.pending);
-    $('end').disabled = busy || !connected || ended || (!active && !hasMessages);
+    $('end').hidden = ended;
+    $('end').disabled = busy || !connected;
     $('stop').hidden = !active;
     $('endPanel').hidden = !ended;
     $('send').hidden = ended;
+    $('showCredit').hidden = ended;
+    $('endTopUp').textContent = current.remaining_seconds ? 'Recharger mes minutes' : 'Recharger mes minutes (0 min restante)';
     if (ended) {
-      $('endSummary').textContent = 'Durée de cet échange : ' + fmtDuration(current.segment_seconds) + ' · Temps restant : ' + fmtDuration(current.remaining_seconds) + '. Vous pouvez relire cette conversation à tout moment.';
-      $('endResume').hidden = !aiLive || !current.remaining_seconds;
-      $('begin').hidden = true;
-      $('sessionBadge').textContent = 'Terminée';
-      $('sessionHint').textContent = 'Votre conversation est terminée. Aucun temps n’est décompté.';
+      $('endSummary').textContent = 'Durée de la conversation : ' + fmtDuration(current.used_seconds) + ' · Temps restant sur votre compte : ' + fmtDuration(current.remaining_seconds) + '. Vous pouvez la relire à tout moment.';
+      $('begin').hidden = true; if (!topUpOpen) showCredit(false); $('endConfirm').hidden = true;
+      $('sessionBadge').textContent = 'Terminée'; $('sessionBadge').classList.add('ended');
+      $('sessionHint').textContent = 'Conversation terminée. Pour écrire à nouveau à Laura, ouvrez une nouvelle conversation.';
     }
     $('begin').textContent = hasMessages ? 'Reprendre' : 'Commencer';
     if (!ended && !active && !current.remaining_seconds && hasMessages) {
@@ -168,6 +172,7 @@
   // Mobile : la conversation passe en plein écran seulement si la personne l'ouvre (ou si un échange est en cours).
   async function select(id, focus = false) {
     if (focus) openRequested = true;
+    topUpOpen = false;
     // Déjà chargée (sélectionnée en arrière-plan) : on l'ouvre simplement.
     if (selected === id && current) { if (focus) { document.body.classList.add('in-conversation'); scrollBottom(); } return; }
     storeDraft(); selected = id; current = null; lastRender = ''; olderMessages = []; messages = [];
@@ -190,7 +195,7 @@
         const b = document.createElement('button'); b.type = 'button'; b.className = 'chat-room'; b.setAttribute('aria-pressed', String(room.id === selected));
         const title = document.createElement('span'); title.className = 'room-title'; title.textContent = admin ? room.name : 'Avec Laura';
         const date = document.createElement('span'); date.className = 'room-date'; date.textContent = new Date(room.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-        const state = document.createElement('span'); state.className = 'room-state ' + room.state; state.textContent = room.state === 'active' ? 'En cours' : room.state === 'waiting' ? 'En attente' : 'En pause';
+        const state = document.createElement('span'); state.className = 'room-state ' + room.state; state.textContent = STATE_LABEL[room.state] || 'En pause';
         b.append(title, date, state); b.onclick = () => task(async () => { await select(room.id, true); await rooms(); }); fragment.append(b);
       }
       list.replaceChildren(fragment);
@@ -279,16 +284,23 @@
   }
   if (!admin) $('begin').onclick = () => task(() => startExchange(selected), $('begin'));
   if (!admin) {
-    // Terminer : un second clic confirme (évite une fin par erreur).
-    let endTimer = null;
-    $('end').onclick = () => {
-      if ($('end').dataset.confirm !== '1') { $('end').dataset.confirm = '1'; $('end').textContent = 'Confirmer la fin ?'; clearTimeout(endTimer); endTimer = setTimeout(() => { $('end').dataset.confirm = ''; $('end').textContent = 'Terminer'; }, 4000); return; }
-      $('end').dataset.confirm = ''; $('end').textContent = 'Terminer'; clearTimeout(endTimer);
+    // Terminer : fenêtre de confirmation, puis fin définitive côté serveur.
+    $('end').onclick = () => { $('endConfirm').hidden = false; $('endConfirmBtn').focus(); };
+    $('endCancel').onclick = () => { $('endConfirm').hidden = true; $('end').focus(); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('endConfirm').hidden) { e.preventDefault(); $('endConfirm').hidden = true; } });
+    $('endConfirmBtn').onclick = () => {
       const room = selected;
-      task(async () => { if (current?.state === 'active') await api(base + '/' + room + '/stop', {}); endedRoom = room; await refresh(); });
+      task(async () => {
+        const data = await api(base + '/' + room + '/end', {});
+        if (data.ended_pending) endedRoom = room;
+        $('endConfirm').hidden = true;
+        if (room === selected) render(data);
+        await rooms();
+      }, $('endConfirmBtn'));
     };
-    $('endResume').onclick = () => task(() => startExchange(selected), $('endResume'));
-    $('endNew').onclick = () => { const form = $('newRoom'); if (form.requestSubmit) form.requestSubmit(); else form.onsubmit({ preventDefault() {} }); };
+    // Recharger depuis l'écran de fin : l'offre s'ouvre, le paiement crédite le compte.
+    $('endTopUp').onclick = () => { topUpOpen = true; showCredit(true); $('creditPanel').scrollIntoView?.({ block: 'nearest' }); };
+    $('endNew').onclick = () => { topUpOpen = false; const form = $('newRoom'); if (form.requestSubmit) form.requestSubmit(); else form.onsubmit({ preventDefault() {} }); };
     $('lowCreditBuy').onclick = () => showCredit(true);
   }
   $('backToList').onclick = () => { openRequested = false; document.body.classList.remove('in-conversation'); };
