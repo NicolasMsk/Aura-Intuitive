@@ -13,13 +13,13 @@ class Element {
   focus() { this.focused = true; }
   requestSubmit() { this.onsubmit({ preventDefault() {} }); }
 }
-async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null } = {}) {
+async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null, aiLive = false, credit = 0 } = {}) {
   const html = fs.readFileSync(admin ? 'public/chat-admin.html' : 'public/chat.html', 'utf8');
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element(m[1])]));
   for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
   const body = new Element(); body.dataset.chatAdmin = String(admin);
   const documentHandlers = {}, windowHandlers = {}, calls = [], parentMessages = [];
-  const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', remaining_seconds: active ? 300 : 0, created_at: '2026-11-27T10:00:00Z' };
+  const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', remaining_seconds: active ? 300 : credit, created_at: '2026-11-27T10:00:00Z' };
   let history = ai ? [{ id: 'c1', sender: 'client', body: 'Il va revenir ?', created_at: '2026-11-27T10:00:30Z' }, { id: 'l1', sender: 'laura', body: 'Coucou ma belle', created_at: '2026-11-27T10:00:40Z', ai: true }] : [], messageNumber = 0;
   const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })), ...(admin && ai ? { ai_mode: aiDraft ? 'draft' : 'auto', ai_draft: aiDraft } : {}) });
   const context = {
@@ -30,8 +30,9 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
     fetch: async (url, options) => {
       calls.push({ url, options });
       let data;
-      if (url === '/api/chat/status') data = { enabled, available: enabled && lauraStatus !== 'offline', status: lauraStatus || (enabled ? 'online' : 'offline'), ai };
+      if (url === '/api/chat/status') data = { enabled, available: enabled && lauraStatus !== 'offline', status: lauraStatus || (enabled ? 'online' : 'offline'), ai, ai_live: aiLive };
       else if (loggedOut) return { ok: false, status: 401, json: async () => ({ error: 'Connectez-vous à votre compte pour écrire à Laura.', login: true }) };
+      else if (url.endsWith('/begin')) { room.state = 'active'; data = { room: { ...room }, messages: [] }; }
       else if (url.endsWith('/admin/presence') && !options?.body) data = { status: lauraStatus || 'offline' };
       else if (url.endsWith('/presence') || url.endsWith('/heartbeat')) data = { success: true };
       else if (url.endsWith('/rooms')) data = [{ ...room }];
@@ -111,6 +112,13 @@ async function run() {
   const last = adm.calls.filter(c => c.url.endsWith('/presence')).pop();
   assert.equal(JSON.parse(last.options.body).status, 'busy', 'Laura can set herself busy');
   assert.match(adm.elements.status.textContent, /en consultation/);
+  const covered = await fixture({ aiLive: true, credit: 600 });
+  assert.equal(covered.elements.begin.hidden, false, 'Client can start when the AI covers the chat');
+  covered.elements.begin.onclick(); await covered.flush();
+  assert.ok(covered.calls.some(c => c.url.endsWith('/begin') && c.options?.method === 'POST'), 'Begin calls the server');
+  const waitingLaura = await fixture({ aiLive: false, credit: 600 });
+  assert.equal(waitingLaura.elements.begin.hidden, true, 'No start button when Laura is on her console');
+  console.log('AI takeover: 2 scenarios passed (client starts when AI covers, waits for Laura otherwise).');
   console.log('Laura status: 3 scenarios passed (client sees busy, console keeps saved status, admin sets busy).');
   console.log('Account gate: 2 scenarios passed (logged out, logged in).');
   console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, modal pause) + 3 AI scenarios (notice, label, draft).');

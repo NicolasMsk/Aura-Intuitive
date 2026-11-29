@@ -133,6 +133,8 @@ app.use('/api/account', account.router);
 
 const liveChat = installChat(supabase, stripe, APP_URL, account);
 startAiWorker(supabase, {
+  // Échange terminé pendant que l'IA tenait le chat : même récapitulatif que d'habitude.
+  onEnded: (room) => account.chatSessionEnded(room),
   // Détresse détectée dans le chat : l'IA se retire et Laura est prévenue immédiatement.
   onDistress: async (room, message) => {
     await resend.emails.send({

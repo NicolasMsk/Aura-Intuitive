@@ -6,7 +6,7 @@
   let selected = null, current = null, messages = [], olderMessages = [];
   let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
   let pending = null, snapshotAt = 0, serverSeconds = 0, connected = false;
-  let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false;
+  let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
   if (embedded) document.body.classList.add('embedded');
   function notifyParent() { if (embedded) parent.postMessage({ type: 'aura-chat-active', active: current?.state === 'active' }, location.origin); }
@@ -44,9 +44,11 @@
     $('message').disabled = !active || !connected;
     $('message').placeholder = !connected ? 'Reconnexion en cours…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Laura') + '…' : 'Votre échange est en attente ou en pause…';
     $('stop').disabled = busy || !active || !connected;
+    // Console de Laura fermée : le client démarre lui-même l'échange, la réponse arrive tout de suite.
+    if (!admin) { $('begin').hidden = !aiLive || active || !current.remaining_seconds; $('begin').disabled = busy || !connected; }
     if (admin) $('start').disabled = busy || active || !current.remaining_seconds || !available || !connected;
     else { $('buy').disabled = busy || !online || !connected; $('showCredit').textContent = current.remaining_seconds ? 'Ajouter du temps' : 'Choisir mon temps'; }
-    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : 'Votre crédit est conservé. Laura pourra commencer ou reprendre l’échange.';
+    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prête : la réponse arrive tout de suite.' : 'Votre crédit est conservé. Laura pourra commencer ou reprendre l’échange.';
     $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente ou la pause.';
     updateInput(); drawTimer(); notifyParent();
   }
@@ -146,7 +148,7 @@
     if (polling || loadingOlder) return;
     polling = true;
     try {
-      const status = await api('/api/chat/status'); connected = status.enabled; aiOn = !!status.ai;
+      const status = await api('/api/chat/status'); connected = status.enabled; aiOn = !!status.ai; aiLive = !!status.ai_live;
       if (admin) { $('lauraStatus').disabled = !status.enabled; if (status.enabled) {
         // Le statut est celui enregistré sur le serveur : ouvrir la console ne le change pas.
         if (!synced) { mode = (await api('/api/chat/admin/presence')).status; available = mode !== 'offline'; synced = true;
@@ -188,6 +190,7 @@
       if (embedded) parent.postMessage({ type: 'aura-chat-checkout', url: result.url }, location.origin); else location.assign(result.url);
     }, $('buy'));
   }
+  if (!admin) $('begin').onclick = () => task(async () => { await api(base + '/' + selected + '/begin', {}); await refresh(); $('message').focus(); }, $('begin'));
   $('stop').onclick = () => task(async () => { await api(base + '/' + selected + '/stop', {}); await refresh(); }, $('stop'));
   $('message').addEventListener('input', () => { storeDraft(); updateInput(); });
   $('message').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!$('sendButton').disabled) $('send').requestSubmit(); } });

@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
-import { aiConfig } from './ai';
+import { aiConfig, aiCovering, aiStart } from './ai';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
@@ -46,8 +46,9 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.get('/status',wrap(async(_req,res)=>{
   if(!enabled()){res.json({enabled:false,available:false,status:'offline'});return;}
   let status=await chosenStatus();const available=status!=='offline';
-  if(status==='online'){const {count}=await db.from('chat_rooms').select('id',{count:'exact',head:true}).eq('state','active');if((count??0)>0)status='busy';}
-  res.json({enabled:true,available,status,from_cents_per_minute:60,ai:aiConfig().mode!=='off'});
+  const aiLive=available&&await aiCovering(db);
+  if(status==='online'&&!aiLive){const {count}=await db.from('chat_rooms').select('id',{count:'exact',head:true}).eq('state','active');if((count??0)>0)status='busy';}
+  res.json({enabled:true,available,status,ai_live:aiLive,from_cents_per_minute:60,ai:aiConfig().mode!=='off'});
  }));
  router.use((req,res,next)=>{if(!enabled()){res.status(503).json({error:'Le chat sera bientôt disponible.'});return;}
   if(req.method!=='GET' && req.get('origin') && req.get('origin')!==new URL(appUrl).origin){res.status(403).json({error:'Origine refusée.'});return;} next();
@@ -97,6 +98,14 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  };
  router.get('/rooms/:id/history',wrap(async(req,res)=>{await older(req,res,String(req.params.id));}));
  router.get('/rooms/:id',wrap(async(req,res)=>{res.json(await snapshot(String(req.params.id),'client'));}));
+ router.post('/rooms/:id/begin',rateLimit({windowMs:60000,max:10}),wrap(async(req,res)=>{
+  const id=String(req.params.id);
+  if(!await aiCovering(db)){res.status(409).json({error:'Laura va accepter l’échange depuis sa console.'});return;}
+  const room=check(await db.from('chat_rooms').select('id,name,user_id').eq('id',id).single());
+  await act(id,'client','heartbeat');
+  try{await aiStart(db,room);}catch(e:any){res.status(409).json({error:/déjà en conversation/.test(e.message)?'Laura termine un autre échange. Réessayez dans quelques minutes.':'Impossible de commencer : vérifiez votre crédit et réessayez.'});return;}
+  res.json(await snapshot(id,'client'));
+ }));
  router.post('/rooms/:id/stop',wrap(async(req,res)=>{res.json(await act(String(req.params.id),'client','stop'));}));
  const message=async(req:Request,res:Response,id:string,actor:string)=>{
   const body=typeof req.body.body==='string'?req.body.body.trim():'';
