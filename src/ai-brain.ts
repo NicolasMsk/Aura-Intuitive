@@ -19,11 +19,13 @@ export function parisHour(date = new Date()): number {
 }
 
 /** Date et heure à Paris, pour que Laura ne dise pas « ce soir » à 15 h. */
+/** « Bonjour » de 6 h à 17 h, « Bonsoir » de 17 h à 6 h (heure de Paris). */
+export function salutation(date = new Date()): 'Bonjour' | 'Bonsoir' {
+  const h = parisHour(date);
+  return h >= 6 && h < 17 ? 'Bonjour' : 'Bonsoir';
+}
 export function nowContext(date = new Date()): string {
-  const fmt = (o: Intl.DateTimeFormatOptions) => date.toLocaleString('fr-FR', { timeZone: 'Europe/Paris', ...o });
-  const hour = parisHour(date);
-  const moment = hour < 6 ? 'la nuit' : hour < 12 ? 'le matin' : hour < 14 ? 'le midi' : hour < 18 ? "l'après-midi" : hour < 22 ? 'le soir' : 'la nuit';
-  return `MOMENT : nous sommes ${fmt({ weekday: 'long', day: 'numeric', month: 'long' })}, il est ${fmt({ hour: '2-digit', minute: '2-digit' })} à Paris (${moment}). Les mots « ce matin », « cet après-midi », « ce soir », « cette nuit », « aujourd'hui », « demain » doivent être cohérents avec ce moment. Pour les repères de voyance, préfère des repères de semaines ou de mois.`;
+  return `MOMENT : ne parle jamais du jour, de la date ni du moment de la journée (pas de « ce soir », « cet après-midi », « en ce dimanche »…). Si tu salues, dis simplement « ${salutation(date)} ». Pour les repères de voyance, utilise des repères de semaines ou de mois.`;
 }
 export type Relation = 'new' | 'returning' | 'regular';
 export type Kind = 'greeting' | 'thanks' | 'ack' | 'minutes' | 'ai_question' | 'ask_context' | 'reading' | 'followup' | 'tarot_draw';
@@ -178,27 +180,25 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 
 /** Accueils tout prêts (secours si l'IA ne répond pas), par relation et moment de la journée. */
 export function fallbackGreeting(name: string, p: Profile, rnd = Math.random): string {
-  const hour = parisHour();
-  const hello = hour >= 18 || hour < 5 ? 'Bonsoir' : 'Bonjour';
+  const hello = salutation();
   const rel = relationOf(p);
   const n = name ? ' ' + name : '';
   const pick = (a: string[]) => a[Math.floor(rnd() * a.length)]!;
   if (rel === 'new') return pick([`${hello}${n} et bienvenue :) Qu'est-ce qui vous amène aujourd'hui ?`, `${hello}${n}, enchantée 😌 Dites-moi ce que vous aimeriez savoir.`, `${hello}${n} ! Comment puis-je vous aider ?`]);
   if (p.hoursSinceLast !== null && p.hoursSinceLast < 48) return pick([`Re${n} ! On reprend où on en était ?`, `Re${n} :) Dites-moi tout.`]);
   if (rel === 'returning') return pick([`${hello}${n} ! Ravie de vous retrouver :) Qu'est-ce qui vous amène ?`, `${hello}${n} :) Contente de vous revoir, de quoi voulez-vous qu'on parle ?`]);
-  return pick([`Coucouuu${n} !! Comment tu vas ? Raconte-moi`, `Hello${n} ❤️ Alors, quoi de neuf ?`, `${hello}${n} :) Dis-moi tout !`]);
+  return pick([`${hello}${n} !! Comment tu vas ? Raconte-moi`, `${hello}${n} ❤️ Alors, quoi de neuf ?`, `${hello}${n} :) Dis-moi tout !`]);
 }
 
 /** Consigne de l'accueil généré par l'IA : rien d'autre qu'une salutation (et au plus une allusion au dernier sujet). */
 export function greetingPrompt(name: string, p: Profile): string {
-  const hour = parisHour();
-  const moment = hour < 6 ? 'la nuit' : hour < 12 ? 'le matin' : hour < 18 ? "l'après-midi" : 'le soir';
   const rel = relationOf(p);
   const recent = p.hoursSinceLast !== null && p.hoursSinceLast < 48;
   return [
-    `Tu es Laura, voyante, dans un chat privé. Écris UNIQUEMENT le tout premier message d'accueil de la conversation (il est ${hour} h, ${moment}).`,
+    `Tu es Laura, voyante, dans un chat privé. Écris UNIQUEMENT le tout premier message d'accueil de la conversation.`,
     `Prénom de la personne : ${name.slice(0, 40) || 'inconnu'}.`,
-    nowContext(),
+    recent ? 'Commence par « Re ».' : `Commence par « ${salutation()} » (et rien d'autre comme salutation : pas de « Coucou », « Hello », « Salut »).`,
+    "Ne mentionne ni le jour, ni la date, ni le moment de la journée (pas de « ce soir », « cet après-midi », « en ce dimanche »).",
     p.tutoie ? 'Elle te tutoyait lors de vos échanges précédents : tutoie-la.' : '',
     rel === 'new'
       ? "C'est une NOUVELLE personne : vouvoiement, ton chaleureux et posé, une seule phrase de 15 mots maximum, qui l'invite à dire ce qui l'amène. N'évoque AUCUN sujet, aucune situation, aucune prédiction. Pas de surnom, pas d'argot."
