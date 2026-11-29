@@ -71,8 +71,8 @@ export async function generateSafe(history: Msg[], clientName: string, profile?:
   }
 }
 
-/** Message envoyé si l'IA ne répond pas : l'échange est mis en pause pour ne pas décompter l'attente. */
-export const AI_TROUBLE_MESSAGE = "Oups, petit souci de connexion de mon côté 🙏\n\nJe mets notre échange en pause pour que votre temps ne soit pas décompté. Cliquez sur « Reprendre » dans quelques instants ❤️";
+/** Message envoyé si l'IA ne répond pas : l'échange se ferme pour ne pas décompter l'attente. */
+export const AI_TROUBLE_MESSAGE = "Oups, petit souci de connexion de mon côté 🙏\n\nJe ferme notre échange pour que votre temps ne soit pas décompté. Ouvrez une nouvelle conversation dans quelques instants ❤️";
 
 /** Message spécial « cadeau » dans la conversation (affiché comme une pastille, ignoré par l'IA). */
 export const GIFT_RE = /^\[\[cadeau:(\d+)\]\]$/;
@@ -94,8 +94,31 @@ export async function isRegular(db: SupabaseClient, room: Room): Promise<boolean
 }
 export const randomGiftSeconds = () => 60 * (1 + Math.floor(Math.random() * 4)); // 1 à 4 minutes
 
-/** Sans message du client pendant ce délai, un échange tenu par l'IA se met en pause. */
-export const IDLE_PAUSE_MS = Number(process.env.AI_IDLE_PAUSE_MS) || 3 * 60 * 1000;
+/**
+ * Client silencieux : après IDLE_NUDGE_MS sans message, Aura demande s'il est toujours là ;
+ * sans réponse IDLE_CLOSE_MS plus tard, la conversation se ferme (pas de reprise possible).
+ */
+export const IDLE_NUDGE_MS = Number(process.env.AI_IDLE_NUDGE_MS) || 60 * 1000;
+export const IDLE_CLOSE_MS = Number(process.env.AI_IDLE_CLOSE_MS) || 30 * 1000;
+export const IDLE_MESSAGES = [
+  "Vous êtes toujours là ? 🙏 Je ne reçois plus vos messages…\n\nÉcrivez-moi pour continuer, sinon notre échange se fermera dans 30 secondes ❤️",
+  "Coucou, vous êtes là ? Je ne reçois plus rien de votre côté 🙏\n\nSi vous voulez continuer, écrivez-moi : sans réponse, la conversation se fermera dans 30 secondes ✨",
+];
+export const isIdleNudge = (m: { sender: string; body: string }) => m.sender === 'laura' && IDLE_MESSAGES.includes(m.body);
+/** Dernière frappe du client par conversation (signalée par le chat) : il écrit, il est donc présent. */
+export const clientTyping = new Map<string, number>();
+const lastActivity = (roomId: string, lastMessageAt: string) => Math.max(Date.parse(lastMessageAt), clientTyping.get(roomId) ?? 0);
+/** Secondes restantes avant la fermeture automatique, ou null si Aura n'a pas encore relancé le client. */
+export function idleSecondsLeft(roomId: string, last: { sender: string; body: string; created_at: string } | undefined): number | null {
+  if (!last || !isIdleNudge(last) || Date.now() - (clientTyping.get(roomId) ?? 0) < 8000) return null;
+  return Math.max(0, Math.ceil((IDLE_CLOSE_MS - (Date.now() - lastActivity(roomId, last.created_at))) / 1000));
+}
+/** Plus de reprise : un échange qui s'arrête (pause, crédit épuisé, absence) est terminé. */
+export async function closeStopped(db: SupabaseClient, roomId: string): Promise<boolean> {
+  const { data, error } = await db.from('chat_rooms').update({ state: 'ended', ended_at: new Date().toISOString() }).eq('id', roomId).eq('state', 'paused').select('id');
+  if (error) { console.error('Fin de conversation (migration 20261129b ?):', error.message); return false; }
+  return !!data?.length;
+}
 
 /** Conversations où l'IA est en train d'« écrire » (affiché côté client : « Aura écrit… »). */
 export const typingRooms = new Set<string>();
@@ -264,8 +287,11 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
 
   // Accueil : consigne isolée, sans exemples ni historique, pour qu'aucun sujet ne puisse être inventé.
   if (greeting) {
-    const body = await callModel([{ role: 'system', content: greetingPrompt(firstName, profile) }], 70, 0.9);
-    return { body: splitParts(body).slice(0, 2).join('\n\n'), provider, distress: false, kind: 'greeting' };
+    const body = await callModel([{ role: 'system', content: greetingPrompt(firstName, profile) }], 100, 0.9);
+    const parts = splitParts(body).slice(0, 3);
+    // Une seule salutation : si le modèle propose deux variantes d'accueil, on garde la première.
+    const kept = parts.filter((x, i) => i === 0 || !/^\s*(bonjour|bonsoir|coucou+|hello|salut|re)\b/i.test(x));
+    return { body: kept.join('\n\n'), provider, distress: false, kind: 'greeting' };
   }
 
   const kind = classify(history);
@@ -277,12 +303,12 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     nowContext(),
     `Prénom indiqué par la personne : ${firstName.slice(0, 40)}.`,
     rel !== 'new' && profile.memory
-      ? `HISTORIQUE (échanges PASSÉS, uniquement pour rester cohérente). Ne fais JAMAIS allusion de toi-même à l'historique : c'est toujours la personne qui amène le sujet ou la personne dont elle veut parler. Sers-t'en seulement quand elle en reparle elle-même (même prénom, même situation), pour ne pas contredire ce qui a été dit. Ne mélange jamais les personnes ni les dates.\n${profile.memory}`
+      ? `HISTORIQUE (vos échanges PASSÉS). Sers-t'en naturellement, comme une voyante qui connaît sa cliente : rappelle ce que tu avais vu (« je reste sur ce que je vous avais dit »), reprends les prénoms, réagis aux nouvelles, sans contredire ce qui a été dit. N'invente rien qui n'y figure pas, ne mélange jamais les personnes ni les dates.\n${profile.memory}`
       : '',
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind)}`,
     kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3).join(', ')}.` : '',
     kind === 'reading' || kind === 'followup'
-      ? (isSensitive(history) ? tarotInstruction('drawn', drawCards(1), true) : tarotInstruction(tarotMove(history), drawCards(2)))
+      ? (isSensitive(history) ? tarotInstruction('drawn', drawCards(1), true) : tarotInstruction(tarotMove(history), drawCards(2), false, clientTutoie(history) || !!profile.tutoie || rel === 'regular'))
       : '',
     energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
     empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
@@ -358,10 +384,22 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     if (error || !data?.length) return;
     const history = (data as Msg[]).reverse();
     const last = history[history.length - 1]!;
-    // Le client ne répond plus depuis 3 minutes : l'échange se met en pause pour ne pas consommer son crédit.
-    if (mode === 'auto' && last.sender !== 'client' && !sending.has(room.id) && !typingRooms.has(room.id) && Date.now() - Date.parse(last.created_at) > IDLE_PAUSE_MS) {
-      await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
-      return;
+    // Client silencieux : relance au bout d'1 minute, puis fermeture 30 s plus tard sans réponse.
+    if (mode === 'auto' && last.sender !== 'client' && !sending.has(room.id) && !typingRooms.has(room.id)) {
+      const idle = Date.now() - lastActivity(room.id, last.created_at);
+      if (isIdleNudge(last)) {
+        if (idle > IDLE_CLOSE_MS) {
+          await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
+          await closeStopped(db, room.id);
+        }
+        return;
+      }
+      if (idle > IDLE_NUDGE_MS) {
+        const body = IDLE_MESSAGES[last.id.charCodeAt(0) % IDLE_MESSAGES.length]!;
+        const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: body, p_request: requestIdFor('ai-idle:' + last.id) });
+        if (sent.error) console.error('IA relance:', sent.error.message);
+        return;
+      }
     }
     if (last.sender !== 'client' || inFlight.has(last.id) || sending.has(room.id)) return;
     // Message tout juste reçu : « Aura écrit… » s'affiche déjà, la réponse part une fois la rafale terminée.
@@ -396,6 +434,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: AI_TROUBLE_MESSAGE, p_request: requestIdFor('ai-trouble:' + last.id) });
         if (sent.error) console.error('IA secours:', sent.error.message);
         await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
+        await closeStopped(db, room.id);
       }
     } finally {
       typingRooms.delete(room.id);
@@ -418,13 +457,15 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         midChecked.add(room.id);
         void (async () => { if (await isRegular(db, room)) await giftSeconds(db, room.user_id!, randomGiftSeconds(), 'cadeau-milieu:' + room.id, room.id); })().catch((e) => console.error('Cadeau:', e.message));
       }
+      const closed = new Set<string>();
       if (effective === 'auto') {
-        // Présence « côté Aura » tenue par l'IA : sans elle, l'échange se mettrait en pause au bout de 30 s.
+        // Présence « côté Aura » tenue par l'IA : sans elle, l'échange s'arrêterait au bout de 30 s.
         for (const room of rooms) {
-          await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'heartbeat', p_body: null, p_request: null });
+          const { data: r } = await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'heartbeat', p_body: null, p_request: null });
+          if ((r as any)?.state === 'paused' && await closeStopped(db, room.id)) closed.add(room.id);
         }
       }
-      for (const room of rooms) void handleRoom(room, effective);
+      for (const room of rooms) if (!closed.has(room.id)) void handleRoom(room, effective);
     } catch (err: any) {
       console.error('IA boucle:', err.message);
     } finally {

@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
-import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds } from './ai';
+import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, closeStopped, clientTyping, idleSecondsLeft } from './ai';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
@@ -79,14 +79,18 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    if(!result.data){res.status(404).json({error:'Conversation introuvable.'});return;} next();
   }).catch(next);
  });
+ // Plus de reprise : dès qu'un échange s'arrête (pause, crédit épuisé, absence), la conversation est terminée.
  const act=async(id:string,actor:string,action:string,body?:string,request?:string)=>{
   const room=check(await db.rpc('chat_action',{p_room:id,p_actor:actor,p_action:action,p_body:body??null,p_request:request??null}));
+  if(room?.state==='paused'&&await closeStopped(db,id))room.state='ended';
   return room;
  };
  const snapshot=async(id:string,actor:string)=>{
   const room=await act(id,actor,'heartbeat');
   const messages=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
-  return {room,messages:messages.reverse(),typing:typingRooms.has(id)};
+  // Aura a relancé un client silencieux : secondes restantes avant la fermeture automatique.
+  const idle_left=room?.state==='active'?idleSecondsLeft(id,messages[0]):null;
+  return {room,messages:messages.reverse(),typing:typingRooms.has(id),idle_left};
  };
  const older=async(req:Request,res:Response,id:string)=>{
   const before=String(req.query.before??'');const beforeId=String(req.query.before_id??'');
@@ -102,7 +106,11 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   if(st.state==='ended'){res.json([]);return;}
   await older(req,res,String(req.params.id));
  }));
- router.get('/rooms/:id',wrap(async(req,res)=>{res.json(await clientSnapshot(String(req.params.id)));}));
+ router.get('/rooms/:id',wrap(async(req,res)=>{
+  const id=String(req.params.id);
+  if(req.query.typing==='1')clientTyping.set(id,Date.now()); // le client écrit : il est présent
+  res.json(await clientSnapshot(id));
+ }));
  // Le client termine la conversation : définitif (le temps est arrêté, plus de reprise ni de message).
  router.post('/rooms/:id/end',wrap(async(req,res)=>{
   const id=String(req.params.id);

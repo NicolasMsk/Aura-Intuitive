@@ -7,6 +7,8 @@
   let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
   let pending = null, outgoing = null, pollTimer = null, endedRoom = null, creditOffered = null, openRequested = false, starting = false, topUpOpen = false, lastState = {}, unread = 0, baseTitle = document.title, snapshotAt = 0, serverSeconds = 0, connected = false;
   let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false;
+  // Client silencieux : Aura le relance, puis la conversation se ferme (secondes données par le serveur).
+  let idleLeft = null, idleAt = 0, idleRoom = null, typedAt = 0, closeAfterEnd = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
   if (embedded) document.body.classList.add('embedded');
   function notifyParent() { if (embedded) parent.postMessage({ type: 'aura-chat-active', active: current?.state === 'active' }, location.origin); }
@@ -44,19 +46,19 @@
     $('sessionBadge').classList.toggle('active', active);
     $('sessionBadge').classList.toggle('ended', current.state === 'ended');
     $('message').disabled = !active || !connected;
-    $('message').placeholder = !connected ? 'Reconnexion en cours…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Aura') + '…' : 'Votre échange est en attente ou en pause…';
+    $('message').placeholder = !connected ? 'Reconnexion en cours…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Aura') + '…' : 'Votre échange n’a pas encore commencé…';
     $('stop').disabled = busy || !active || !connected;
     // Console d’Aura fermée : le client démarre lui-même l'échange, la réponse arrive tout de suite.
     if (!admin) { $('begin').hidden = !aiLive || active || !current.remaining_seconds; $('begin').disabled = busy || !connected; }
     if (admin) $('start').disabled = busy || active || current.state === 'ended' || !current.remaining_seconds || !available || !connected;
     else { $('buy').disabled = busy || !online || !connected; $('showCredit').textContent = current.remaining_seconds ? 'Ajouter du temps' : 'Choisir mon temps'; }
-    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Aura pourra commencer ou reprendre l’échange.';
-    $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente ou la pause.';
+    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Aura va commencer l’échange.';
+    $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente.';
     if (!admin) clientState(active);
     updateInput(); drawTimer(); notifyParent();
   }
   const fmtDuration = s => { s = Math.max(0, s | 0); const m = Math.floor(s / 60), r = s % 60; return m ? m + ' min' + (r ? ' ' + String(r).padStart(2, '0') + ' s' : '') : r + ' s'; };
-  // Côté client : fin de conversation, crédit épuisé, reprise.
+  // Côté client : fin de conversation, crédit épuisé. Pas de reprise : un échange arrêté est terminé.
   function clientState(active) {
     if (active) endedRoom = null;
     // Aura accepte l'échange depuis sa console : même signal clair de début.
@@ -66,26 +68,27 @@
     const hasMessages = messages.some(m => !m.pending);
     $('end').hidden = ended;
     $('end').disabled = busy || !connected;
-    $('stop').hidden = !active;
+    $('stop').hidden = true; // une pause fermerait la conversation : seul « Terminer » (avec confirmation) reste
     $('endPanel').hidden = !ended;
     $('send').hidden = ended;
     $('showCredit').hidden = ended;
     $('endTopUp').textContent = current.remaining_seconds ? 'Recharger mes minutes' : 'Recharger mes minutes (0 min restante)';
     if (ended) {
-      $('endSummary').textContent = 'Durée de la conversation : ' + fmtDuration(current.used_seconds) + ' · Temps restant sur votre compte : ' + fmtDuration(current.remaining_seconds) + '. Merci pour cet échange ✦';
+      const reason = idleRoom === selected ? 'Sans réponse de votre part, la conversation a été fermée. ' : !current.remaining_seconds ? 'Votre temps est écoulé. ' : '';
+      $('endSummary').textContent = reason + 'Durée de la conversation : ' + fmtDuration(current.used_seconds) + ' · Temps restant sur votre compte : ' + fmtDuration(current.remaining_seconds) + '. Merci pour cet échange ✦';
       $('begin').hidden = true; if (!topUpOpen) showCredit(false); $('endConfirm').hidden = true;
       $('sessionBadge').textContent = 'Terminée'; $('sessionBadge').classList.add('ended');
       $('sessionHint').textContent = 'Conversation terminée. Pour écrire à nouveau à Aura, ouvrez une nouvelle conversation.';
     }
-    $('begin').textContent = hasMessages ? 'Reprendre l’échange' : 'Commencer mon échange';
+    $('begin').textContent = 'Commencer mon échange';
     // Carte « Aura est prête » : le moment de démarrer est clair, le temps ne court qu'après le décompte.
     const ready = !$('begin').hidden && !ended;
     const waitingLaura = !aiLive && online && !active && !ended && current.remaining_seconds > 0;
     $('readyCard').hidden = !(ready || waitingLaura);
     if (ready) {
       $('readyStatus').textContent = 'Aura est en ligne';
-      $('readyTitle').textContent = hasMessages ? 'Aura est prête à reprendre' : 'Aura est prête à vous écouter';
-      $('readyText').textContent = hasMessages ? 'Votre conversation vous attend, là où vous l’avez laissée. Un court compte à rebours relance l’échange.' : 'Prenez un instant pour vous installer. Quand vous êtes prêt(e), un court compte à rebours lance l’échange.';
+      $('readyTitle').textContent = 'Aura est prête à vous écouter';
+      $('readyText').textContent = 'Prenez un instant pour vous installer. Quand vous êtes prêt(e), un court compte à rebours lance l’échange.';
       $('readyNote').textContent = 'Il vous reste ' + fmtDuration(current.remaining_seconds) + ' · décompté seulement pendant l’échange';
     } else if (waitingLaura) {
       $('readyStatus').textContent = lauraStatus === 'busy' ? 'Aura termine une consultation' : 'Aura est en ligne';
@@ -95,10 +98,8 @@
     }
     if (ready || waitingLaura) $('sessionHint').textContent = '';
     if (!ended && !active && !current.remaining_seconds && hasMessages) {
-      $('sessionHint').textContent = 'Votre temps est écoulé. Ajoutez du temps pour poursuivre l’échange : la conversation reste ici.';
+      $('sessionHint').textContent = 'Votre temps est écoulé. Ajoutez du temps pour ouvrir une nouvelle conversation avec Aura.';
       if (creditOffered !== selected && !ended) { creditOffered = selected; showCredit(true); }
-    } else if (!active && !ended && hasMessages && current.remaining_seconds && aiLive) {
-      $('sessionHint').textContent = 'Échange en pause, votre crédit est conservé. Cliquez sur « Reprendre » pour continuer.';
     }
   }
   function drawTimer() {
@@ -109,6 +110,11 @@
     $('timer').classList.toggle('low-credit', seconds < 60);
     $('timer').setAttribute('aria-label', 'Crédit restant : ' + Math.floor(seconds / 60) + ' minutes et ' + seconds % 60 + ' secondes');
     if (!admin) $('lowCredit').hidden = !(current.state === 'active' && seconds > 0 && seconds <= 60);
+    if (!admin) {
+      const left = idleLeft === null || current.state !== 'active' ? null : Math.max(0, idleLeft - Math.floor((Date.now() - idleAt) / 1000));
+      $('idleWarning').hidden = left === null;
+      if (left !== null) $('idleSeconds').textContent = String(left);
+    }
   }
   function scrollBottom() { const log = $('messages'); log.scrollTop = log.scrollHeight; $('newMessages').hidden = true; }
   // Ce qui est déjà affiché : permet d'ajouter les nouveaux messages sans redessiner la liste
@@ -180,6 +186,7 @@
   let loadingOlder = false;
   function render(data, forceBottom = false) {
     current = data.room; serverSeconds = current.remaining_seconds; snapshotAt = Date.now();
+    if (current.state === 'active') { idleLeft = data.idle_left ?? null; idleAt = Date.now(); if (idleLeft !== null) idleRoom = selected; }
     const combined = new Map([...olderMessages, ...data.messages].map(m => [m.id, m]));
     messages = [...combined.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     if (outgoing && outgoing.room === selected) messages.push(outgoing.message);
@@ -189,9 +196,9 @@
     $('roomSubtitle').textContent = admin ? 'Conversation privée avec votre client' : 'Votre guidance personnelle';
     updateControls(); paintMessages(forceBottom); aiUi(data);
   }
-  // IA : mention de transparence côté client ; brouillon et pause côté Aura.
+  // IA : brouillon et pause côté Aura.
   function aiUi(data) {
-    if (!admin) { $('aiNotice').hidden = !aiLive; return; }
+    if (!admin) return;
     const mode = data.ai_mode || 'off';
     $('aiPanel').hidden = mode === 'off';
     $('aiState').textContent = current.ai_paused ? 'En pause pour ce client' : mode === 'auto' ? 'Répond automatiquement' : 'Propose des brouillons';
@@ -254,7 +261,9 @@
       if (!status.enabled) { if (current) updateControls(); return; }
       if (!admin) { $('newRoom').hidden = !online; $('loginGate').hidden = true; }
       const id = selected, version = selectedVersion;
-      const [, data] = await Promise.all([rooms(), id ? api(base + '/' + id) : null]);
+      // Le client est en train d'écrire : le serveur ne le considère pas comme absent.
+      const typing = !admin && current?.state === 'active' && Date.now() - typedAt < 8000 ? '?typing=1' : '';
+      const [, data] = await Promise.all([rooms(), id ? api(base + '/' + id + typing) : null]);
       if (data && version === selectedVersion && id === selected) render(data);
     } catch (e) {
       // Compte obligatoire : sans connexion, on invite à se connecter au lieu d’afficher une erreur.
@@ -318,8 +327,8 @@
   if (!admin) {
     // Terminer : fenêtre de confirmation, puis fin définitive côté serveur.
     $('end').onclick = () => { $('endConfirm').hidden = false; $('endConfirmBtn').focus(); };
-    $('endCancel').onclick = () => { $('endConfirm').hidden = true; $('end').focus(); };
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('endConfirm').hidden) { e.preventDefault(); $('endConfirm').hidden = true; } });
+    $('endCancel').onclick = () => { closeAfterEnd = false; $('endConfirm').hidden = true; $('end').focus(); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('endConfirm').hidden) { e.preventDefault(); closeAfterEnd = false; $('endConfirm').hidden = true; } });
     $('endConfirmBtn').onclick = () => {
       const room = selected;
       task(async () => {
@@ -329,6 +338,8 @@
         if (data.ended_pending) endedRoom = room;
         $('endConfirm').hidden = true;
         if (room === selected) render(data);
+        // Fin demandée en fermant la fenêtre du site : on la ferme une fois la conversation terminée.
+        if (closeAfterEnd && embedded) { closeAfterEnd = false; parent.postMessage({ type: 'aura-chat-closed' }, location.origin); }
         await rooms();
       }, $('endConfirmBtn'));
     };
@@ -339,7 +350,11 @@
   }
   $('backToList').onclick = () => { openRequested = false; document.body.classList.remove('in-conversation'); };
   $('stop').onclick = () => task(async () => { await api(base + '/' + selected + '/stop', {}); await refresh(); }, $('stop'));
-  $('message').addEventListener('input', () => { storeDraft(); updateInput(); });
+  $('message').addEventListener('input', () => {
+    storeDraft(); updateInput();
+    // Il écrit : la relance d'Aura est levée tout de suite (le serveur est prévenu au prochain échange).
+    typedAt = Date.now(); if (idleLeft !== null) { idleLeft = null; idleRoom = null; if (current) drawTimer(); }
+  });
   $('message').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!$('sendButton').disabled) $('send').requestSubmit(); } });
   $('send').onsubmit = e => { e.preventDefault();
     const body = $('message').value.trim(); if (!body || !selected || current?.state !== 'active' || outgoing) return;
@@ -386,11 +401,16 @@
     window.addEventListener('offline', () => { connected = false; if (current) updateControls(); });
   }
   if (embedded) {
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); parent.postMessage({ type: 'aura-chat-request-close' }, location.origin); } });
-    window.addEventListener('message', async event => {
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); parent.postMessage({ type: 'aura-chat-request-close' }, location.origin); } });
+    window.addEventListener('message', event => {
       if (event.origin !== location.origin || event.source !== parent || event.data?.type !== 'aura-chat-pause-and-close') return;
-      try { if (selected && current?.state === 'active') { await api(base + '/' + selected + '/stop', {}); await refresh(); } parent.postMessage({ type: 'aura-chat-closed' }, location.origin); }
-      catch (e) { showError(new Error('La pause n’a pas pu être confirmée. Réessayez ou attendez la reconnexion.')); parent.postMessage({ type: 'aura-chat-close-failed' }, location.origin); }
+      // Fermer pendant un échange le terminerait (pas de reprise) : on demande d'abord confirmation.
+      if (!admin && selected && current?.state === 'active') {
+        closeAfterEnd = true; $('endConfirm').hidden = false; $('endConfirmBtn').focus();
+        parent.postMessage({ type: 'aura-chat-close-failed' }, location.origin); // la fenêtre reste ouverte
+        return;
+      }
+      parent.postMessage({ type: 'aura-chat-closed' }, location.origin);
     });
   }
   init();

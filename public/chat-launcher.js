@@ -17,7 +17,7 @@
       dialog = document.createElement('dialog'); dialog.className = 'aura-chat-dialog'; dialog.setAttribute('aria-label', 'Chat privé avec Aura');
       const bar = document.createElement('div'); bar.className = 'aura-dialog-bar';
       const title = document.createElement('span'); title.textContent = '✦ Aura Intuitive · Votre espace privé';
-      closeButton = document.createElement('button'); closeButton.type = 'button'; closeButton.className = 'aura-dialog-close'; closeButton.textContent = '×'; closeButton.setAttribute('aria-label', 'Fermer le chat et mettre en pause'); closeButton.onclick = requestClose;
+      closeButton = document.createElement('button'); closeButton.type = 'button'; closeButton.className = 'aura-dialog-close'; closeButton.textContent = '×'; closeButton.setAttribute('aria-label', 'Fermer le chat'); closeButton.onclick = requestClose;
       bar.append(title, closeButton);
       frame = document.createElement('iframe'); frame.className = 'aura-chat-frame'; frame.src = '/chat?embed=1'; frame.title = 'Votre conversation avec Aura';
       dialog.append(bar, frame); document.body.append(dialog);

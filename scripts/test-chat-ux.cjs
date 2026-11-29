@@ -13,7 +13,7 @@ class Element {
   focus() { this.focused = true; }
   requestSubmit() { this.onsubmit({ preventDefault() {} }); }
 }
-async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null, aiLive = false, credit = 0 } = {}) {
+async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null, aiLive = false, credit = 0, idleLeft = null } = {}) {
   const html = fs.readFileSync(admin ? 'public/chat-admin.html' : 'public/chat.html', 'utf8');
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element(m[1])]));
   for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
@@ -21,7 +21,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
   const documentHandlers = {}, windowHandlers = {}, calls = [], parentMessages = [];
   const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', remaining_seconds: active ? (credit || 300) : credit, segment_seconds: 0, created_at: '2026-11-27T10:00:00Z' };
   let history = ai ? [{ id: 'c1', sender: 'client', body: 'Il va revenir ?', created_at: '2026-11-27T10:00:30Z' }, { id: 'l1', sender: 'laura', body: 'Coucou ma belle', created_at: '2026-11-27T10:00:40Z', ai: true }] : [], messageNumber = 0;
-  const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })), ...(admin && ai ? { ai_mode: aiDraft ? 'draft' : 'auto', ai_draft: aiDraft } : {}) });
+  const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })), idle_left: room.state === 'active' ? idleLeft : null, ...(admin && ai ? { ai_mode: aiDraft ? 'draft' : 'auto', ai_draft: aiDraft } : {}) });
   const context = {
     document: { body, getElementById: id => { assert.ok(elements[id], 'Missing element: ' + id); return elements[id]; }, getElementsByName: name => name === 'lauraStatus' ? [['statusOnline', 'online'], ['statusBusy', 'busy'], ['statusOffline', 'offline']].map(([id, v]) => { assert.ok(elements[id], 'Missing element: ' + id); elements[id].value = v; return elements[id]; }) : [], createElement: () => new Element(), createDocumentFragment: () => new Element('#fragment'), addEventListener: (k,v) => { documentHandlers[k] = v; } },
     location: { search: embedded ? '?embed=1' : '', origin: 'https://example.test', pathname: '/chat', assign() {} },
@@ -82,15 +82,25 @@ async function run() {
   const embedded = await fixture({ active: true, embedded: true });
   await embedded.windowHandlers.message({ origin: 'https://example.test', source: embedded.context.parent, data: { type: 'aura-chat-pause-and-close' } });
   await embedded.flush();
-  assert.equal(embedded.room.state, 'paused', 'Closing active chat pauses first');
-  assert.ok(embedded.parentMessages.some(m => m.type === 'aura-chat-closed'));
+  // Pas de reprise : fermer la fenêtre pendant un échange demande confirmation, puis termine la conversation.
+  assert.equal(embedded.elements.endConfirm.hidden, false, 'Closing an active chat asks for confirmation');
+  assert.equal(embedded.calls.filter(c => c.url.endsWith('/stop') || c.url.endsWith('/end')).length, 0, 'Nothing stops before confirming');
+  assert.ok(!embedded.parentMessages.some(m => m.type === 'aura-chat-closed'), 'Window stays open until confirmed');
+  embedded.elements.endConfirmBtn.onclick(); await embedded.flush();
+  assert.equal(embedded.room.state, 'ended', 'Confirming ends the conversation');
+  assert.ok(embedded.parentMessages.some(m => m.type === 'aura-chat-closed'), 'Window closes after the end');
+  const idle = await fixture({ active: true, ai: true, aiLive: true, idleLeft: 30 });
+  assert.equal(idle.elements.idleWarning.hidden, false, 'Silent client sees the closing countdown');
+  assert.equal(idle.elements.idleSeconds.textContent, '30');
+  idle.elements.message.value = 'Oui je suis là'; idle.elements.message.handlers.input();
+  assert.equal(idle.elements.idleWarning.hidden, true, 'Typing lifts the countdown at once');
+  const calm = await fixture({ active: true, ai: true, aiLive: true });
+  assert.equal(calm.elements.idleWarning.hidden, true, 'No countdown while the client is present');
+  assert.equal(calm.elements.stop.hidden, true, 'No pause button for the client: a stopped exchange is over');
   const withAi = await fixture({ active: true, ai: true, aiLive: true });
-  assert.equal(withAi.elements.aiNotice.hidden, false, 'Client is told when the AI covers the chat');
   const bubbles = withAi.elements.messages.children.filter(n => (n.className || '').startsWith('chat-bubble'));
   assert.equal(bubbles[1].children[0].textContent, 'Aura', 'Client sees Laura as the author');
   assert.equal(bubbles[0].children[0].textContent, 'Vous');
-  const noAi = await fixture({ active: true });
-  assert.equal(noAi.elements.aiNotice.hidden, true, 'No AI notice when AI is off');
   const draft = await fixture({ admin: true, active: true, ai: true, aiDraft: { client_message_id: 'c1', body: 'Brouillon IA', provider: 'mock' } });
   assert.equal(draft.elements.aiPanel.hidden, false); assert.equal(draft.elements.aiDraft.textContent, 'Brouillon IA');
   draft.elements.aiUse.onclick(); assert.equal(draft.elements.message.value, 'Brouillon IA', 'Laura can use the AI draft');
@@ -154,6 +164,7 @@ async function run() {
   console.log('AI takeover: 2 scenarios passed (client starts when AI covers, waits for Laura otherwise).');
   console.log('Laura status: 3 scenarios passed (client sees busy, console keeps saved status, admin sets busy).');
   console.log('Account gate: 2 scenarios passed (logged out, logged in).');
-  console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, modal pause) + 3 AI scenarios (notice, label, draft).');
+  console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, close asks to end) + 2 AI scenarios (label, draft).');
+  console.log('Idle client: 3 scenarios passed (countdown shown, typing lifts it, no pause button).');
 }
 module.exports = run();

@@ -24,8 +24,75 @@ export function salutation(date = new Date()): 'Bonjour' | 'Bonsoir' {
   const h = parisHour(date);
   return h >= 6 && h < 17 ? 'Bonjour' : 'Bonsoir';
 }
+/* ── Moment présent : date, heure, saison et repères de calendrier déjà calculés ──
+   Sans eux, le modèle ignore la date et invente (« dans 5 à 6 semaines… avant le printemps » un 29 novembre). */
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+/** Jour calendaire à Paris, ramené à midi UTC : l'arithmétique en jours ignore les changements d'heure. */
+function parisDay(date: Date): Date {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date).map((x) => [x.type, x.value]));
+  return new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), 12));
+}
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86400000);
+const daysBetween = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / 86400000);
+/** « début janvier 2027 », « mi-décembre », « fin décembre » (l'année seulement si elle change). */
+function period(d: Date, today: Date): string {
+  const day = d.getUTCDate(), m = MONTHS[d.getUTCMonth()]!;
+  const label = day <= 10 ? 'début ' + m : day <= 20 ? 'mi-' + m : 'fin ' + m;
+  return d.getUTCFullYear() !== today.getUTCFullYear() ? label + ' ' + d.getUTCFullYear() : label;
+}
+/** Saisons (dates de début approximatives) et fêtes repères, à leur prochaine occurrence. */
+const SEASONS = [
+  { name: 'le printemps', of: 'du printemps', bare: 'printemps', m: 2, d: 20 }, { name: "l'été", of: "de l'été", bare: 'été', m: 5, d: 21 },
+  { name: "l'automne", of: "de l'automne", bare: 'automne', m: 8, d: 22 }, { name: "l'hiver", of: "de l'hiver", bare: 'hiver', m: 11, d: 21 },
+];
+const EVENTS = [...SEASONS.map((s) => ({ name: 'début ' + s.of, m: s.m, d: s.d })),{ name: 'Noël', m: 11, d: 25 }, { name: 'Nouvel An', m: 0, d: 1 }, { name: 'Saint-Valentin', m: 1, d: 14 }, { name: 'vacances d’été', m: 6, d: 1 }, { name: 'rentrée de septembre', m: 8, d: 1 }];
+function nextOccurrence(today: Date, m: number, d: number): Date {
+  const y = today.getUTCFullYear();
+  const t = new Date(Date.UTC(y, m, d, 12));
+  return t.getTime() >= today.getTime() ? t : new Date(Date.UTC(y + 1, m, d, 12));
+}
+export function currentSeason(date = new Date()): string {
+  const today = parisDay(date);
+  // La saison en cours est celle dont le début est le plus récent.
+  const starts = SEASONS.map((s) => { const n = nextOccurrence(today, s.m, s.d); return { s, last: n.getTime() === today.getTime() ? n : new Date(Date.UTC(n.getUTCFullYear() - 1, s.m, s.d, 12)) }; });
+  const cur = starts.sort((a, b) => b.last.getTime() - a.last.getTime())[0]!;
+  const since = daysBetween(cur.last, today);
+  const next = SEASONS[(SEASONS.indexOf(cur.s) + 1) % 4]!;
+  const untilNext = daysBetween(today, nextOccurrence(today, next.m, next.d));
+  return since < 21 ? `début ${cur.s.of}` : untilNext < 28 ? `fin ${cur.s.of} (${next.name} commence dans ${untilNext} jours)` : cur.s.bare;
+}
 export function nowContext(date = new Date()): string {
-  return `MOMENT : ne parle jamais du jour, de la date ni du moment de la journée (pas de « ce soir », « cet après-midi », « en ce dimanche »…). Si tu salues, dis simplement « ${salutation(date)} ». Pour les repères de voyance, utilise des repères de semaines ou de mois.`;
+  const today = parisDay(date);
+  const weekday = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', weekday: 'long' }).format(date);
+  const time = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date).replace(':', ' h ');
+  const h = parisHour(date);
+  const moment = h < 6 ? 'la nuit' : h < 12 ? 'le matin' : h < 14 ? 'le midi' : h < 18 ? "l'après-midi" : h < 22 ? 'le soir' : 'tard le soir';
+  const span = (a: number, b: number) => { const x = period(addDays(today, a), today), y = period(addDays(today, b), today); return x === y ? x : x + ' / ' + y; };
+  const horizons = [
+    ['dans 10 jours', span(10, 10)], ['dans 2 semaines', span(14, 14)], ['dans 3 à 4 semaines', span(21, 28)],
+    ['dans 5 à 6 semaines', span(35, 42)], ['dans 2 mois', span(60, 61)], ['dans 3 mois', span(90, 91)], ['dans 6 mois', span(182, 183)],
+  ].map(([k, v]) => `${k} = ${v}`).join(' · ');
+  const events = EVENTS.map((e) => ({ name: e.name, days: daysBetween(today, nextOccurrence(today, e.m, e.d)) }))
+    .sort((a, b) => a.days - b.days).slice(0, 6)
+    .map((e) => `${e.name} : ${e.days === 0 ? "aujourd'hui" : e.days < 28 ? 'dans ' + e.days + ' jours' : 'dans ~' + Math.round(e.days / 7) + ' semaines'}`).join(' · ');
+  const pastMonths = MONTHS.slice(0, today.getUTCMonth());
+  // « La fin du mois » et « le mois prochain » : ce qu'ils désignent vraiment aujourd'hui.
+  const month = MONTHS[today.getUTCMonth()]!, nextMonth = MONTHS[(today.getUTCMonth() + 1) % 12]!;
+  const lastDay = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0, 12));
+  const toMonthEnd = daysBetween(today, lastDay);
+  return [
+    `MOMENT PRÉSENT (heure de Paris) : nous sommes le ${weekday} ${today.getUTCDate() === 1 ? '1er' : today.getUTCDate()} ${month} ${today.getUTCFullYear()}, il est ${time} (${moment}). Saison : ${currentSeason(date)}.`,
+    `REPÈRES DE TEMPS DÉJÀ CALCULÉS (utilise-les tels quels) : ${horizons}.`,
+    `« La fin du mois » = fin ${month}, ${toMonthEnd === 0 ? "c'est aujourd'hui" : toMonthEnd < 7 ? `dans ${toMonthEnd} jour${toMonthEnd > 1 ? 's' : ''} seulement : pour un délai de plus d'une semaine, ne dis pas « la fin du mois », dis « sur ${nextMonth} »` : `dans ${toMonthEnd} jours`}. « Le mois prochain » = ${nextMonth}.`,
+    `PROCHAINS REPÈRES : ${events}.`,
+    'COHÉRENCE TEMPORELLE (obligatoire) :',
+    "- Chaque repère de temps que tu donnes doit être dans le futur et cohérent avec la date ci-dessus. Si tu dis « dans X semaines », la période, le mois, la saison ou la fête que tu cites doivent correspondre au tableau (par exemple aujourd'hui, « dans 5 à 6 semaines » = " + span(35, 42) + ').',
+    `- Ne cite jamais une saison ou une fête de façon incohérente : n'annonce pas « avant le printemps » ou « avant l'été » pour un délai de quelques semaines si cette saison est encore à plusieurs mois. Préfère le mois précis (« plutôt sur ${MONTHS[addDays(today, 40).getUTCMonth()]} »).`,
+    pastMonths.length ? `- Les mois déjà passés cette année (${pastMonths.join(', ')}) ne peuvent désigner que l'année prochaine : ne dis jamais « d'ici fin ${pastMonths[pastMonths.length - 1]} » comme s'il était à venir.` : '',
+    '- Les mois, saisons et fêtes qui apparaissent dans les références de ton sont fictifs : ignore-les, seuls ces repères comptent.',
+    "- Ne précise pas l'année quand elle est évidente : dis « début janvier », « sur février », pas « début janvier 2027 ».",
+    `- Moment de la journée : ne commence pas tes messages en annonçant la date ou l'heure. Si tu évoques le moment, il doit correspondre à l'heure (${time}, ${moment}) : pas de « bonne journée » le soir, pas de « ce soir » le matin. Si tu salues, dis simplement « ${salutation(date)} ».`,
+  ].filter(Boolean).join('\n');
 }
 export type Relation = 'new' | 'returning' | 'regular';
 export type Kind = 'greeting' | 'thanks' | 'ack' | 'minutes' | 'ai_question' | 'ask_context' | 'reading' | 'followup' | 'tarot_draw' | 'photo';
@@ -80,10 +147,11 @@ export function energyUsed(history: Msg[]): boolean {
 export function stripLeadingGreeting(text: string): string {
   return text.replace(/^\s*(hello|bonjour|bonsoir|coucou+|salut|re|hey|cc)\b[^,!.?\n]{0,25}[,!.]?\s*/i, (m) => (m.trim().length < 40 ? '' : m)).replace(/^\s+/, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
 }
-export function tarotInstruction(move: TarotMove, cards: string[], sensitive = false): string {
+export function tarotInstruction(move: TarotMove, cards: string[], sensitive = false, tutoie = false): string {
   if (sensitive) return `TAROT : le sujet est délicat. Appuie-toi sur une carte : dis avec douceur que tu as tiré une carte pour elle (${cards[0]}) et ce qu'elle lui conseille, dans un message à part. Rien d'alarmant, aucune certitude.`;
   if (move === 'drawn') return `TAROT : dans ta réponse, dis que tu t'es permise de tirer quelques cartes (cartes sorties : ${cards.join(', ')}) et explique simplement ce qui en ressort pour sa situation, dans un message à part.`;
-  if (move === 'offer') return "TAROT : termine en lui proposant d'approfondir avec un tirage du tarot (une question courte, par exemple « Tu veux qu'on approfondisse avec un tirage du tarot ? », au vouvoiement si tu la vouvoies).";
+  // L'exemple est donné dans la bonne forme : sinon le modèle recopie « Tu veux… » à une personne qu'il vouvoie.
+  if (move === 'offer') return `TAROT : termine en lui proposant d'approfondir avec un tirage du tarot (une question courte, par exemple ${tutoie ? "« Tu veux qu'on approfondisse avec un tirage du tarot ? »" : "« Voulez-vous qu'on approfondisse avec un tirage du tarot ? » : tu la VOUVOIES, ne passe pas au « tu »"}).`;
   return '';
 }
 
@@ -190,7 +258,7 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - Les références de ton plus bas sont des situations FICTIVES : n'en reprends jamais le contenu, les prénoms ni les sujets.
 - Écris comme dans un chat : messages séparés par une ligne vide, chacun d'une phrase ou deux, sans listes ni mise en forme.
 - Respecte strictement le nombre de messages et la longueur demandés dans SITUATION.
-- Ne présume pas du genre : tant que la personne ne l'a pas montré elle-même (accords dans ses messages), évite « ma belle », « mon beau » et les accords genrés.`;
+- Ne présume pas du genre de la personne : ne l'accorde JAMAIS au féminin (ni au masculin) tant qu'elle ne l'a pas montré elle-même par ses propres accords (« je suis perdue », « je suis content »). Pas de « ma belle » / « mon beau », et choisis des tournures neutres : « gardez confiance » (pas « restez confiante »), « ne vous découragez pas » (pas « restez motivée »), « soyez à l'écoute » (pas « restez ouverte »), « il faut de la patience » (pas « rester patiente »), « continuez vos démarches » (pas « restez active »). Toi, Aura, tu es une femme : « je me suis permise », « je suis ravie ».`;
 
 /** Accueils tout prêts (secours si l'IA ne répond pas), par relation et moment de la journée. */
 export function fallbackGreeting(name: string, p: Profile, rnd = Math.random): string {
@@ -201,24 +269,48 @@ export function fallbackGreeting(name: string, p: Profile, rnd = Math.random): s
   if (rel === 'new') return pick([`${hello}${n} et bienvenue :) Qu'est-ce qui vous amène aujourd'hui ?`, `${hello}${n}, enchantée 😌 Dites-moi ce que vous aimeriez savoir.`, `${hello}${n} ! Comment puis-je vous aider ?`]);
   if (p.hoursSinceLast !== null && p.hoursSinceLast < 48) return pick([`Re${n} ! On reprend où on en était ?`, `Re${n} :) Dites-moi tout.`]);
   if (rel === 'returning') return pick([`${hello}${n} ! Ravie de vous retrouver :) Qu'est-ce qui vous amène ?`, `${hello}${n} :) Contente de vous revoir, de quoi voulez-vous qu'on parle ?`]);
-  return pick([`${hello}${n} !! Comment tu vas ? Raconte-moi`, `${hello}${n} ❤️ Alors, quoi de neuf ?`, `${hello}${n} :) Dis-moi tout !`]);
+  return pick([`Coucou${n} !!! Comment ça va ?`, `Coucouuuu${n} ❤️ Alors, quoi de neuf ?`, `${hello}${n} :) Racontez-moi tout ❤️❤️`]);
+}
+
+/** Ouverture selon la proximité, comme la vraie Laura sur Voyance Tchat : [consigne, demander des nouvelles d'une personne de l'historique ?]. */
+export function greetingStyle(p: Profile, rnd = Math.random): [string, boolean] {
+  const hello = salutation();
+  const rel = relationOf(p);
+  const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)]!;
+  if (p.hoursSinceLast !== null && p.hoursSinceLast < 48) return ['Ouvre par « Re » ou « Re :) », comme une conversation qui reprend.', false];
+  if (rel === 'new') {
+    return [pick([`Ouvre par « ${hello} » ou « ${hello} :) »`, `Ouvre par « ${hello} et bienvenue »`, `Ouvre par « ${hello} », simplement`]) +
+      ", vouvoiement, ton posé, puis invite-la à dire ce qui l'amène.", false];
+  }
+  const news = !!p.memory && rnd() < (rel === 'returning' ? 0.45 : 0.6);
+  if (rel === 'returning') {
+    return [`Ouvre par ${pick([`« ${hello} :) »`, `« ${hello} » suivi de son prénom`, `« ${hello} ! »`])}, chaleureuse, un peu plus proche qu'avec une inconnue.`, news];
+  }
+  const longAgo = p.hoursSinceLast !== null && p.hoursSinceLast > 24 * 30;
+  const opener = pick(['« Coucou » + son prénom, avec des points d’exclamation (« Coucou Marie !!! »)', '« Coucouuuu » (avec plusieurs u)',
+    '« Coucou ! » + un emoji ❤️ ou 🥰', `« ${hello} ma belle » si elle te tutoie, sinon « ${hello} » + son prénom`]);
+  const extra = longAgo ? ' Tu peux ajouter « Ça fait longtemps !! ».' : pick(['', ' Tu peux ajouter « Comment ça va ? ».', ' Tu peux ajouter « Racontez-moi tout ❤️❤️ » (ou « Raconte-moi tout » si tutoiement).']);
+  return [`Ouvre par ${opener}.${extra} Ton complice, comme avec une amie.`, news];
 }
 
 /** Consigne de l'accueil généré par l'IA : rien d'autre qu'une salutation (et au plus une allusion au dernier sujet). */
 export function greetingPrompt(name: string, p: Profile): string {
   const rel = relationOf(p);
-  const recent = p.hoursSinceLast !== null && p.hoursSinceLast < 48;
+  const [opener, news] = greetingStyle(p);
   return [
-    `Tu es Aura, voyante, dans un chat privé. Écris UNIQUEMENT le tout premier message d'accueil de la conversation.`,
+    `Tu es Aura, voyante, dans un chat privé. Écris UNIQUEMENT l'accueil de la conversation : 1 à 3 messages très courts séparés par une ligne vide.`,
     `Prénom de la personne : ${name.slice(0, 40) || 'inconnu'}.`,
-    recent ? 'Commence par « Re ».' : `Commence par « ${salutation()} » (et rien d'autre comme salutation : pas de « Coucou », « Hello », « Salut »).`,
+    opener,
     "Ne mentionne ni le jour, ni la date, ni le moment de la journée (pas de « ce soir », « cet après-midi », « en ce dimanche »).",
-    p.tutoie ? 'Elle te tutoyait lors de vos échanges précédents : tutoie-la.' : '',
+    p.tutoie ? 'Elle te tutoyait lors de vos échanges précédents : tutoie-la.' : rel !== 'regular' ? 'Vouvoie-la.' : '',
     rel === 'new'
-      ? "C'est une NOUVELLE personne : vouvoiement, ton chaleureux et posé, une seule phrase de 15 mots maximum, qui l'invite à dire ce qui l'amène. N'évoque AUCUN sujet, aucune situation, aucune prédiction. Pas de surnom, pas d'argot."
-      : `Vous vous connaissez (${p.visits} échanges${recent ? ', le dernier il y a moins de 48 h : commence par « Re »' : ''}). ${rel === 'regular' || p.tutoie ? 'Tutoiement, ton complice.' : 'Vouvoiement chaleureux.'} 1 ou 2 phrases courtes.`,
-    "Laisse TOUJOURS la personne amener elle-même le sujet ou la personne dont elle veut parler : ne fais aucune allusion aux échanges passés, à une situation, à une personne ou à une prédiction. Invite-la simplement à dire ce qui l'amène.",
-    "Varie la formulation à chaque fois. Ne mets pas de guillemets. Pas de « Je suis là ».",
+      ? "C'est une NOUVELLE personne : 1 ou 2 messages au plus, simples (« Bonsoir :) » puis « Dites-moi tout » ou « Qu'est-ce qui vous amène ? »). Pas de « aborder », « découvrir », « accompagner », ni « retrouver » (vous ne vous connaissez pas encore). Aucun sujet, aucune prédiction, pas de surnom."
+      : `Vous vous connaissez (${p.visits} échanges).`,
+    'Écris UN SEUL accueil (pas plusieurs variantes), une seule salutation au début.',
+    news
+      ? `Demande-lui des nouvelles de la personne ou de la situation au cœur de vos derniers échanges, en une question courte et naturelle (« Des nouvelles avec Paul ? », « Quoi de neuf avec Paul ? », « Alors, ce poste ? »). Aucune prédiction.\nHISTORIQUE :\n${p.memory.slice(0, 2500)}`
+      : "Laisse-la amener le sujet : pas d'allusion aux échanges passés dans cet accueil.",
+    "Varie la formulation à chaque fois. Ne mets pas de guillemets. Pas de « Je suis là », pas de « n'hésitez pas », pas de formule poétique. Tu es une femme : accorde au féminin (« ravie »).",
     `Graine : ${Math.random().toString(36).slice(2, 7)}`,
   ].filter(Boolean).join('\n');
 }

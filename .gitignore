@@ -1,6 +1,8 @@
 .env
+.env.local
 node_modules/
 dist/
 .claude/worktrees/
 credentials/
 .playwright-mcp/
+output_posts_voyance/
