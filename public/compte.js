@@ -65,6 +65,7 @@
   function offer(id) { return state.data.packages.find((p) => p.id === id); }
   function renderLetter() {
     const d = state.data, el = $('#letter');
+    el.hidden = false;
     const cons = d.consultations;
     const toWrite = cons.find((c) => c.status === 'paid');
     const waiting = cons.find((c) => c.status === 'submitted');
@@ -93,13 +94,8 @@
         <p class="letter-body">Ouvrez le chat quand vous le souhaitez. Le compteur ne tourne que pendant l’échange.</p>
         <div class="letter-actions"><a class="btn btn-gold" href="/chat">Ouvrir le chat</a></div>`;
     } else {
-      const first = offer('oneshot_ouinon');
-      el.innerHTML = `<p class="letter-kicker">Bienvenue ${esc(d.user.name)}</p><h2>Par où commencer ?</h2>
-        <p class="letter-body">Une question précise qui vous occupe ? La Réponse Oui / Non est la façon la plus simple de découvrir le ressenti de Laura. Pour un vrai échange, écrivez-lui en direct dans le chat.</p>
-        <div class="letter-actions">
-          ${first ? `<button class="btn btn-gold" type="button" data-package="${esc(first.id)}">Poser ma question pour ${euros(first.price_cents)}</button>` : ''}
-          <a class="btn btn-quiet" href="/chat">Découvrir le chat</a>
-        </div>`;
+      // Nouveau compte sans historique : pas de bloc d'accueil, les offres suivent directement.
+      el.hidden = true; el.innerHTML = '';
     }
     const t = $('#toggleLetter');
     if (t) t.addEventListener('click', () => { state.letterOpen = !state.letterOpen; renderLetter(); });
