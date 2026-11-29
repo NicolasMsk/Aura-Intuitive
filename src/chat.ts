@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
-import { aiConfig, aiCovering, aiStart } from './ai';
+import { aiConfig, aiCovering, aiStart, typingRooms } from './ai';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
@@ -87,7 +87,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  const snapshot=async(id:string,actor:string)=>{
   const room=await act(id,actor,'heartbeat');
   const messages=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
-  return {room,messages:messages.reverse()};
+  return {room,messages:messages.reverse(),typing:typingRooms.has(id)};
  };
  const older=async(req:Request,res:Response,id:string)=>{
   const before=String(req.query.before??'');const beforeId=String(req.query.before_id??'');
@@ -178,6 +178,21 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   if(action==='messages'){await message(req,res,id,'laura');return;}
   if(action==='ai'){if(typeof req.body.paused!=='boolean'){res.status(400).json({error:'Valeur invalide.'});return;}
    check(await db.from('chat_rooms').update({ai_paused:req.body.paused}).eq('id',id));res.json({ai_paused:req.body.paused});return;}
+  if(action==='gift'){
+   // Laura offre des minutes au client (1 à 30 min).
+   const minutes=Number(req.body.minutes);
+   if(!Number.isInteger(minutes)||minutes<1||minutes>30){res.status(400).json({error:'Choisissez entre 1 et 30 minutes.'});return;}
+   const rpc=await db.rpc('chat_gift',{p_room:id,p_seconds:minutes*60});
+   if(rpc.error){
+    if(!/chat_gift|function|schema cache/i.test(rpc.error.message))throw new Error(rpc.error.message);
+    // Repli sans la migration 20261129.
+    const room=check(await db.from('chat_rooms').select('user_id,remaining_seconds').eq('id',id).single());
+    if(room.user_id){const u=check(await db.from('users').select('balance_seconds').eq('id',room.user_id).single());
+     check(await db.from('users').update({balance_seconds:u.balance_seconds+minutes*60,updated_at:new Date().toISOString()}).eq('id',room.user_id));
+     await db.from('transactions').insert({user_id:room.user_id,kind:'adjustment',seconds_delta:minutes*60});}
+    else check(await db.from('chat_rooms').update({remaining_seconds:room.remaining_seconds+minutes*60}).eq('id',id));
+   }
+   res.json(await snapshot(id,'laura'));return;}
   if(!['start','stop'].includes(action)){res.status(400).json({error:'Action invalide.'});return;}
   res.json(await act(id,'laura',action));
  }));

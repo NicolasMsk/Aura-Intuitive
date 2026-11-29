@@ -50,6 +50,37 @@ const requestIdFor = (seed: string) => {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 };
 
+/** Conversations où l'IA est en train d'« écrire » (affiché côté client : « Laura écrit… »). */
+export const typingRooms = new Set<string>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+/**
+ * Délai naturel avant l'envoi : temps de lecture du message du client + temps de frappe de la réponse,
+ * compté depuis l'arrivée du message du client (entre 3 et 30 secondes).
+ */
+export function replyDelayMs(clientText: string, replyText: string): number {
+  return Math.min(30000, Math.max(3000, 2500 + clientText.length * 20 + replyText.length * 55));
+}
+
+/** Comme Laura en chat : plusieurs messages courts plutôt qu'un pavé (séparés par une ligne vide, 5 au plus). */
+export function splitParts(body: string): string[] {
+  const parts = body.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+  return parts.length > 5 ? [...parts.slice(0, 4), parts.slice(4).join(' ')] : parts.length ? parts : [body.trim()];
+}
+
+/** Envoie les messages un par un, avec « Laura écrit… » et un temps de frappe proportionnel à chacun. */
+async function sendParts(db: SupabaseClient, roomId: string, parts: string[], seed: string, firstDelayMs: number): Promise<void> {
+  try {
+    for (let i = 0; i < parts.length; i++) {
+      typingRooms.add(roomId);
+      // Après « je regarde, je reviens », Laura prend un vrai temps de lecture avant de répondre.
+      const looking = i > 0 && /je (regarde|reviens)/i.test(parts[i - 1]!);
+      await sleep(i === 0 ? firstDelayMs : looking ? Math.min(15000, 8000 + parts[i]!.length * 45) : Math.min(9000, 900 + parts[i]!.length * 45));
+      const { error } = await db.rpc('chat_ai_send', { p_room: roomId, p_body: parts[i], p_request: requestIdFor(`${seed}:${i}`) });
+      if (error) { console.error('IA envoi:', error.message); break; }
+    }
+  } finally { typingRooms.delete(roomId); }
+}
+
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
 const day = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -84,7 +115,9 @@ export async function generateReply(history: Msg[], clientName: string, memory =
 
   const { provider } = aiConfig();
   if (provider === 'mock') {
-    if (greeting) return { body: `Coucou ${clientName.split(' ')[0]} ❤️ Je suis là, dis-moi ce qui te préoccupe en ce moment.`, provider: 'mock', distress: false };
+    if (greeting) return { body: `Coucou ${clientName.split(' ')[0]} ❤️
+
+Je suis là, dis-moi ce qui te préoccupe en ce moment.`, provider: 'mock', distress: false };
     const turn = history.filter((m) => m.sender === 'laura').length;
     return { body: mockReply(last!.body, turn), provider: 'mock', distress: false };
   }
@@ -149,14 +182,18 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(60);
     const history = ((data ?? []) as Msg[]).reverse();
     if (history[history.length - 1]?.sender === 'client') return; // la boucle répondra au dernier message
-    const reply = await generateReply(history, room.name, await clientMemory(db, room));
-    const { error } = await db.rpc('chat_ai_send', { p_room: room.id, p_body: reply.body, p_request: requestIdFor(`ai-greet:${room.id}:${history.length}`) });
-    if (error) console.error('IA accueil:', error.message);
+    const startedAt = Date.now();
+    typingRooms.add(room.id);
+    try {
+      const reply = await generateReply(history, room.name, await clientMemory(db, room));
+      const parts = splitParts(reply.body);
+      await sendParts(db, room.id, parts, `ai-greet:${room.id}:${history.length}`, Math.min(6000, 1500 + parts[0]!.length * 30) - (Date.now() - startedAt));
+    } finally { typingRooms.delete(room.id); }
   })().catch((e) => console.error('IA accueil:', e.message));
 }
 
 /**
- * Boucle temps réel : toutes les 3 s, repère les conversations actives dont le dernier
+ * Boucle temps réel : toutes les 1,5 s, repère les conversations actives dont le dernier
  * message vient du client (et date d'au moins 4 s, pour laisser finir une rafale de messages).
  * Quand l'IA tient le chat, elle signale aussi sa présence pour que le temps soit décompté normalement.
  */
@@ -165,6 +202,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
   onEnded?: (room: any) => Promise<void>;
 } = {}) {
   const inFlight = new Set<string>();
+  const sending = new Set<string>(); // conversations dont la réponse en plusieurs messages est en cours d'envoi
   let running = false;
 
   async function handleRoom(room: Room, mode: AiMode): Promise<void> {
@@ -173,7 +211,9 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     if (error || !data?.length) return;
     const history = (data as Msg[]).reverse();
     const last = history[history.length - 1]!;
-    if (last.sender !== 'client' || Date.now() - Date.parse(last.created_at) < 4000 || inFlight.has(last.id)) return;
+    if (last.sender !== 'client' || inFlight.has(last.id) || sending.has(room.id)) return;
+    // Message tout juste reçu : « Laura écrit… » s'affiche déjà, la réponse part une fois la rafale terminée.
+    if (Date.now() - Date.parse(last.created_at) < 4000) { if (mode === 'auto') typingRooms.add(room.id); return; }
 
     if (mode === 'draft') {
       const { data: existing } = await db.from('ai_drafts').select('client_message_id').eq('client_message_id', last.id).maybeSingle();
@@ -182,12 +222,15 @@ export function startAiWorker(db: SupabaseClient, hooks: {
 
     inFlight.add(last.id);
     try {
+      if (mode === 'auto') typingRooms.add(room.id);
       const reply = await generateReply(history, room.name, await clientMemory(db, room));
       if (mode === 'draft') {
         await db.from('ai_drafts').upsert({ client_message_id: last.id, room_id: room.id, body: reply.body, provider: reply.provider }, { onConflict: 'client_message_id', ignoreDuplicates: true });
       } else {
-        const { error: sendError } = await db.rpc('chat_ai_send', { p_room: room.id, p_body: reply.body, p_request: requestIdFor('ai-reply:' + last.id) });
-        if (sendError) console.error('IA envoi:', sendError.message);
+        const parts = reply.distress ? [reply.body] : splitParts(reply.body);
+        const firstDelay = reply.distress ? 0 : replyDelayMs(last.body, parts[0]!) - (Date.now() - Date.parse(last.created_at));
+        sending.add(room.id);
+        try { await sendParts(db, room.id, parts, 'ai-reply:' + last.id, firstDelay); } finally { sending.delete(room.id); }
       }
       // Détresse : l'IA se retire de cette conversation, Laura reprend.
       if (reply.distress) {
@@ -197,8 +240,9 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     } catch (err: any) {
       console.error('IA:', err.message);
     } finally {
+      typingRooms.delete(room.id);
       // On garde la trace quelques secondes pour éviter un double traitement pendant l'écriture.
-      setTimeout(() => inFlight.delete(last.id), 15000);
+      setTimeout(() => inFlight.delete(last.id), 40000);
     }
   }
 
@@ -218,7 +262,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
           if (r?.ended && r.user_id) await hooks.onEnded?.(r).catch((e) => console.error('Récap chat:', e.message));
         }
       }
-      await Promise.all(rooms.map((room) => handleRoom(room, effective)));
+      for (const room of rooms) void handleRoom(room, effective);
     } catch (err: any) {
       console.error('IA boucle:', err.message);
     } finally {
@@ -226,7 +270,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     }
   }
 
-  const interval = setInterval(() => { void tick(); }, 3000);
+  const interval = setInterval(() => { void tick(); }, 1500);
   interval.unref();
   const { mode, provider } = aiConfig();
   console.log(`🤖  IA du chat : mode=${mode}, fournisseur=${provider}`);

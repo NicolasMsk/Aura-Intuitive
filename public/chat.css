@@ -10,3 +10,17 @@
 .ai-panel .secondary-button{justify-self:start}
 .login-gate{margin:8px 0 6px;padding:18px 20px;border:1px solid #e2bc8745;border-radius:14px;background:#e2bc870a;max-width:420px}.login-gate p{color:var(--text)!important;font-size:.9375rem;margin:0 0 14px}.login-gate-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}.login-gate-actions a{display:inline-flex;align-items:center;text-decoration:none}.credit-purchase select{width:250px}@media(max-width:760px){.credit-purchase select{width:auto}}
 .presence-dot.busy{background:#e2b26a;box-shadow:0 0 0 4px #e2b26a14}.status-switch{border:1px solid #604054;border-radius:12px;background:#2e1c27;padding:10px;margin:0 0 24px;display:grid;gap:6px}.status-switch legend{font-size:.75rem;color:var(--muted);padding:0 6px}.status-switch label{display:block;cursor:pointer}.status-switch input{position:absolute;opacity:0;width:1px;height:1px}.status-switch span{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:9px;border:1px solid transparent;font-size:.9rem;color:var(--muted)}.status-switch i{width:9px;height:9px;border-radius:50%;background:#8e7983;flex:none}.status-online i{background:#9ac7ad}.status-busy i{background:#e2b26a}.status-switch input:checked+span{background:#ffffff0d;border-color:#805568;color:var(--text);font-weight:600}.status-switch input:focus-visible+span{outline:2px solid var(--gold)}.status-switch[disabled]{opacity:.5}@media(max-width:760px){.status-switch{grid-column:1/-1;grid-template-columns:repeat(3,1fr);margin:0}.status-switch legend{grid-column:1/-1}.status-switch span{justify-content:center;padding:9px 6px;font-size:.82rem}}
+
+.typing{display:flex;align-items:center;gap:8px;margin:0 26px 8px;font-size:.8125rem;color:var(--muted)}
+.typing-dots{display:inline-flex;gap:4px;padding:9px 12px;border-radius:14px 14px 14px 4px;background:#382632;border:1px solid #5a3c4c}
+.typing-dots i{width:6px;height:6px;border-radius:50%;background:var(--gold);animation:typing-dot 1.2s infinite ease-in-out}
+.typing-dots i:nth-child(2){animation-delay:.15s}.typing-dots i:nth-child(3){animation-delay:.3s}
+@keyframes typing-dot{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+.chat-bubble.pending{opacity:.65}
+.chat-log{scroll-behavior:smooth}
+@media(max-width:760px){.typing{margin:0 16px 8px}}
+
+.gift{display:inline-flex;align-items:center;gap:6px}
+.gift select{width:auto;padding:9px 30px 9px 10px;min-height:40px;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%23e2bc87' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
+@media(max-width:760px){.session-actions{flex-wrap:wrap;justify-content:flex-end}}
+.chat-bubble.grouped{margin-top:-3px}.chat-bubble.grouped .chat-author{display:none}

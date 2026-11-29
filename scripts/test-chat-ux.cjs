@@ -47,7 +47,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
     sessionStorage: { values: new Map(), setItem(k,v) { this.values.set(k,v); }, getItem(k) { return this.values.get(k); } },
     URLSearchParams, URL, AbortSignal, Date, Map, Set, JSON, String, Math, Number, Blob,
     crypto: { randomUUID: () => '22222222-2222-4222-8222-222222222222' },
-    setInterval() {}, setTimeout() {}, matchMedia: () => ({ matches: true })
+    setInterval() {}, setTimeout() {}, clearTimeout() {}, matchMedia: () => ({ matches: true })
   };
   vm.createContext(context); vm.runInContext(source, context);
   const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
@@ -83,10 +83,10 @@ async function run() {
   await embedded.flush();
   assert.equal(embedded.room.state, 'paused', 'Closing active chat pauses first');
   assert.ok(embedded.parentMessages.some(m => m.type === 'aura-chat-closed'));
-  const withAi = await fixture({ active: true, ai: true });
-  assert.equal(withAi.elements.aiNotice.hidden, false, 'Client is told replies may be AI-written');
+  const withAi = await fixture({ active: true, ai: true, aiLive: true });
+  assert.equal(withAi.elements.aiNotice.hidden, false, 'Client is told when the AI covers the chat');
   const bubbles = withAi.elements.messages.children.filter(n => (n.className || '').startsWith('chat-bubble'));
-  assert.equal(bubbles[1].children[0].textContent, 'Laura · réponse IA', 'AI message is labelled');
+  assert.equal(bubbles[1].children[0].textContent, 'Laura', 'Client sees Laura as the author');
   assert.equal(bubbles[0].children[0].textContent, 'Vous');
   const noAi = await fixture({ active: true });
   assert.equal(noAi.elements.aiNotice.hidden, true, 'No AI notice when AI is off');

@@ -5,7 +5,7 @@
   const base = admin ? '/api/chat/admin/rooms' : '/api/chat/rooms';
   let selected = null, current = null, messages = [], olderMessages = [];
   let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
-  let pending = null, snapshotAt = 0, serverSeconds = 0, connected = false;
+  let pending = null, outgoing = null, pollTimer = null, snapshotAt = 0, serverSeconds = 0, connected = false;
   let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
   if (embedded) document.body.classList.add('embedded');
@@ -70,7 +70,7 @@
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
     const previousHeight = log.scrollHeight, previousTop = log.scrollTop;
     const fragment = document.createDocumentFragment();
-    let day = '';
+    let day = '', prevSender = '';
     if (!messages.length) {
       const empty = document.createElement('div'); empty.className = 'message-empty';
       const star = document.createElement('span'); star.textContent = '✧'; star.setAttribute('aria-hidden', 'true');
@@ -80,9 +80,9 @@
     }
     for (const message of messages) {
       const date = new Date(message.created_at), dateKey = date.toLocaleDateString('fr-FR');
-      if (dateKey !== day) { day = dateKey; const separator = document.createElement('p'); separator.className = 'chat-date'; separator.textContent = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }); fragment.append(separator); }
-      const bubble = document.createElement('div'); bubble.className = 'chat-bubble ' + message.sender + (message.ai ? ' ai' : '');
-      const author = document.createElement('span'); author.className = 'chat-author'; author.textContent = message.sender === 'laura' ? (message.ai ? 'Laura · réponse IA' : 'Laura') : admin ? current.name : 'Vous';
+      if (dateKey !== day) { day = dateKey; prevSender = ''; const separator = document.createElement('p'); separator.className = 'chat-date'; separator.textContent = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }); fragment.append(separator); }
+      const bubble = document.createElement('div'); bubble.className = 'chat-bubble ' + message.sender + (admin && message.ai ? ' ai' : '') + (message.pending ? ' pending' : '') + (prevSender === message.sender ? ' grouped' : ''); prevSender = message.sender;
+      const author = document.createElement('span'); author.className = 'chat-author'; author.textContent = message.sender === 'laura' ? (admin && message.ai ? 'Laura · réponse IA' : 'Laura') : admin ? current.name : 'Vous';
       const text = document.createElement('span'); text.className = 'chat-text'; text.textContent = message.body;
       const time = document.createElement('time'); time.className = 'chat-meta'; time.dateTime = message.created_at; time.textContent = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
       bubble.append(author, text, time); fragment.append(bubble);
@@ -97,6 +97,8 @@
     current = data.room; serverSeconds = current.remaining_seconds; snapshotAt = Date.now();
     const combined = new Map([...olderMessages, ...data.messages].map(m => [m.id, m]));
     messages = [...combined.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    if (outgoing && outgoing.room === selected) messages.push(outgoing.message);
+    $('typing').hidden = !data.typing;
     $('welcome').hidden = true; $('conversation').hidden = false;
     $('roomName').textContent = admin ? current.name : 'Laura';
     $('roomSubtitle').textContent = admin ? 'Conversation privée avec votre client' : 'Votre guidance personnelle';
@@ -104,7 +106,7 @@
   }
   // IA : mention de transparence côté client ; brouillon et pause côté Laura.
   function aiUi(data) {
-    if (!admin) { $('aiNotice').hidden = !aiOn; return; }
+    if (!admin) { $('aiNotice').hidden = !aiLive; return; }
     const mode = data.ai_mode || 'off';
     $('aiPanel').hidden = mode === 'off';
     $('aiState').textContent = current.ai_paused ? 'En pause pour ce client' : mode === 'auto' ? 'Répond automatiquement' : 'Propose des brouillons';
@@ -162,8 +164,9 @@
         : { online: 'Laura est en ligne', busy: 'Laura est en consultation. Préparez votre conversation : elle vous accueille dès qu’elle est libre.', offline: 'Laura est hors ligne pour le moment. Votre historique reste accessible.' }[lauraStatus];
       if (!status.enabled) { if (current) updateControls(); return; }
       if (!admin) { $('newRoom').hidden = !online; $('loginGate').hidden = true; }
-      await rooms();
-      if (selected) { const id = selected, version = selectedVersion; const data = await api(base + '/' + id); if (version === selectedVersion && id === selected) render(data); }
+      const id = selected, version = selectedVersion;
+      const [, data] = await Promise.all([rooms(), id ? api(base + '/' + id) : null]);
+      if (data && version === selectedVersion && id === selected) render(data);
     } catch (e) {
       // Compte obligatoire : sans connexion, on invite à se connecter au lieu d’afficher une erreur.
       if (e.login && !admin) { $('loginGate').hidden = false; $('newRoom').hidden = true; $('status').textContent = online ? 'Laura est disponible. Connectez-vous pour lui écrire.' : 'Connectez-vous pour retrouver vos conversations.'; return; }
@@ -181,6 +184,7 @@
       const previous = mode; mode = input.value; available = mode !== 'offline';
       try { await presence(); await refresh(); } catch (e) { mode = previous; available = mode !== 'offline'; for (const r of document.getElementsByName('lauraStatus')) r.checked = r.value === mode; throw e; }
     });
+    $('gift').onclick = () => task(async () => { const minutes = Number($('giftMinutes').value); render(await api(base + '/' + selected + '/gift', { minutes })); }, $('gift'));
     $('start').onclick = () => task(async () => { await api(base + '/' + selected + '/start', {}); await refresh(); $('message').focus(); }, $('start'));
   } else {
     $('showCredit').onclick = () => showCredit($('creditPanel').hidden);
@@ -194,14 +198,23 @@
   $('stop').onclick = () => task(async () => { await api(base + '/' + selected + '/stop', {}); await refresh(); }, $('stop'));
   $('message').addEventListener('input', () => { storeDraft(); updateInput(); });
   $('message').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!$('sendButton').disabled) $('send').requestSubmit(); } });
-  $('send').onsubmit = e => { e.preventDefault(); task(async () => {
-    const body = $('message').value.trim(); if (!body || !selected || current?.state !== 'active') return;
+  $('send').onsubmit = e => { e.preventDefault();
+    const body = $('message').value.trim(); if (!body || !selected || current?.state !== 'active' || outgoing) return;
     const room = selected, originalDraft = $('message').value;
     if (!pending || pending.body !== body || pending.room !== room) pending = { body, room, request_id: crypto.randomUUID() };
-    await api(base + '/' + room + '/messages', { body: pending.body, request_id: pending.request_id }); pending = null;
-    if (selected === room && $('message').value === originalDraft) { $('message').value = ''; storeDraft(); }
-    await refresh(); scrollBottom(); $('message').focus();
-  }, $('sendButton')); };
+    outgoing = { room, message: { id: 'pending-' + pending.request_id, sender: admin ? 'laura' : 'client', body, created_at: new Date().toISOString(), pending: true } };
+    messages = [...messages, outgoing.message]; paintMessages(true);
+    $('message').value = ''; storeDraft(); updateInput(); $('message').focus();
+    task(async () => {
+      try { await api(base + '/' + room + '/messages', { body: pending.body, request_id: pending.request_id }); pending = null; }
+      catch (err) {
+        outgoing = null; messages = messages.filter(m => !m.pending); paintMessages();
+        if (selected === room && !$('message').value) { $('message').value = originalDraft; storeDraft(); updateInput(); }
+        throw err;
+      }
+      outgoing = null; await refresh(); scrollBottom(); schedule();
+    });
+  };
   async function loadOlder() {
     const first = messages[0]; if (!first) return [];
     const id = selected;
@@ -214,20 +227,18 @@
   $('older').onclick = () => task(async () => { loadingOlder = true; try { await loadOlder(); } finally { loadingOlder = false; } }, $('older'));
   $('newMessages').onclick = scrollBottom;
   $('messages').addEventListener('scroll', () => { const log = $('messages'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) $('newMessages').hidden = true; });
-  $('download').onclick = () => task(async () => {
-    loadingOlder = true;
-    try {
-      while (messages.length && (await loadOlder()).length) {}
-      const content = 'Aura Intuitive — Conversation avec ' + (admin ? current.name : 'Laura') + '\n\n' + messages.map(m => (m.sender === 'laura' ? 'Laura' : current.name) + ' — ' + new Date(m.created_at).toLocaleString('fr-FR') + '\n' + m.body).join('\n\n');
-      const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = 'aura-intuitive-conversation.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } finally { loadingOlder = false; }
-  }, $('download'));
+  function schedule() {
+    clearTimeout(pollTimer);
+    const delay = document.hidden ? 15000 : current?.state === 'active' ? 1500 : 5000;
+    pollTimer = setTimeout(async () => { await refresh(); schedule(); }, delay);
+  }
   async function init() {
     if (!admin) {
       const payment = new URLSearchParams(location.search).get('payment');
       if (payment) try { const result = await api('/api/chat/payment', { session_id: payment }); if (!result.paid) showError(new Error('Paiement en attente de confirmation.')); else { window.history.replaceState({}, '', location.pathname + (embedded ? '?embed=1' : '')); await select(result.room_id); } } catch (e) { showError(e); }
     }
-    await refresh(); setInterval(refresh, 5000); setInterval(drawTimer, 1000);
+    await refresh(); schedule(); setInterval(drawTimer, 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh().then(schedule); } });
     window.addEventListener('online', refresh);
     window.addEventListener('offline', () => { connected = false; if (current) updateControls(); });
   }
