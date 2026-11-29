@@ -143,3 +143,4 @@
 .message-area:has(.ready-card:not([hidden])) .chat-log{visibility:hidden}
 .ready-card{background:radial-gradient(circle at 50% 45%,#2a1c25,#1d1219 70%)}
 .end-actions .end-account{flex-basis:100%;text-align:center;margin-top:2px}
+.conversation:has(#endPanel:not([hidden])) .message-area{display:none}

@@ -140,7 +140,7 @@
         <div><div class="what">Chat avec Laura</div><div class="detail">${s.state === 'active' ? 'En cours' : s.used_seconds ? 'Échange terminé' : 'Pas encore commencé'}</div></div>
         <div class="value minus">${duration(s.used_seconds)}</div>
         ${s.state === 'active' ? '<div class="act"><a href="/chat">Reprendre la conversation</a></div>' : ''}
-        <details data-chat="${esc(s.id)}"><summary>Relire la conversation</summary><div class="transcript"><p class="detail">Chargement…</p></div></details>` })),
+` })),
       // Dans « Tout », l'achat d'une consultation est déjà représenté par la consultation elle-même.
       ...d.transactions.filter((t) => t.kind === 'purchase' && (state.filter === 'payment' || !String(t.package_id).startsWith('oneshot'))).map((t) => ({ type: 'payment', at: t.created_at, html: `
         <time datetime="${esc(t.created_at)}">${shortDate(t.created_at)}</time>

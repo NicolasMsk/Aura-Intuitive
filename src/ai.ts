@@ -14,7 +14,7 @@
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, type Profile } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, type Profile } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -264,6 +264,8 @@ export async function generateReply(history: Msg[], clientName: string, profile:
       ? (isSensitive(history) ? tarotInstruction('drawn', drawCards(1), true) : tarotInstruction(tarotMove(history), drawCards(2)))
       : '',
     energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
+    empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
+    recentOpeners(history).length ? `Débuts de tes derniers messages (ne les réutilise pas) : ${recentOpeners(history).map((o) => '« ' + o + ' »').join(', ')}.` : '',
     `RÉFÉRENCES DE TON ET DE LONGUEUR (situations fictives, à ne jamais citer ni réutiliser)\n${TONE_REFERENCES}`,
   ].filter(Boolean).join('\n\n');
   const messages = [

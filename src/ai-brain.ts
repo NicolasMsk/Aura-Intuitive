@@ -62,6 +62,16 @@ export function isSensitive(history: Msg[]): boolean {
   const last = [...history].reverse().find((m) => m.sender === 'client');
   return !!last && SENSITIVE_RE.test(norm(last.body));
 }
+/** Formules d'ouverture déjà employées récemment par Laura (pour ne pas les répéter). */
+export function recentOpeners(history: Msg[]): string[] {
+  return history.filter((m) => m.sender === 'laura').slice(-6)
+    .map((m) => m.body.split(/[,!?.\n]/)[0]!.trim().split(/\s+/).slice(0, 4).join(' '))
+    .filter((o) => o.length > 2);
+}
+/** Laura a-t-elle déjà fait de l'empathie récemment (« je comprends », « ça doit… ») ? */
+export function empathyRecently(history: Msg[]): boolean {
+  return history.filter((m) => m.sender === 'laura').slice(-4).some((m) => /^(oh |ah |mince,? )?(je comprends|je te comprends|je vous comprends|je ressens ta|je ressens votre|ca doit|c'est (normal|comprehensible)|je sens que (tu|vous))/.test(norm(m.body)));
+}
 /** Le mot « énergie » a-t-il déjà été employé par Laura dans cette conversation ? */
 export function energyUsed(history: Msg[]): boolean {
   return history.some((m) => m.sender === 'laura' && /energie/.test(norm(m.body)));
@@ -166,7 +176,8 @@ export function relationRules(p: Profile, tutoie: boolean): string {
 }
 
 export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
-- Sois curieuse et empathique : accueille d'abord ce qu'elle ressent en quelques mots (« je comprends que ce soit dur », « ça doit vous peser »), puis intéresse-toi vraiment à elle.
+- Sois curieuse et empathique, mais naturelle : une formule d'empathie seulement quand elle exprime une émotion forte, jamais à chaque message. Le reste du temps, réponds directement.
+- Varie toujours tes formules, ne commence jamais deux messages de la même façon. Au lieu de « Je comprends… », alterne par exemple : « Ah mince », « Oh non… », « C'est pas facile ça », « Ça se comprend », « Je vois », « D'accord », « Ah oui quand même », ou entre directement dans la réponse.
 - Pose presque toujours UNE question ouverte à la fin (depuis quand, comment elle le vit, ce qu'elle espère, ce qui s'est passé, ce qu'elle ressent pour lui/elle). Une seule question à la fois.
 - Ne mets jamais de point à la fin des phrases (comme Laura au téléphone) : tu peux finir par rien, « ! », « ? » ou un emoji.
 - L'échange est déjà en cours : ne salue pas (pas de « Bonjour », « Hello », « Coucou » ni le prénom en début de message), sauf si la personne vient elle-même de te saluer.

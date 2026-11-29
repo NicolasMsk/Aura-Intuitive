@@ -63,7 +63,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  });
  const visitor=wrap(async(req,res)=>{
   const o=await owner(req);
-  const rooms=check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,user_id').or(o.filter).order('created_at',{ascending:false}));res.json(await withBalances(rooms));
+  const rooms=check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,user_id').or(o.filter).neq('state','ended').order('created_at',{ascending:false}));res.json(await withBalances(rooms));
  });
  router.get('/rooms',visitor);
  router.post('/rooms',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
@@ -95,8 +95,14 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    .or('created_at.lt.'+before+',and(created_at.eq.'+before+',id.lt.'+beforeId+')')
    .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));res.json(data.reverse());
  };
- router.get('/rooms/:id/history',wrap(async(req,res)=>{await older(req,res,String(req.params.id));}));
- router.get('/rooms/:id',wrap(async(req,res)=>{res.json(await snapshot(String(req.params.id),'client'));}));
+ // Le client n'a plus accès au contenu d'une conversation terminée (Laura le garde dans sa console).
+ const clientSnapshot=async(id:string)=>{const snap:any=await snapshot(id,'client');if(snap.room?.state==='ended')snap.messages=[];return snap;};
+ router.get('/rooms/:id/history',wrap(async(req,res)=>{
+  const st=check(await db.from('chat_rooms').select('state').eq('id',String(req.params.id)).single());
+  if(st.state==='ended'){res.json([]);return;}
+  await older(req,res,String(req.params.id));
+ }));
+ router.get('/rooms/:id',wrap(async(req,res)=>{res.json(await clientSnapshot(String(req.params.id)));}));
  // Le client termine la conversation : définitif (le temps est arrêté, plus de reprise ni de message).
  router.post('/rooms/:id/end',wrap(async(req,res)=>{
   const id=String(req.params.id);
@@ -106,7 +112,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    const up=await db.from('chat_rooms').update({state:'ended',ended_at:new Date().toISOString()}).eq('id',id).neq('state','active');
    if(up.error){console.error('Fin de conversation (migration 20261129b ?):',up.error.message);res.json({...(await snapshot(id,'client')),ended_pending:true});return;}
   }
-  res.json(await snapshot(id,'client'));
+  res.json(await clientSnapshot(id));
  }));
  router.post('/rooms/:id/begin',rateLimit({windowMs:60000,max:10}),wrap(async(req,res)=>{
   const id=String(req.params.id);

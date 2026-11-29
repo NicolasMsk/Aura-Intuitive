@@ -366,16 +366,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   }));
 
   /* ── Conversation de chat (lecture seule, depuis le journal) ── */
-  router.get('/chats/:id', wrap(async (req, res) => {
-    const user = await requireUser(req, res); if (!user) return;
-    const id = String(req.params.id);
-    if (!/^[0-9a-f-]{36}$/i.test(id)) { res.status(400).json({ error: 'Conversation introuvable.' }); return; }
-    const room = ok(await db.from('chat_rooms').select('id').eq('id', id).eq('user_id', user.id).maybeSingle());
-    if (!room) { res.status(404).json({ error: 'Conversation introuvable.' }); return; }
-    const messages = ok(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id', id)
-      .order('created_at', { ascending: true }).order('id', { ascending: true }).limit(2000));
-    res.json({ messages });
-  }));
+  // Les clients n'ont plus accès au contenu de leurs conversations de chat.
 
   /* ── Achat (Stripe Checkout) ── */
   async function createCheckout(user: AccountUser, packageId: string, opts: { roomId?: string; successUrl?: string } = {}): Promise<string> {

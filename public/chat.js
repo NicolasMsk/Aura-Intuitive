@@ -72,7 +72,7 @@
     $('showCredit').hidden = ended;
     $('endTopUp').textContent = current.remaining_seconds ? 'Recharger mes minutes' : 'Recharger mes minutes (0 min restante)';
     if (ended) {
-      $('endSummary').textContent = 'Durée de la conversation : ' + fmtDuration(current.used_seconds) + ' · Temps restant sur votre compte : ' + fmtDuration(current.remaining_seconds) + '. Vous pouvez la relire à tout moment.';
+      $('endSummary').textContent = 'Durée de la conversation : ' + fmtDuration(current.used_seconds) + ' · Temps restant sur votre compte : ' + fmtDuration(current.remaining_seconds) + '. Merci pour cet échange ✦';
       $('begin').hidden = true; if (!topUpOpen) showCredit(false); $('endConfirm').hidden = true;
       $('sessionBadge').textContent = 'Terminée'; $('sessionBadge').classList.add('ended');
       $('sessionHint').textContent = 'Conversation terminée. Pour écrire à nouveau à Laura, ouvrez une nouvelle conversation.';
