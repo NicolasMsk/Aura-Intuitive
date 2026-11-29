@@ -50,7 +50,7 @@
     if (!admin) { $('begin').hidden = !aiLive || active || !current.remaining_seconds; $('begin').disabled = busy || !connected; }
     if (admin) $('start').disabled = busy || active || current.state === 'ended' || !current.remaining_seconds || !available || !connected;
     else { $('buy').disabled = busy || !online || !connected; $('showCredit').textContent = current.remaining_seconds ? 'Ajouter du temps' : 'Choisir mon temps'; }
-    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prête : la réponse arrive tout de suite.' : 'Votre crédit est conservé. Laura pourra commencer ou reprendre l’échange.';
+    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Laura pourra commencer ou reprendre l’échange.';
     $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente ou la pause.';
     if (!admin) clientState(active);
     updateInput(); drawTimer(); notifyParent();
@@ -85,7 +85,7 @@
     if (ready) {
       $('readyStatus').textContent = 'Laura est en ligne';
       $('readyTitle').textContent = hasMessages ? 'Laura est prête à reprendre' : 'Laura est prête à vous écouter';
-      $('readyText').textContent = hasMessages ? 'Votre conversation vous attend, là où vous l’avez laissée. Un court compte à rebours relance l’échange.' : 'Prenez un instant pour vous installer. Quand vous êtes prête, un court compte à rebours lance l’échange.';
+      $('readyText').textContent = hasMessages ? 'Votre conversation vous attend, là où vous l’avez laissée. Un court compte à rebours relance l’échange.' : 'Prenez un instant pour vous installer. Quand vous êtes prêt(e), un court compte à rebours lance l’échange.';
       $('readyNote').textContent = 'Il vous reste ' + fmtDuration(current.remaining_seconds) + ' · décompté seulement pendant l’échange';
     } else if (waitingLaura) {
       $('readyStatus').textContent = lauraStatus === 'busy' ? 'Laura termine une consultation' : 'Laura est en ligne';

@@ -54,10 +54,10 @@ const requestIdFor = (seed: string) => {
 export const aiHealth = { lastError: '', lastErrorAt: '', lastOkAt: '' };
 
 /** Appel à l'IA avec un second essai ; l'erreur est gardée pour le diagnostic. */
-export async function generateSafe(history: Msg[], clientName: string, memory = ''): Promise<{ body: string; provider: string; distress: boolean }> {
+export async function generateSafe(history: Msg[], clientName: string, profile?: Profile): Promise<{ body: string; provider: string; distress: boolean }> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const r = await generateReply(history, clientName, memory);
+      const r = await generateReply(history, clientName, profile);
       aiHealth.lastOkAt = new Date().toISOString();
       return r;
     } catch (err: any) {
@@ -82,8 +82,42 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)))
  * Délai naturel avant l'envoi : temps de lecture du message du client + temps de frappe de la réponse,
  * compté depuis l'arrivée du message du client (entre 3 et 30 secondes).
  */
-export function replyDelayMs(clientText: string, replyText: string): number {
-  return Math.min(30000, Math.max(3000, 2500 + clientText.length * 20 + replyText.length * 55));
+export function replyDelayMs(clientText: string, replyText: string, rnd = Math.random): number {
+  // lecture (~45 ms/caractère) + réflexion (2 à 8 s) + frappe au téléphone (~140 ms/caractère)
+  return Math.min(60000, Math.max(6000, 4000 + clientText.length * 45 + 2000 + rnd() * 6000 + replyText.length * 140));
+}
+/** Pause avant chaque message suivant : frappe, plus longue après « je regarde » ou pour un tirage de cartes. */
+export function nextPartDelayMs(previous: string, part: string, rnd = Math.random): number {
+  let ms = 1500 + part.length * 140 + rnd() * 2500;
+  if (/je (regarde|reviens)/i.test(previous)) ms += 8000 + rnd() * 6000;
+  if (/\b(cartes?|tirage|je tire|j'ai tir)/i.test(part)) ms += 5000 + rnd() * 4000;
+  return Math.min(35000, ms);
+}
+
+/** Petites fautes de frappe de temps en temps (lettres voisines, inversion, lettre oubliée), parfois corrigées ensuite. */
+const NEAR: Record<string, string> = { a: 'zq', z: 'ae', e: 'zr', r: 'et', t: 'ry', y: 'tu', u: 'yi', i: 'uo', o: 'ip', p: 'ol', q: 'as', s: 'qd', d: 'sf', f: 'dg', g: 'fh', h: 'gj', j: 'hk', k: 'jl', l: 'km', m: 'l', w: 'x', x: 'wc', c: 'xv', v: 'cb', b: 'vn', n: 'bm' };
+export function humanize(parts: string[], rnd = Math.random): string[] {
+  const out: string[] = [];
+  let typos = 0;
+  for (const p of parts) {
+    const words = p.split(' ');
+    const candidates = words.map((w, i) => (/^[a-zàâäéèêëîïôöùûüç]{5,}$/.test(w) ? i : -1)).filter((i) => i >= 0);
+    if (typos < 1 && candidates.length && rnd() < 0.12) {
+      const i = candidates[Math.floor(rnd() * candidates.length)]!;
+      const w = words[i]!; const pos = 1 + Math.floor(rnd() * (w.length - 2)); const kind = rnd();
+      let typo = w;
+      if (kind < 0.4) typo = w.slice(0, pos) + w[pos + 1] + w[pos] + w.slice(pos + 2);
+      else if (kind < 0.75 && NEAR[w[pos]!]) { const n = NEAR[w[pos]!]!; typo = w.slice(0, pos) + n[Math.floor(rnd() * n.length)] + w.slice(pos + 1); }
+      else typo = w.slice(0, pos) + w.slice(pos + 1);
+      if (typo !== w) {
+        words[i] = typo; out.push(words.join(' ')); typos++;
+        if (rnd() < 0.4) out.push('*' + w);
+        continue;
+      }
+    }
+    out.push(p);
+  }
+  return out;
 }
 
 /** Comme Laura en chat : plusieurs messages courts plutôt qu'un pavé (séparés par une ligne vide, 5 au plus). */
@@ -98,8 +132,7 @@ async function sendParts(db: SupabaseClient, roomId: string, parts: string[], se
     for (let i = 0; i < parts.length; i++) {
       typingRooms.add(roomId);
       // Après « je regarde, je reviens », Laura prend un vrai temps de lecture avant de répondre.
-      const looking = i > 0 && /je (regarde|reviens)/i.test(parts[i - 1]!);
-      await sleep(i === 0 ? firstDelayMs : looking ? Math.min(15000, 8000 + parts[i]!.length * 45) : Math.min(9000, 900 + parts[i]!.length * 45));
+      await sleep(i === 0 ? firstDelayMs : nextPartDelayMs(parts[i - 1]!, parts[i]!));
       const { error } = await db.rpc('chat_ai_send', { p_room: roomId, p_body: parts[i], p_request: requestIdFor(`${seed}:${i}`) });
       if (error) { console.error('IA envoi:', error.message); break; }
     }
@@ -124,6 +157,17 @@ const day = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'n
  * Mémoire du client : ses consultations par e-mail (question + réponse de Laura) et ses
  * conversations précédentes, pour rester cohérente avec ce que Laura lui a déjà dit.
  */
+export type Profile = { memory: string; visits: number };
+export async function clientProfile(db: SupabaseClient, room: Room): Promise<Profile> {
+  if (!room.user_id) return { memory: '', visits: 0 };
+  const memory = await clientMemory(db, room);
+  const [{ count: cons }, { data: rooms }] = await Promise.all([
+    db.from('consultations').select('id', { count: 'exact', head: true }).eq('user_id', room.user_id).not('response', 'is', null),
+    db.from('chat_rooms').select('id,used_seconds').eq('user_id', room.user_id).neq('id', room.id),
+  ]);
+  const chats = (rooms ?? []).filter((r: any) => (r.used_seconds ?? 0) > 60).length;
+  return { memory, visits: (cons ?? 0) + chats };
+}
 export async function clientMemory(db: SupabaseClient, room: Room): Promise<string> {
   if (!room.user_id) return '';
   const parts: string[] = [];
@@ -143,7 +187,8 @@ export async function clientMemory(db: SupabaseClient, room: Room): Promise<stri
 }
 
 /** Génère une réponse à partir de l'historique (le plus ancien d'abord). Sans message client en dernier : message d'accueil. */
-export async function generateReply(history: Msg[], clientName: string, memory = ''): Promise<{ body: string; provider: string; distress: boolean }> {
+export async function generateReply(history: Msg[], clientName: string, profile: Profile = { memory: '', visits: 0 }): Promise<{ body: string; provider: string; distress: boolean }> {
+  const memory = profile.memory;
   const last = history[history.length - 1];
   const greeting = !last || last.sender !== 'client';
   const recentClientText = history.filter((m) => m.sender === 'client').slice(-3).map((m) => m.body).join(' ');
@@ -160,8 +205,16 @@ export async function generateReply(history: Msg[], clientName: string, memory =
   const apiKey = process.env[cfg.key];
   if (!apiKey) throw new Error(`${cfg.key} manquante pour AI_PROVIDER=${provider}`);
   let system = `${LAURA_SYSTEM_PROMPT}\n\nPrénom indiqué par la personne : ${clientName.slice(0, 80)}.`;
+  const v = profile.visits;
+  system += v === 0
+    ? `\n\nRELATION : NOUVELLE PERSONNE (premier échange avec Laura). Vouvoie-la. Ton chaleureux mais posé et respectueux : pas de surnoms (« ma belle », « ma chérie »), pas d'argot (« mdr », « ptdr », « relou »), pas de « Coucouuu !! ». Si elle te tutoie et écrit de façon très familière, adapte-toi un peu, en restant mesurée.`
+    : v < 4
+      ? `\n\nRELATION : PERSONNE DÉJÀ VENUE (${v} échange${v > 1 ? 's' : ''} avec Laura). Ton chaleureux et un peu plus proche ; tutoie seulement si elle te tutoie ; familiarité modérée.`
+      : `\n\nRELATION : HABITUÉE (${v} échanges avec Laura). Vous vous connaissez bien : complicité, tutoiement et ton familier bienvenus (« Coucouuu !! », humour), comme avec une amie.`;
+  system += `\n\nGENRE : ne présume pas du genre de la personne. Tant qu'elle ne l'a pas montré elle-même (accords dans ses messages, « je suis contente »…), évite « ma belle », « ma chérie », « mon beau » et les accords genrés : formule de façon neutre.`;
+  system += `\n\nUNE CONVERSATION À LA FOIS : tu réponds uniquement à la conversation en cours. L'historique ci-dessous n'est qu'un contexte : ne reprends un ancien sujet que si la personne en parle ou si c'est clairement la même situation. Ne mélange jamais les personnes, les prénoms ou les dates d'une situation à l'autre ; en cas de doute, demande.`;
   if (memory) {
-    system += `\n\nHISTORIQUE DE CETTE PERSONNE AVEC LAURA (à garder en tête)\n- Reste cohérente avec ces réponses : ne contredis pas une prédiction déjà faite, fais-y référence naturellement si c'est utile (« comme je te le disais… »), et ne redemande pas ce que tu sais déjà (prénoms, contexte).\n- Si les dates prévues sont passées, demande avec douceur comment ça s'est passé.\n\n${memory}`;
+    system += `\n\nHISTORIQUE DE CETTE PERSONNE AVEC LAURA (contexte des échanges passés, à ne pas confondre avec la conversation en cours)\n- Reste cohérente avec ces réponses : ne contredis pas une prédiction déjà faite, fais-y référence naturellement si c'est utile (« comme je te le disais… »), et ne redemande pas ce que tu sais déjà (prénoms, contexte).\n- Si les dates prévues sont passées, demande avec douceur comment ça s'est passé.\n\n${memory}`;
   }
   if (greeting) {
     const hour = Number(new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hour12: false }));
@@ -222,10 +275,10 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
     typingRooms.add(room.id);
     try {
       let body: string;
-      try { body = (await generateSafe(history, room.name, await clientMemory(db, room))).body; }
+      try { body = (await generateSafe(history, room.name, await clientProfile(db, room))).body; }
       catch { body = mockGreeting(room.name.split(' ')[0] ?? ''); }
-      const parts = splitParts(body);
-      await sendParts(db, room.id, parts, `ai-greet:${room.id}:${history.length}`, Math.min(6000, 1500 + parts[0]!.length * 30) - (Date.now() - startedAt));
+      const parts = humanize(splitParts(body));
+      await sendParts(db, room.id, parts, `ai-greet:${room.id}:${history.length}`, Math.min(14000, 3000 + parts[0]!.length * 110) - (Date.now() - startedAt));
     } finally { typingRooms.delete(room.id); }
   })().catch((e) => console.error('IA accueil:', e.message));
 }
@@ -265,11 +318,11 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     inFlight.add(last.id);
     try {
       if (mode === 'auto') typingRooms.add(room.id);
-      const reply = await generateSafe(history, room.name, await clientMemory(db, room));
+      const reply = await generateSafe(history, room.name, await clientProfile(db, room));
       if (mode === 'draft') {
         await db.from('ai_drafts').upsert({ client_message_id: last.id, room_id: room.id, body: reply.body, provider: reply.provider }, { onConflict: 'client_message_id', ignoreDuplicates: true });
       } else {
-        const parts = reply.distress ? [reply.body] : splitParts(reply.body);
+        const parts = reply.distress ? [reply.body] : humanize(splitParts(reply.body));
         const firstDelay = reply.distress ? 0 : replyDelayMs(last.body, parts[0]!) - (Date.now() - Date.parse(last.created_at));
         sending.add(room.id);
         try { await sendParts(db, room.id, parts, 'ai-reply:' + last.id, firstDelay); } finally { sending.delete(room.id); }
@@ -290,7 +343,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     } finally {
       typingRooms.delete(room.id);
       // On garde la trace quelques secondes pour éviter un double traitement pendant l'écriture.
-      setTimeout(() => inFlight.delete(last.id), 40000);
+      setTimeout(() => inFlight.delete(last.id), 90000);
     }
   }
 
