@@ -44,13 +44,13 @@
     $('sessionBadge').classList.toggle('active', active);
     $('sessionBadge').classList.toggle('ended', current.state === 'ended');
     $('message').disabled = !active || !connected;
-    $('message').placeholder = !connected ? 'Reconnexion en cours…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Laura') + '…' : 'Votre échange est en attente ou en pause…';
+    $('message').placeholder = !connected ? 'Reconnexion en cours…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Aura') + '…' : 'Votre échange est en attente ou en pause…';
     $('stop').disabled = busy || !active || !connected;
-    // Console de Laura fermée : le client démarre lui-même l'échange, la réponse arrive tout de suite.
+    // Console d’Aura fermée : le client démarre lui-même l'échange, la réponse arrive tout de suite.
     if (!admin) { $('begin').hidden = !aiLive || active || !current.remaining_seconds; $('begin').disabled = busy || !connected; }
     if (admin) $('start').disabled = busy || active || current.state === 'ended' || !current.remaining_seconds || !available || !connected;
     else { $('buy').disabled = busy || !online || !connected; $('showCredit').textContent = current.remaining_seconds ? 'Ajouter du temps' : 'Choisir mon temps'; }
-    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Laura pourra commencer ou reprendre l’échange.';
+    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer ou reprendre le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Aura pourra commencer ou reprendre l’échange.';
     $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente ou la pause.';
     if (!admin) clientState(active);
     updateInput(); drawTimer(); notifyParent();
@@ -59,7 +59,7 @@
   // Côté client : fin de conversation, crédit épuisé, reprise.
   function clientState(active) {
     if (active) endedRoom = null;
-    // Laura accepte l'échange depuis sa console : même signal clair de début.
+    // Aura accepte l'échange depuis sa console : même signal clair de début.
     if (active && lastState[selected] && lastState[selected] !== 'active' && !starting) go();
     lastState[selected] = current.state;
     const ended = current.state === 'ended' || (endedRoom === selected && !active);
@@ -75,21 +75,21 @@
       $('endSummary').textContent = 'Durée de la conversation : ' + fmtDuration(current.used_seconds) + ' · Temps restant sur votre compte : ' + fmtDuration(current.remaining_seconds) + '. Merci pour cet échange ✦';
       $('begin').hidden = true; if (!topUpOpen) showCredit(false); $('endConfirm').hidden = true;
       $('sessionBadge').textContent = 'Terminée'; $('sessionBadge').classList.add('ended');
-      $('sessionHint').textContent = 'Conversation terminée. Pour écrire à nouveau à Laura, ouvrez une nouvelle conversation.';
+      $('sessionHint').textContent = 'Conversation terminée. Pour écrire à nouveau à Aura, ouvrez une nouvelle conversation.';
     }
     $('begin').textContent = hasMessages ? 'Reprendre l’échange' : 'Commencer mon échange';
-    // Carte « Laura est prête » : le moment de démarrer est clair, le temps ne court qu'après le décompte.
+    // Carte « Aura est prête » : le moment de démarrer est clair, le temps ne court qu'après le décompte.
     const ready = !$('begin').hidden && !ended;
     const waitingLaura = !aiLive && online && !active && !ended && current.remaining_seconds > 0;
     $('readyCard').hidden = !(ready || waitingLaura);
     if (ready) {
-      $('readyStatus').textContent = 'Laura est en ligne';
-      $('readyTitle').textContent = hasMessages ? 'Laura est prête à reprendre' : 'Laura est prête à vous écouter';
+      $('readyStatus').textContent = 'Aura est en ligne';
+      $('readyTitle').textContent = hasMessages ? 'Aura est prête à reprendre' : 'Aura est prête à vous écouter';
       $('readyText').textContent = hasMessages ? 'Votre conversation vous attend, là où vous l’avez laissée. Un court compte à rebours relance l’échange.' : 'Prenez un instant pour vous installer. Quand vous êtes prêt(e), un court compte à rebours lance l’échange.';
       $('readyNote').textContent = 'Il vous reste ' + fmtDuration(current.remaining_seconds) + ' · décompté seulement pendant l’échange';
     } else if (waitingLaura) {
-      $('readyStatus').textContent = lauraStatus === 'busy' ? 'Laura termine une consultation' : 'Laura est en ligne';
-      $('readyTitle').textContent = 'Laura a été prévenue';
+      $('readyStatus').textContent = lauraStatus === 'busy' ? 'Aura termine une consultation' : 'Aura est en ligne';
+      $('readyTitle').textContent = 'Aura a été prévenue';
       $('readyText').textContent = 'Elle vous accueille dans un instant. Le compte à rebours démarrera dès qu’elle sera là, rien n’est décompté d’ici là.';
       $('readyNote').textContent = 'Il vous reste ' + fmtDuration(current.remaining_seconds);
     }
@@ -114,11 +114,27 @@
   // Ce qui est déjà affiché : permet d'ajouter les nouveaux messages sans redessiner la liste
   // (sinon le défilement au doigt est coupé et la position de lecture saute).
   let painted = { room: null, ids: [], day: '', prevSender: '' };
+  const GIFT_RE = /^\[\[cadeau:(\d+)\]\]$/;
+  // Animation « +X min » au-dessus de la conversation.
+  function celebrateGift(seconds) {
+    if (admin) return;
+    const box = $('giftToast'); const min = Math.max(1, Math.round(seconds / 60));
+    $('giftPlus').textContent = '+' + min; $('giftLabel').textContent = min > 1 ? 'minutes offertes par Aura ✦' : 'minute offerte par Aura ✦';
+    box.hidden = false; box.classList.remove('show'); void box.offsetWidth; box.classList.add('show');
+    $('timer').classList.add('gifted'); setTimeout(() => { box.hidden = true; box.classList.remove('show'); $('timer').classList.remove('gifted'); }, 4200);
+  }
   function appendBubble(message, state, target) {
     const date = new Date(message.created_at), dateKey = date.toLocaleDateString('fr-FR');
+    const gift = GIFT_RE.exec(message.body || '');
+    if (gift) {
+      const min = Math.round(Number(gift[1]) / 60);
+      const pill = document.createElement('p'); pill.className = 'chat-gift';
+      pill.textContent = '✦ Aura vous offre ' + min + ' minute' + (min > 1 ? 's' : '') + ' ✦';
+      target.append(pill); state.prevSender = ''; return;
+    }
     if (dateKey !== state.day) { state.day = dateKey; state.prevSender = ''; const separator = document.createElement('p'); separator.className = 'chat-date'; separator.textContent = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }); target.append(separator); }
     const bubble = document.createElement('div'); bubble.className = 'chat-bubble ' + message.sender + (admin && message.ai ? ' ai' : '') + (message.pending ? ' pending' : '') + (state.prevSender === message.sender ? ' grouped' : ''); state.prevSender = message.sender;
-    const author = document.createElement('span'); author.className = 'chat-author'; author.textContent = message.sender === 'laura' ? (admin && message.ai ? 'Laura · réponse IA' : 'Laura') : admin ? current.name : 'Vous';
+    const author = document.createElement('span'); author.className = 'chat-author'; author.textContent = message.sender === 'laura' ? (admin && message.ai ? 'Aura · réponse IA' : 'Aura') : admin ? current.name : 'Vous';
     const text = document.createElement('span'); text.className = 'chat-text'; text.textContent = message.body;
     const time = document.createElement('time'); time.className = 'chat-meta'; time.dateTime = message.created_at; time.textContent = date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
     bubble.append(author, text, time); target.append(bubble);
@@ -137,8 +153,8 @@
     if (appendOnly) {
       const added = messages.slice(painted.ids.length);
       const incoming = added.filter(m => !m.pending && m.sender === (admin ? 'client' : 'laura')).length;
-      if (incoming && document.hidden) { unread += incoming; document.title = '(' + unread + ') ' + (admin ? 'Nouveau message' : 'Laura vous a répondu') + ' · ' + baseTitle; }
-      for (const message of added) appendBubble(message, painted, fragment);
+      if (incoming && document.hidden) { unread += incoming; document.title = '(' + unread + ') ' + (admin ? 'Nouveau message' : 'Aura vous a répondu') + ' · ' + baseTitle; }
+      for (const message of added) { appendBubble(message, painted, fragment); const g = GIFT_RE.exec(message.body || ''); if (g) celebrateGift(Number(g[1])); }
       log.append(fragment);
     } else {
       painted = { room: selected, ids: [], day: '', prevSender: '' };
@@ -146,7 +162,7 @@
         const empty = document.createElement('div'); empty.className = 'message-empty';
         const star = document.createElement('span'); star.textContent = '✧'; star.setAttribute('aria-hidden', 'true');
         const title = document.createElement('strong'); title.textContent = 'Votre conversation prend place ici.';
-        const description = document.createElement('span'); description.textContent = admin ? 'Les messages apparaîtront ici après le début de l’échange.' : 'Dès que Laura vous accueille, vous pouvez lui écrire.';
+        const description = document.createElement('span'); description.textContent = admin ? 'Les messages apparaîtront ici après le début de l’échange.' : 'Dès qu’Aura vous accueille, vous pouvez lui écrire.';
         empty.append(star, title, description); fragment.append(empty);
       }
       for (const message of messages) appendBubble(message, painted, fragment);
@@ -169,11 +185,11 @@
     if (outgoing && outgoing.room === selected) messages.push(outgoing.message);
     $('typing').hidden = !data.typing;
     $('welcome').hidden = true; $('conversation').hidden = false; if (openRequested || current.state === 'active') document.body.classList.add('in-conversation');
-    $('roomName').textContent = admin ? current.name : 'Laura';
+    $('roomName').textContent = admin ? current.name : 'Aura';
     $('roomSubtitle').textContent = admin ? 'Conversation privée avec votre client' : 'Votre guidance personnelle';
     updateControls(); paintMessages(forceBottom); aiUi(data);
   }
-  // IA : mention de transparence côté client ; brouillon et pause côté Laura.
+  // IA : mention de transparence côté client ; brouillon et pause côté Aura.
   function aiUi(data) {
     if (!admin) { $('aiNotice').hidden = !aiLive; return; }
     const mode = data.ai_mode || 'off';
@@ -209,7 +225,7 @@
       if (!data.length) { const empty = document.createElement('p'); empty.className = 'sidebar-empty'; empty.textContent = 'Vos conversations apparaîtront ici.'; fragment.append(empty); }
       for (const room of data) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'chat-room'; b.setAttribute('aria-pressed', String(room.id === selected));
-        const title = document.createElement('span'); title.className = 'room-title'; title.textContent = admin ? room.name : 'Avec Laura';
+        const title = document.createElement('span'); title.className = 'room-title'; title.textContent = admin ? room.name : 'Avec Aura';
         const date = document.createElement('span'); date.className = 'room-date'; date.textContent = new Date(room.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
         const state = document.createElement('span'); state.className = 'room-state ' + room.state; state.textContent = STATE_LABEL[room.state] || 'En pause';
         b.append(title, date, state); b.onclick = () => task(async () => { await select(room.id, true); await rooms(); }); fragment.append(b);
@@ -234,7 +250,7 @@
       $('presenceDot').classList.toggle('busy', lauraStatus === 'busy');
       $('status').textContent = !status.enabled ? 'Le chat ouvrira prochainement.'
         : admin ? { online: 'Vous êtes en ligne : le site l’annonce à vos clients.', busy: 'Vous êtes affichée « en consultation ».', offline: 'Vous êtes hors ligne.' }[lauraStatus]
-        : { online: 'Laura est en ligne', busy: 'Laura est en consultation. Préparez votre conversation : elle vous accueille dès qu’elle est libre.', offline: 'Laura est hors ligne pour le moment. Votre historique reste accessible.' }[lauraStatus];
+        : { online: 'Aura est en ligne', busy: 'Aura est en consultation. Préparez votre conversation : elle vous accueille dès qu’elle est libre.', offline: 'Aura est hors ligne pour le moment. Votre historique reste accessible.' }[lauraStatus];
       if (!status.enabled) { if (current) updateControls(); return; }
       if (!admin) { $('newRoom').hidden = !online; $('loginGate').hidden = true; }
       const id = selected, version = selectedVersion;
@@ -242,7 +258,7 @@
       if (data && version === selectedVersion && id === selected) render(data);
     } catch (e) {
       // Compte obligatoire : sans connexion, on invite à se connecter au lieu d’afficher une erreur.
-      if (e.login && !admin) { $('loginGate').hidden = false; $('newRoom').hidden = true; $('status').textContent = online ? 'Laura est disponible. Connectez-vous pour lui écrire.' : 'Connectez-vous pour retrouver vos conversations.'; return; }
+      if (e.login && !admin) { $('loginGate').hidden = false; $('newRoom').hidden = true; $('status').textContent = online ? 'Aura est disponible. Connectez-vous pour lui écrire.' : 'Connectez-vous pour retrouver vos conversations.'; return; }
       connected = false; $('presenceDot').classList.remove('online');
       $('status').textContent = 'Connexion interrompue · Nouvelle tentative automatique';
       if (current) updateControls();
@@ -261,14 +277,14 @@
     $('start').onclick = () => task(async () => { await api(base + '/' + selected + '/start', {}); await refresh(); $('message').focus(); }, $('start'));
   } else {
     $('showCredit').onclick = () => showCredit($('creditPanel').hidden);
-    $('newRoom').onsubmit = e => { e.preventDefault(); task(async () => { if (!online) throw new Error('Laura est actuellement indisponible.'); const room = await api(base, { name: $('name').value }); openRequested = true; await select(room.id); await rooms(); }, $('newRoom').querySelector('button')); };
+    $('newRoom').onsubmit = e => { e.preventDefault(); task(async () => { if (!online) throw new Error('Aura est actuellement indisponible.'); const room = await api(base, { name: $('name').value }); openRequested = true; await select(room.id); await rooms(); }, $('newRoom').querySelector('button')); };
     $('buy').onclick = () => task(async () => { storeDraft(); const result = await api(base + '/' + selected + '/checkout', { minutes: Number($('minutes').value) });
       // Stripe Checkout opens at the top level, including from the site’s chat window.
       if (embedded) parent.postMessage({ type: 'aura-chat-checkout', url: result.url }, location.origin); else location.assign(result.url);
     }, $('buy'));
   }
   const pause = ms => new Promise(r => setTimeout(r, ms));
-  const STEPS = ['Installez-vous confortablement…', 'Respirez profondément.', 'Pensez à ce que vous voulez savoir.', 'Laura se connecte à votre énergie.', 'C’est presque à vous…'];
+  const STEPS = ['Installez-vous confortablement…', 'Respirez profondément.', 'Pensez à ce que vous voulez savoir.', 'Aura se connecte à votre énergie.', 'C’est presque à vous…'];
   async function countdown() {
     const box = $('countdown');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -282,7 +298,7 @@
   async function go() {
     const box = $('countdown');
     box.hidden = false; box.classList.remove('tick'); box.classList.add('go');
-    $('countdownNum').textContent = '✦'; $('countdownText').textContent = 'C’est parti ! Vous pouvez écrire, Laura arrive.';
+    $('countdownNum').textContent = '✦'; $('countdownText').textContent = 'C’est parti ! Vous pouvez écrire, Aura arrive.';
     await pause(1600);
     box.hidden = true; box.classList.remove('go');
   }
@@ -308,6 +324,8 @@
       const room = selected;
       task(async () => {
         const data = await api(base + '/' + room + '/end', {});
+        if (data.gift_seconds) { const min = Math.round(data.gift_seconds / 60); $('endGift').textContent = '✦ Aura vous offre ' + min + ' minute' + (min > 1 ? 's' : '') + ' pour votre prochaine conversation ✦'; $('endGift').hidden = false; celebrateGift(data.gift_seconds); }
+        else $('endGift').hidden = true;
         if (data.ended_pending) endedRoom = room;
         $('endConfirm').hidden = true;
         if (room === selected) render(data);

@@ -1,11 +1,11 @@
 /* ═══════════════════════════════════════════════════════
    IA du chat — lit les conversations actives en temps réel
-   et répond dans le style de Laura.
+   et répond dans le style d’Aura.
 
    AI_MODE     off (défaut)
-               draft : l'IA propose des brouillons, Laura envoie
-               auto  : l'IA répond quand la console de Laura est fermée ;
-                       quand Laura est sur sa console, l'IA propose des brouillons
+               draft : l'IA propose des brouillons, Aura envoie
+               auto  : l'IA répond quand la console d’Aura est fermée ;
+                       quand Aura est sur sa console, l'IA propose des brouillons
    AI_PROVIDER mock (défaut, réponses de test) | openai | grok
    AI_MODEL    optionnel (défaut : gpt-4.1-mini / grok-3-mini)
    OPENAI_API_KEY ou XAI_API_KEY selon le fournisseur.
@@ -32,14 +32,14 @@ export function aiConfig() {
   return { mode, provider };
 }
 
-/** Présence de Laura : statut choisi (available) et console ouverte (battement de moins de 30 s). */
+/** Présence d’Aura : statut choisi (available) et console ouverte (battement de moins de 30 s). */
 export async function presence(db: SupabaseClient): Promise<{ available: boolean; onConsole: boolean }> {
   const { data } = await db.from('chat_presence').select('available,heartbeat').eq('id', true).single();
   const available = !!data?.available;
   return { available, onConsole: available && Date.now() - Date.parse(data?.heartbeat ?? '') < 30000 };
 }
 
-/** L'IA tient le chat quand le mode auto est actif, que Laura n'est pas hors ligne et que sa console est fermée. */
+/** L'IA tient le chat quand le mode auto est actif, qu’Aura n'est pas hors ligne et que sa console est fermée. */
 export async function aiCovering(db: SupabaseClient): Promise<boolean> {
   if (aiConfig().mode !== 'auto') return false;
   const p = await presence(db);
@@ -74,10 +74,30 @@ export async function generateSafe(history: Msg[], clientName: string, profile?:
 /** Message envoyé si l'IA ne répond pas : l'échange est mis en pause pour ne pas décompter l'attente. */
 export const AI_TROUBLE_MESSAGE = "Oups, petit souci de connexion de mon côté 🙏\n\nJe mets notre échange en pause pour que votre temps ne soit pas décompté. Cliquez sur « Reprendre » dans quelques instants ❤️";
 
+/** Message spécial « cadeau » dans la conversation (affiché comme une pastille, ignoré par l'IA). */
+export const GIFT_RE = /^\[\[cadeau:(\d+)\]\]$/;
+/**
+ * Offre des secondes au client, une seule fois par clé (la clé unique en base empêche tout doublon).
+ * Avec roomId, ajoute la pastille « Aura vous offre X minutes » dans la conversation.
+ */
+export async function giftSeconds(db: SupabaseClient, userId: string, seconds: number, key: string, roomId?: string): Promise<boolean> {
+  const ins = await db.from('transactions').insert({ user_id: userId, kind: 'adjustment', seconds_delta: seconds, stripe_session_id: key });
+  if (ins.error) return false; // déjà offert
+  const { data: u } = await db.from('users').select('balance_seconds').eq('id', userId).single();
+  await db.from('users').update({ balance_seconds: (u?.balance_seconds ?? 0) + seconds, updated_at: new Date().toISOString() }).eq('id', userId);
+  if (roomId) await db.from('chat_messages').insert({ room_id: roomId, sender: 'laura', body: `[[cadeau:${seconds}]]`, request_id: requestIdFor(key) });
+  return true;
+}
+/** Habitué(e) : au moins 4 échanges (consultations répondues + chats de plus d'une minute). */
+export async function isRegular(db: SupabaseClient, room: Room): Promise<boolean> {
+  return !!room.user_id && (await clientProfile(db, room)).visits >= 4;
+}
+export const randomGiftSeconds = () => 60 * (1 + Math.floor(Math.random() * 4)); // 1 à 4 minutes
+
 /** Sans message du client pendant ce délai, un échange tenu par l'IA se met en pause. */
 export const IDLE_PAUSE_MS = Number(process.env.AI_IDLE_PAUSE_MS) || 3 * 60 * 1000;
 
-/** Conversations où l'IA est en train d'« écrire » (affiché côté client : « Laura écrit… »). */
+/** Conversations où l'IA est en train d'« écrire » (affiché côté client : « Aura écrit… »). */
 export const typingRooms = new Set<string>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 /**
@@ -122,18 +142,18 @@ export function humanize(parts: string[], rnd = Math.random): string[] {
   return out;
 }
 
-/** Comme Laura en chat : plusieurs messages courts plutôt qu'un pavé (séparés par une ligne vide, 5 au plus). */
+/** Comme Aura en chat : plusieurs messages courts plutôt qu'un pavé (séparés par une ligne vide, 5 au plus). */
 export function splitParts(body: string): string[] {
   const parts = body.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
   return parts.length > 5 ? [...parts.slice(0, 4), parts.slice(4).join(' ')] : parts.length ? parts : [body.trim()];
 }
 
-/** Envoie les messages un par un, avec « Laura écrit… » et un temps de frappe proportionnel à chacun. */
+/** Envoie les messages un par un, avec « Aura écrit… » et un temps de frappe proportionnel à chacun. */
 async function sendParts(db: SupabaseClient, roomId: string, parts: string[], seed: string, firstDelayMs: number): Promise<void> {
   try {
     for (let i = 0; i < parts.length; i++) {
       typingRooms.add(roomId);
-      // Après « je regarde, je reviens », Laura prend un vrai temps de lecture avant de répondre.
+      // Après « je regarde, je reviens », Aura prend un vrai temps de lecture avant de répondre.
       await sleep(i === 0 ? firstDelayMs : nextPartDelayMs(parts[i - 1]!, parts[i]!));
       const { error } = await db.rpc('chat_ai_send', { p_room: roomId, p_body: stripPeriods(parts[i]!), p_request: requestIdFor(`${seed}:${i}`) });
       if (error) { console.error('IA envoi:', error.message); break; }
@@ -145,8 +165,8 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() +
 const day = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
 /**
- * Mémoire du client : ses consultations par e-mail (question + réponse de Laura) et ses
- * conversations précédentes, pour rester cohérente avec ce que Laura lui a déjà dit.
+ * Mémoire du client : ses consultations par e-mail (question + réponse d’Aura) et ses
+ * conversations précédentes, pour rester cohérente avec ce qu’Aura lui a déjà dit.
  */
 const EMPTY_PROFILE: Profile = { memory: '', visits: 0, hoursSinceLast: null, lastTopic: '' };
 export async function clientProfile(db: SupabaseClient, room: Room): Promise<Profile> {
@@ -185,13 +205,13 @@ export async function clientMemory(db: SupabaseClient, room: Room): Promise<stri
   const { data: cons } = await db.from('consultations').select('service,message,response,created_at,answered_at')
     .eq('user_id', room.user_id).not('response', 'is', null).order('created_at', { ascending: false }).limit(6);
   for (const c of (cons ?? []).reverse()) {
-    parts.push(`[${c.service}, ${day(c.answered_at || c.created_at)}]\nQuestion : ${clip(String(c.message ?? '').replace(/\s+/g, ' '), 500)}\nRéponse de Laura : ${clip(String(c.response).replace(/\s+/g, ' '), 900)}`);
+    parts.push(`[${c.service}, ${day(c.answered_at || c.created_at)}]\nQuestion : ${clip(String(c.message ?? '').replace(/\s+/g, ' '), 500)}\nRéponse d’Aura : ${clip(String(c.response).replace(/\s+/g, ' '), 900)}`);
   }
   const { data: rooms } = await db.from('chat_rooms').select('id').eq('user_id', room.user_id).neq('id', room.id).order('created_at', { ascending: false }).limit(5);
   const ids = (rooms ?? []).map((r) => r.id);
   if (ids.length) {
     const { data: msgs } = await db.from('chat_messages').select('sender,body,created_at').in('room_id', ids).order('created_at', { ascending: false }).limit(60);
-    const lines = (msgs ?? []).reverse().map((m) => `${m.sender === 'client' ? 'Client' : 'Laura'} (${day(m.created_at)}) : ${clip(String(m.body).replace(/\s+/g, ' '), 300)}`);
+    const lines = (msgs ?? []).reverse().map((m) => `${m.sender === 'client' ? 'Client' : 'Aura'} (${day(m.created_at)}) : ${clip(String(m.body).replace(/\s+/g, ' '), 300)}`);
     if (lines.length) parts.push('[Chats précédents]\n' + lines.join('\n'));
   }
   return clip(parts.join('\n\n'), 9000);
@@ -227,7 +247,8 @@ async function callModel(messages: Array<{ role: string; content: string }>, max
 }
 
 /** Génère une réponse (le plus ancien d'abord). Sans message du client en dernier : message d'accueil. */
-export async function generateReply(history: Msg[], clientName: string, profile: Profile = EMPTY_PROFILE): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
+export async function generateReply(fullHistory: Msg[], clientName: string, profile: Profile = EMPTY_PROFILE): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
+  const history = fullHistory.filter((m) => !GIFT_RE.test(m.body));
   const last = history[history.length - 1];
   const greeting = !last || last.sender !== 'client';
   const firstName = clientName.split(' ')[0] ?? '';
@@ -296,7 +317,7 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
     if (r.state !== 'active') {
       const now = new Date().toISOString();
       const up = await db.from('chat_rooms').update({ state: 'active', settled_at: now, admin_seen: now, segment_seconds: 0 }).eq('id', room.id).neq('state', 'active');
-      if (up.error) throw new Error(/chat_one_active|duplicate/i.test(up.error.message) ? 'Laura est déjà en conversation' : up.error.message);
+      if (up.error) throw new Error(/chat_one_active|duplicate/i.test(up.error.message) ? 'Aura est déjà en conversation' : up.error.message);
     }
   }
   // Message d'accueil en arrière-plan : le client voit l'échange démarrer sans attendre la génération.
@@ -327,6 +348,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
   onDistress?: (room: { id: string; name: string }, message: string) => Promise<void>;
 } = {}) {
   const inFlight = new Set<string>();
+  const midChecked = new Set<string>(); // conversations déjà examinées pour le cadeau du milieu
   const sending = new Set<string>(); // conversations dont la réponse en plusieurs messages est en cours d'envoi
   let running = false;
 
@@ -342,7 +364,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       return;
     }
     if (last.sender !== 'client' || inFlight.has(last.id) || sending.has(room.id)) return;
-    // Message tout juste reçu : « Laura écrit… » s'affiche déjà, la réponse part une fois la rafale terminée.
+    // Message tout juste reçu : « Aura écrit… » s'affiche déjà, la réponse part une fois la rafale terminée.
     if (Date.now() - Date.parse(last.created_at) < 4000) { if (mode === 'auto') typingRooms.add(room.id); return; }
 
     if (mode === 'draft') {
@@ -362,7 +384,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         sending.add(room.id);
         try { await sendParts(db, room.id, parts, 'ai-reply:' + last.id, firstDelay); } finally { sending.delete(room.id); }
       }
-      // Détresse : l'IA se retire de cette conversation, Laura reprend.
+      // Détresse : l'IA se retire de cette conversation, Aura reprend.
       if (reply.distress) {
         await db.from('chat_rooms').update({ ai_paused: true }).eq('id', room.id);
         await hooks.onDistress?.(room, last.body).catch((e) => console.error('Alerte détresse:', e.message));
@@ -389,10 +411,15 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     try {
       const p = await presence(db);
       const effective: AiMode = mode === 'auto' && p.onConsole ? 'draft' : mode;
-      const { data } = await db.from('chat_rooms').select('id,name,user_id').eq('state', 'active').eq('ai_paused', false);
-      const rooms = (data ?? []) as Room[];
+      const { data } = await db.from('chat_rooms').select('id,name,user_id,segment_seconds').eq('state', 'active').eq('ai_paused', false);
+      const rooms = (data ?? []) as Array<Room & { segment_seconds?: number }>;
+      for (const room of rooms) {
+        if (!room.user_id || midChecked.has(room.id) || (room.segment_seconds ?? 0) < 300) continue;
+        midChecked.add(room.id);
+        void (async () => { if (await isRegular(db, room)) await giftSeconds(db, room.user_id!, randomGiftSeconds(), 'cadeau-milieu:' + room.id, room.id); })().catch((e) => console.error('Cadeau:', e.message));
+      }
       if (effective === 'auto') {
-        // Présence « côté Laura » tenue par l'IA : sans elle, l'échange se mettrait en pause au bout de 30 s.
+        // Présence « côté Aura » tenue par l'IA : sans elle, l'échange se mettrait en pause au bout de 30 s.
         for (const room of rooms) {
           await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'heartbeat', p_body: null, p_request: null });
         }

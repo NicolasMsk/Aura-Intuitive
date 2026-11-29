@@ -133,7 +133,7 @@ app.use('/api/account', account.router);
 
 const liveChat = installChat(supabase, stripe, APP_URL, account);
 startAiWorker(supabase, {
-  // Détresse détectée dans le chat : l'IA se retire et Laura est prévenue immédiatement.
+  // Détresse détectée dans le chat : l'IA se retire et Aura est prévenue immédiatement.
   onDistress: async (room, message) => {
     await resend.emails.send({
       from: EMAIL_FROM,
@@ -705,7 +705,7 @@ app.post('/api/admin/respond', requireAdmin, async (req: Request, res: Response)
       to: c.email!,
       subject: isEN
         ? `🔮 Your Aura Intuitive guidance — ${serviceEN}`
-        : 'Laura vous a répondu ✦',
+        : 'Aura vous a répondu ✦',
       // FR : notification seule, la réponse se lit dans l'espace client (compte obligatoire).
       html: isEN
         ? buildResponseEmailEN(c, response)
@@ -1074,7 +1074,7 @@ function buildCampaignEmail(opts: {
 
     <div style="background:linear-gradient(135deg,#7b2d3f,#5c1a2e);padding:32px 24px;text-align:center;">
       <h1 style="color:#d4a76a;margin:0;font-size:24px;letter-spacing:2px;">✦ Aura Intuitive ✦</h1>
-      <p style="color:rgba(255,255,255,0.7);margin:8px 0 0;font-size:14px;">Un mot personnel de Laura</p>
+      <p style="color:rgba(255,255,255,0.7);margin:8px 0 0;font-size:14px;">Un mot personnel d’Aura</p>
     </div>
 
     <div style="padding:32px 24px;">
@@ -1191,7 +1191,7 @@ function buildConfirmationEmailOuiNon(name: string): string {
 
       <p style="color:rgba(232,213,196,0.5);font-size:13px;margin:0;text-align:center;">
         Avec lumière et bienveillance,<br>
-        <strong style="color:#d4a76a;">Laura — Aura Intuitive</strong>
+        <strong style="color:#d4a76a;">Aura — Aura Intuitive</strong>
       </p>
     </div>
 
@@ -1237,7 +1237,7 @@ function buildConfirmationEmailOuiNonEN(name: string): string {
 
       <p style="color:rgba(232,213,196,0.5);font-size:13px;margin:0;text-align:center;">
         With light and kindness,<br>
-        <strong style="color:#d4a76a;">Laura — Aura Intuitive</strong>
+        <strong style="color:#d4a76a;">Aura — Aura Intuitive</strong>
       </p>
     </div>
 
@@ -1294,7 +1294,7 @@ function buildConfirmationEmailRessenti(name: string): string {
 
       <p style="color:rgba(232,213,196,0.5);font-size:13px;margin:0;text-align:center;">
         Avec lumière et bienveillance,<br>
-        <strong style="color:#d4a76a;">Laura — Aura Intuitive</strong>
+        <strong style="color:#d4a76a;">Aura — Aura Intuitive</strong>
       </p>
     </div>
 
@@ -1348,7 +1348,7 @@ function buildConfirmationEmailRessentiEN(name: string): string {
 
       <p style="color:rgba(232,213,196,0.5);font-size:13px;margin:0;text-align:center;">
         With light and kindness,<br>
-        <strong style="color:#d4a76a;">Laura — Aura Intuitive</strong>
+        <strong style="color:#d4a76a;">Aura — Aura Intuitive</strong>
       </p>
     </div>
 
@@ -1396,7 +1396,7 @@ function buildResponseEmail(consultation: Consultation, response: string): strin
       <p style="color:rgba(232,213,196,0.5);font-size:13px;margin:0;text-align:center;">
         Merci de votre confiance. ✨<br>
         Avec lumière et bienveillance,<br>
-        <strong style="color:#d4a76a;">Laura — Aura Intuitive</strong>
+        <strong style="color:#d4a76a;">Aura — Aura Intuitive</strong>
       </p>
     </div>
 
@@ -1443,7 +1443,7 @@ function buildResponseEmailEN(consultation: Consultation, response: string): str
       <p style="color:rgba(232,213,196,0.5);font-size:13px;margin:0;text-align:center;">
         Thank you for your trust. ✨<br>
         With light and kindness,<br>
-        <strong style="color:#d4a76a;">Laura — Aura Intuitive</strong>
+        <strong style="color:#d4a76a;">Aura — Aura Intuitive</strong>
       </p>
     </div>
 

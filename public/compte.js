@@ -76,22 +76,22 @@
 
     if (toWrite) {
       el.innerHTML = `<p class="letter-kicker">Il manque une étape</p><h2>Votre question vous attend</h2>
-        <p class="letter-body">Votre ${esc(toWrite.service)} est réglée. Écrivez votre question : Laura vous répondra par e-mail, et sa réponse sera gardée ici.</p>
+        <p class="letter-body">Votre ${esc(toWrite.service)} est réglée. Écrivez votre question : Aura vous répondra par e-mail, et sa réponse sera gardée ici.</p>
         <div class="letter-actions"><a class="btn btn-gold" href="${esc(toWrite.form_url)}">Écrire ma question</a></div>`;
     } else if (waiting) {
-      el.innerHTML = `<p class="letter-kicker">Envoyée le ${longDate(waiting.submitted_at || waiting.created_at)}</p><h2>Laura prépare votre réponse</h2>
+      el.innerHTML = `<p class="letter-kicker">Envoyée le ${longDate(waiting.submitted_at || waiting.created_at)}</p><h2>Aura prépare votre réponse</h2>
         ${waiting.message ? `<blockquote>${esc(waiting.message)}</blockquote>` : ''}
         <p class="letter-body">Vous la recevrez par e-mail. Elle apparaîtra aussi ici, dans votre journal.</p>
         ${d.user.balance_seconds > 0 ? '<div class="letter-actions"><a class="btn btn-quiet" href="/chat">En attendant, lui écrire en direct</a></div>' : ''}`;
     } else if (answered) {
       el.innerHTML = `<p class="letter-kicker">Sa dernière guidance, le ${longDate(answered.answered_at || answered.created_at)}</p><h2>${esc(answered.service)}</h2>
-        <blockquote id="letterQuote" class="${state.letterOpen ? 'open' : ''}">${esc(answered.response)}</blockquote><p class="sign">Laura</p>
+        <blockquote id="letterQuote" class="${state.letterOpen ? 'open' : ''}">${esc(answered.response)}</blockquote><p class="sign">Aura</p>
         <div class="letter-actions">
           ${again ? `<button class="btn btn-gold" type="button" data-package="${esc(again.id)}">Poser une nouvelle question</button><span class="price-note">${againPrice}</span>` : ''}
           <button class="link" type="button" id="toggleLetter">${state.letterOpen ? 'Réduire' : 'Lire en entier'}</button>
         </div>`;
     } else if (d.user.balance_seconds > 0) {
-      el.innerHTML = `<p class="letter-kicker">Votre temps est disponible</p><h2>Il vous reste ${duration(d.user.balance_seconds)} avec Laura</h2>
+      el.innerHTML = `<p class="letter-kicker">Votre temps est disponible</p><h2>Il vous reste ${duration(d.user.balance_seconds)} avec Aura</h2>
         <p class="letter-body">Ouvrez le chat quand vous le souhaitez. Le compteur ne tourne que pendant l’échange.</p>
         <div class="letter-actions"><a class="btn btn-gold" href="/chat">Ouvrir le chat</a></div>`;
     } else {
@@ -107,9 +107,12 @@
     const p = state.data.packages;
     const minutePacks = p.filter((x) => x.kind === 'minutes');
     const best = Math.max(...minutePacks.map((x) => x.minutes));
-    $('#minuteOffers').innerHTML = minutePacks.map((x) => `
-      <li class="${x.minutes === best ? 'best' : ''}"><button type="button" data-package="${esc(x.id)}">${x.minutes === best ? '<span class="tile-flag">Le plus avantageux</span>' : ''}
-        <span class="tile-min">${x.minutes}<small> min</small></span><span class="price">${euros(x.price_cents)}</span><span class="desc">${perMinute(x)} la minute</span></button></li>`).join('');
+    const welcome = !!state.data.welcome_offer;
+    $('#minuteOffers').innerHTML = minutePacks.map((x) => {
+      const w = welcome && x.id === 'minutes_5';
+      return `<li class="${x.minutes === best ? 'best' : ''}${w ? ' welcome' : ''}"><button type="button" data-package="${esc(x.id)}">${w ? '<span class="tile-flag tile-flag--welcome">Bienvenue : +3 min</span>' : x.minutes === best ? '<span class="tile-flag">Le plus avantageux</span>' : ''}
+        <span class="tile-min">${w ? '8' : x.minutes}<small> min</small></span><span class="price">${euros(x.price_cents)}</span><span class="desc">${w ? '5 min + 3 offertes · 0,50 € la minute' : perMinute(x) + ' la minute'}</span></button></li>`;
+    }).join('');
     const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
     $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {
       const featured = x.id === 'oneshot_ressenti_fidelite';
@@ -137,7 +140,7 @@
           ${c.message ? `<div class="quote plain">${esc(c.message)}</div>` : ''}${c.response ? `<div class="quote">${esc(c.response)}</div>` : ''}</details>` : ''}` })),
       ...d.chat_sessions.map((s) => ({ type: 'chat', id: 'chat-' + s.id, at: s.created_at, html: `
         <time datetime="${esc(s.created_at)}">${shortDate(s.created_at)}</time>
-        <div><div class="what">Chat avec Laura</div><div class="detail">${s.state === 'active' ? 'En cours' : s.used_seconds ? 'Échange terminé' : 'Pas encore commencé'}</div></div>
+        <div><div class="what">Chat avec Aura</div><div class="detail">${s.state === 'active' ? 'En cours' : s.used_seconds ? 'Échange terminé' : 'Pas encore commencé'}</div></div>
         <div class="value minus">${duration(s.used_seconds)}</div>
         ${s.state === 'active' ? '<div class="act"><a href="/chat">Reprendre la conversation</a></div>' : ''}
 ` })),
@@ -151,7 +154,7 @@
     const empties = {
       all: 'Votre journal est vide pour l’instant. Chaque consultation, chat et paiement y sera noté.',
       consultation: 'Aucune consultation par e-mail pour l’instant.',
-      chat: 'Aucun chat pour l’instant. Ouvrez le chat pour écrire à Laura en direct.',
+      chat: 'Aucun chat pour l’instant. Ouvrez le chat pour écrire à Aura en direct.',
       payment: 'Aucun paiement pour l’instant.',
     };
     $('#entries').innerHTML = items.length
@@ -212,9 +215,9 @@
     const i = intent(), ctx = $('#authContext');
     const pk = i.offre && state.data.packages.find((p) => p.id === i.offre);
     let text = '';
-    if (i.reponse || i.reclamer) text = 'Laura vous a répondu. Connectez-vous, ou créez votre espace avec l’adresse qui a reçu l’e-mail, pour lire sa réponse.';
+    if (i.reponse || i.reclamer) text = 'Aura vous a répondu. Connectez-vous, ou créez votre espace avec l’adresse qui a reçu l’e-mail, pour lire sa réponse.';
     else if (pk) text = `Pour ${pk.kind === 'minutes' ? `ajouter ${pk.minutes} minutes de chat (${euros(pk.price_cents)})` : `commander la ${pk.name} (${euros(pk.price_cents)})`}, connectez-vous ou créez votre espace. Le paiement s’ouvrira juste après.`;
-    else if (i.suite === 'chat') text = 'Le chat avec Laura se fait depuis votre espace. Connectez-vous ou créez-le en 30 secondes.';
+    else if (i.suite === 'chat') text = 'Le chat avec Aura se fait depuis votre espace. Connectez-vous ou créez-le en 30 secondes.';
     if (text) { ctx.textContent = text; ctx.hidden = false; }
     if (i.reclamer) {
       const r = await api('/claim-email?token=' + encodeURIComponent(i.reclamer)).catch(() => null);
@@ -258,7 +261,7 @@
     try {
       const { messages } = await api('/chats/' + encodeURIComponent(det.dataset.chat));
       box.innerHTML = messages.length
-        ? messages.map((m) => `<div class="line ${m.sender === 'laura' ? 'laura' : 'client'}"><span class="who">${m.sender === 'laura' ? 'Laura' : 'Vous'} <time>${new Date(m.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</time></span>${esc(m.body)}</div>`).join('')
+        ? messages.map((m) => `<div class="line ${m.sender === 'laura' ? 'laura' : 'client'}"><span class="who">${m.sender === 'laura' ? 'Aura' : 'Vous'} <time>${new Date(m.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</time></span>${esc(m.body)}</div>`).join('')
         : '<p class="detail">Aucun message dans cette conversation.</p>';
     } catch (err) { box.innerHTML = `<p class="detail">${esc(err.message)}</p>`; delete det.dataset.loaded; }
   }, true);

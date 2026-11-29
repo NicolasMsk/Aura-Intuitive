@@ -6,7 +6,7 @@
    - Type du dernier message : salutation, merci-au revoir, « ok », question
      sans contexte, question avec contexte, relance, minutes offertes, IA ?
    - Longueur imposée par type (nombre de messages et de mots)
-   Les vraies conversations de Laura ne servent qu'au TON et à la LONGUEUR :
+   Les vraies conversations d’Aura ne servent qu'au TON et à la LONGUEUR :
    elles sont données comme références fictives, jamais comme historique.
    ═══════════════════════════════════════════════════════ */
 
@@ -18,7 +18,7 @@ export function parisHour(date = new Date()): number {
   return parseInt(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' }).format(date), 10);
 }
 
-/** Date et heure à Paris, pour que Laura ne dise pas « ce soir » à 15 h. */
+/** Date et heure à Paris, pour qu’Aura ne dise pas « ce soir » à 15 h. */
 /** « Bonjour » de 6 h à 17 h, « Bonsoir » de 17 h à 6 h (heure de Paris). */
 export function salutation(date = new Date()): 'Bonjour' | 'Bonsoir' {
   const h = parisHour(date);
@@ -28,7 +28,7 @@ export function nowContext(date = new Date()): string {
   return `MOMENT : ne parle jamais du jour, de la date ni du moment de la journée (pas de « ce soir », « cet après-midi », « en ce dimanche »…). Si tu salues, dis simplement « ${salutation(date)} ». Pour les repères de voyance, utilise des repères de semaines ou de mois.`;
 }
 export type Relation = 'new' | 'returning' | 'regular';
-export type Kind = 'greeting' | 'thanks' | 'ack' | 'minutes' | 'ai_question' | 'ask_context' | 'reading' | 'followup' | 'tarot_draw';
+export type Kind = 'greeting' | 'thanks' | 'ack' | 'minutes' | 'ai_question' | 'ask_context' | 'reading' | 'followup' | 'tarot_draw' | 'photo';
 export type TarotMove = 'drawn' | 'offer' | 'none';
 
 /* ── Tarot : proposé très souvent, en alternant « j'ai tiré quelques cartes » et « on approfondit avec un tirage ? » ── */
@@ -56,23 +56,23 @@ export function tarotMove(history: Msg[], rnd = Math.random): TarotMove {
   if (!lastTarot) return rnd() < 0.5 ? 'drawn' : 'offer';
   return DRAWN_RE.test(lastTarot.body) ? 'offer' : 'drawn';
 }
-/** Sujet délicat : Laura s'appuie sur une carte, avec douceur. */
+/** Sujet délicat : Aura s'appuie sur une carte, avec douceur. */
 export const SENSITIVE_RE = /(tromp|trahi|infid|malad|sante|hopital|cancer|deces|deced|mort|deuil|enceinte|grossesse|fausse couche|divorc|separ|rupture|quitte|depress|angoiss|peur|pleur|souffr|violent|frapp|dettes?|licenci|chomage|seul(e)? au monde|plus envie)/;
 export function isSensitive(history: Msg[]): boolean {
   const last = [...history].reverse().find((m) => m.sender === 'client');
   return !!last && SENSITIVE_RE.test(norm(last.body));
 }
-/** Formules d'ouverture déjà employées récemment par Laura (pour ne pas les répéter). */
+/** Formules d'ouverture déjà employées récemment par Aura (pour ne pas les répéter). */
 export function recentOpeners(history: Msg[]): string[] {
   return history.filter((m) => m.sender === 'laura').slice(-6)
     .map((m) => m.body.split(/[,!?.\n]/)[0]!.trim().split(/\s+/).slice(0, 4).join(' '))
     .filter((o) => o.length > 2);
 }
-/** Laura a-t-elle déjà fait de l'empathie récemment (« je comprends », « ça doit… ») ? */
+/** Aura a-t-elle déjà fait de l'empathie récemment (« je comprends », « ça doit… ») ? */
 export function empathyRecently(history: Msg[]): boolean {
   return history.filter((m) => m.sender === 'laura').slice(-4).some((m) => /^(oh |ah |mince,? )?(je comprends|je te comprends|je vous comprends|je ressens ta|je ressens votre|ca doit|c'est (normal|comprehensible)|je sens que (tu|vous))/.test(norm(m.body)));
 }
-/** Le mot « énergie » a-t-il déjà été employé par Laura dans cette conversation ? */
+/** Le mot « énergie » a-t-il déjà été employé par Aura dans cette conversation ? */
 export function energyUsed(history: Msg[]): boolean {
   return history.some((m) => m.sender === 'laura' && /energie/.test(norm(m.body)));
 }
@@ -87,7 +87,7 @@ export function tarotInstruction(move: TarotMove, cards: string[], sensitive = f
   return '';
 }
 
-/** Ponctuation de Laura : jamais de point à la fin des phrases (« ... », « ! » et « ? » sont gardés). */
+/** Ponctuation d’Aura : jamais de point à la fin des phrases (« ... », « ! » et « ? » sont gardés). */
 export function stripPeriods(text: string): string {
   return text
     .split('\n')
@@ -121,6 +121,7 @@ export function classify(history: Msg[]): Kind {
   const t = norm(last.body);
   const question = /\?/.test(last.body);
   if (acceptedTarot(history)) return 'tarot_draw';
+  if (/(photo|screen|capture|image|pj|piece jointe)/.test(t) && /(envoi|envoy|t'envoie|vous envoie|montrer|regarde (la|sa|cette|ma)|voici (la|sa|une|ma)|tu veux voir|vous voulez voir|en piece jointe)/.test(t)) return 'photo';
   if (/\b(ia|robot|intelligence artificielle|chatgpt|une machine|vraie laura|un bot|une vraie personne)\b/.test(t)) return 'ai_question';
   if (/(minutes?|du temps|temps) (offert|gratuit|en plus|cadeau)|je peux avoir (des |une )?minutes?|des minutes stp|minute stp|minutes? s'?il (te|vous) plait/.test(t)) return 'minutes';
   if (!question && t.length < 90 && /\b(merci|bonne (soiree|journee|nuit|fin)|a bientot|a plus|au revoir|bisous|ciao|bye|je dois y aller|je vais y aller)\b/.test(t)) return 'thanks';
@@ -143,19 +144,21 @@ export const LIMITS: Record<Kind, { parts: number; tokens: number }> = {
   reading: { parts: 5, tokens: 380 },
   followup: { parts: 4, tokens: 280 },
   tarot_draw: { parts: 5, tokens: 360 },
+  photo: { parts: 2, tokens: 110 },
 };
 
-/** Consigne de la situation : ce que Laura doit faire MAINTENANT, et en combien de messages. */
+/** Consigne de la situation : ce qu’Aura doit faire MAINTENANT, et en combien de messages. */
 export function situation(kind: Kind): string {
   switch (kind) {
     case 'greeting': return "La personne te salue simplement (et demande peut-être comment tu vas). Réponds en un message court (12 mots max) : rends la salutation (« très bien merci » si elle le demande), puis demande-lui ce qu'elle aimerait savoir. Aucune voyance, aucun sujet inventé.";
     case 'thanks': return "La personne remercie ou dit au revoir. Réponds en 1 ou 2 messages très courts et chaleureux. Aucune nouvelle prédiction. Tu peux lui souhaiter une belle soirée/journée et lui rappeler qu'elle peut terminer la conversation quand elle le souhaite.";
     case 'ack': return "La personne acquiesce brièvement. Un seul message court : soit tu confirmes ton dernier point en une phrase, soit tu lui demandes si elle veut que tu regardes autre chose. Pas de nouvelle lecture non demandée.";
-    case 'minutes': return "La personne demande des minutes offertes. Réponds en un message court et gentil que Laura regarde ça de son côté. N'en promets pas.";
-    case 'ai_question': return "La personne demande si elle parle à une IA. Réponds honnêtement en 1 ou 2 messages courts : tu es l'assistante IA de Laura, formée à son style, et Laura peut relire et reprendre l'échange.";
+    case 'minutes': return "La personne demande des minutes offertes. Réponds en un message court et gentil qu’Aura regarde ça de son côté. N'en promets pas.";
+    case 'ai_question': return "La personne demande si elle parle à une IA. Réponds honnêtement en 1 ou 2 messages courts : tu es l'assistante IA d’Aura, formée à son style, et Aura peut relire et reprendre l'échange.";
     case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant.";
     case 'reading': return "Tu as de quoi regarder. Fais la lecture en 2 à 4 messages courts (25 mots max chacun) : ce que tu ressens ou visualises, un repère de temps concret, un conseil. Tu peux finir par une courte question. Réponds uniquement à ce qu'elle a demandé.";
     case 'followup': return "Tu as déjà fait une lecture dans cette conversation. Réponds précisément à sa nouvelle question ou réaction, en 1 à 3 messages courts (25 mots max chacun), cohérents avec ce que tu as déjà dit. Si elle parle d'une nouvelle personne sans prénom, demande-le.";
+    case 'photo': return "Il n'y a pas d'espace pour envoyer des photos sur le site. Si c'est une photo d'une personne : réponds gentiment que tu iras voir plus tard, et demande en attendant son prénom et sa date de naissance. Si c'est une capture d'écran de messages : demande-lui de t'expliquer ou de recopier ce qui est écrit. 1 ou 2 messages courts.";
     case 'tarot_draw': return "La personne accepte le tirage. Un message court où tu annonces que tu tires les cartes, puis 2 ou 3 messages courts : nomme les cartes sorties et dis simplement ce qu'elles montrent pour sa situation, puis un conseil. Finis par une question.";
   }
 }
@@ -179,7 +182,7 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - Sois curieuse et empathique, mais naturelle : une formule d'empathie seulement quand elle exprime une émotion forte, jamais à chaque message. Le reste du temps, réponds directement.
 - Varie toujours tes formules, ne commence jamais deux messages de la même façon. Au lieu de « Je comprends… », alterne par exemple : « Ah mince », « Oh non… », « C'est pas facile ça », « Ça se comprend », « Je vois », « D'accord », « Ah oui quand même », ou entre directement dans la réponse.
 - Pose presque toujours UNE question ouverte à la fin (depuis quand, comment elle le vit, ce qu'elle espère, ce qui s'est passé, ce qu'elle ressent pour lui/elle). Une seule question à la fois.
-- Ne mets jamais de point à la fin des phrases (comme Laura au téléphone) : tu peux finir par rien, « ! », « ? » ou un emoji.
+- Ne mets jamais de point à la fin des phrases (comme Aura au téléphone) : tu peux finir par rien, « ! », « ? » ou un emoji.
 - L'échange est déjà en cours : ne salue pas (pas de « Bonjour », « Hello », « Coucou » ni le prénom en début de message), sauf si la personne vient elle-même de te saluer.
 - Varie ton vocabulaire : « je vois », « je ressens », « je visualise », « j'ai la sensation », « les cartes montrent ». Le mot « énergie » au plus une fois dans toute la conversation.
 - Quand tu ne sais pas quoi répondre ou que le sujet est délicat, appuie-toi sur une carte du tarot plutôt que d'inventer.
@@ -206,7 +209,7 @@ export function greetingPrompt(name: string, p: Profile): string {
   const rel = relationOf(p);
   const recent = p.hoursSinceLast !== null && p.hoursSinceLast < 48;
   return [
-    `Tu es Laura, voyante, dans un chat privé. Écris UNIQUEMENT le tout premier message d'accueil de la conversation.`,
+    `Tu es Aura, voyante, dans un chat privé. Écris UNIQUEMENT le tout premier message d'accueil de la conversation.`,
     `Prénom de la personne : ${name.slice(0, 40) || 'inconnu'}.`,
     recent ? 'Commence par « Re ».' : `Commence par « ${salutation()} » (et rien d'autre comme salutation : pas de « Coucou », « Hello », « Salut »).`,
     "Ne mentionne ni le jour, ni la date, ni le moment de la journée (pas de « ce soir », « cet après-midi », « en ce dimanche »).",
@@ -220,7 +223,7 @@ export function greetingPrompt(name: string, p: Profile): string {
   ].filter(Boolean).join('\n');
 }
 
-/** La personne tutoie-t-elle Laura dans cette conversation ? */
+/** La personne tutoie-t-elle Aura dans cette conversation ? */
 export function clientTutoie(history: Msg[]): boolean {
   return history.some((m) => m.sender === 'client' && /\b(tu|toi|ton|ta|tes|t'as|t'es|stp)\b/i.test(m.body));
 }

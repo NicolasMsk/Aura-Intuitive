@@ -60,7 +60,7 @@ async function run() {
     const f = await fixture({ admin });
     assert.equal(f.elements.message.disabled, true, 'No message before acceptance');
     assert.equal(f.elements.timer.textContent, '00:00');
-    assert.equal(f.elements.roomName.textContent, admin ? '<b>Camille</b>' : 'Laura');
+    assert.equal(f.elements.roomName.textContent, admin ? '<b>Camille</b>' : 'Aura');
     assert.equal(f.elements.error.hidden, true, 'Normal initialization has no error');
   }
   const disabled = await fixture({ enabled: false });
@@ -87,7 +87,7 @@ async function run() {
   const withAi = await fixture({ active: true, ai: true, aiLive: true });
   assert.equal(withAi.elements.aiNotice.hidden, false, 'Client is told when the AI covers the chat');
   const bubbles = withAi.elements.messages.children.filter(n => (n.className || '').startsWith('chat-bubble'));
-  assert.equal(bubbles[1].children[0].textContent, 'Laura', 'Client sees Laura as the author');
+  assert.equal(bubbles[1].children[0].textContent, 'Aura', 'Client sees Laura as the author');
   assert.equal(bubbles[0].children[0].textContent, 'Vous');
   const noAi = await fixture({ active: true });
   assert.equal(noAi.elements.aiNotice.hidden, true, 'No AI notice when AI is off');

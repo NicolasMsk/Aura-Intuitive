@@ -144,3 +144,17 @@
 .ready-card{background:radial-gradient(circle at 50% 45%,#2a1c25,#1d1219 70%)}
 .end-actions .end-account{flex-basis:100%;text-align:center;margin-top:2px}
 .conversation:has(#endPanel:not([hidden])) .message-area{display:none}
+
+/* Minutes offertes : pastille dans la conversation et animation « +X » */
+.chat-gift{align-self:center;width:fit-content;margin:14px auto;padding:8px 16px;border-radius:999px;font-size:.85rem;font-weight:600;color:#1f3b29;background:linear-gradient(135deg,#bff0cf,#7fd19b);box-shadow:0 6px 20px #7fd19b44;text-align:center}
+.gift-toast{position:absolute;top:96px;left:50%;z-index:30;display:flex;align-items:center;gap:12px;padding:12px 22px 12px 14px;border-radius:999px;transform:translateX(-50%);background:linear-gradient(135deg,#fff3dd,#e2bc87);color:#2c1721;box-shadow:0 18px 50px #0009,0 0 40px #e2bc8766;pointer-events:none;white-space:nowrap}
+.gift-plus{display:grid;place-items:center;min-width:52px;height:52px;padding:0 8px;border-radius:999px;background:#2c1721;color:#ffe7bd;font:700 1.5rem/1 Georgia,serif}
+.gift-label{font-weight:700;font-size:.95rem}
+.gift-toast.show{animation:gift-in 4.2s cubic-bezier(.2,.8,.2,1) forwards}
+.gift-toast.show .gift-plus{animation:gift-pop .9s cubic-bezier(.3,1.6,.4,1)}
+@keyframes gift-in{0%{opacity:0;transform:translate(-50%,18px) scale(.8)}12%{opacity:1;transform:translate(-50%,0) scale(1.06)}20%{transform:translate(-50%,0) scale(1)}80%{opacity:1;transform:translate(-50%,0)}100%{opacity:0;transform:translate(-50%,-26px)}}
+@keyframes gift-pop{0%{transform:scale(.3) rotate(-12deg)}100%{transform:scale(1) rotate(0)}}
+#timer.gifted{color:#9fe0b5;text-shadow:0 0 18px #7fd19b;transition:color .3s}
+.end-gift{margin:2px 0 6px!important;padding:8px 14px;border-radius:12px;font-weight:600;color:#1f3b29!important;background:linear-gradient(135deg,#bff0cf,#7fd19b)}
+@media(prefers-reduced-motion:reduce){.gift-toast.show,.gift-toast.show .gift-plus{animation:none}}
+@media(max-width:760px){.gift-toast{top:70px;padding:10px 16px 10px 10px}.gift-plus{min-width:44px;height:44px;font-size:1.25rem}.gift-label{font-size:.85rem}}

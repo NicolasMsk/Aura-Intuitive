@@ -2549,3 +2549,9 @@ a {
 
 /* Menu mobile ouvert : le bouton flottant du chat ne le recouvre pas */
 body:has(.nav-links.open) .aura-launcher { display: none; }
+
+/* Offre de bienvenue sur le pack de 5 minutes */
+.chat-pack--welcome{border-color:rgba(127,209,155,.55);background:linear-gradient(135deg,rgba(127,209,155,.12),var(--glass))}
+.card-badge--welcome{background:linear-gradient(135deg,#a9e8bf,#6cc08b)!important;color:#0f2a19!important}
+.welcome-plus{display:inline-block;margin-left:.35rem;padding:.1rem .5rem;border-radius:999px;font-size:.8rem;color:#0f2a19;background:#9fe0b5}
+.chat-pack-welcome{font-size:.85rem;color:#a9e8bf;margin:-.6rem 0 1rem}

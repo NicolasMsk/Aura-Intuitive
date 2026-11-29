@@ -83,16 +83,16 @@ function emailLayout(title: string, body: string, cta?: { label: string; url: st
 </table></td></tr></table></body></html>`;
 }
 
-/** E-mail « Laura vous a répondu » : notification seule, la réponse se lit dans l'espace client. */
+/** E-mail « Aura vous a répondu » : notification seule, la réponse se lit dans l'espace client. */
 export function answerNoticeEmail(name: string, service: string, url: string): string {
-  return emailLayout('Laura vous a répondu ✦',
+  return emailLayout('Aura vous a répondu ✦',
     `<p>Bonjour ${esc(name || '')},</p>
-     <p>Laura a répondu à votre <strong>${esc(service)}</strong>. Sa guidance vous attend dans votre espace personnel, où elle restera disponible pour la relire quand vous le souhaitez.</p>
+     <p>Aura a répondu à votre <strong>${esc(service)}</strong>. Sa guidance vous attend dans votre espace personnel, où elle restera disponible pour la relire quand vous le souhaitez.</p>
      <p style="color:#8a7178;font-size:13px">Par discrétion, la réponse n'est pas recopiée dans cet e-mail. Si vous n'avez pas encore d'espace, vous pourrez le créer en quelques secondes avec cette adresse.</p>`,
     { label: 'Lire ma réponse', url });
 }
 
-/** Ajoute à l'e-mail de réponse de Laura un lien vers l'espace client. */
+/** Ajoute à l'e-mail de réponse d’Aura un lien vers l'espace client. */
 export function withAccountInvite(html: string, hasAccount: boolean, appUrl: string): string {
   const text = hasAccount
     ? `Cette guidance est aussi enregistrée dans <a href="${appUrl}/compte" style="color:#7b2d3f;font-weight:600">votre espace client</a>, avec l'historique de vos échanges. Une nouvelle question ? Votre prochaine Consultation Ressenti est à 5 €.`
@@ -153,7 +153,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   const publicUser = (u: AccountUser) => ({ id: u.id, email: u.email, name: u.name, balance_seconds: u.balance_seconds, marketing_opt_in: u.marketing_opt_in, created_at: u.created_at });
   const unsubscribeToken = (userId: string) => sign('unsubscribe.' + userId).slice(0, 32);
   const unsubscribeUrl = (userId: string) => `${appUrl}/api/account/unsubscribe?u=${userId}&t=${unsubscribeToken(userId)}`;
-  /** Un client « fidèle » a déjà reçu au moins une réponse de Laura. */
+  /** Un client « fidèle » a déjà reçu au moins une réponse d’Aura. */
   async function isReturning(userId: string): Promise<boolean> {
     const { count } = await db.from('consultations').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('status', 'answered');
     return (count ?? 0) > 0;
@@ -237,7 +237,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     setSession(res, user);
     await sendMail(user.email, 'Bienvenue sur Aura Intuitive ✦', emailLayout(`Bienvenue ${user.name}`,
       `<p>Votre compte client est créé. Vous pouvez désormais :</p>
-       <ul><li>acheter des minutes de chat avec Laura et suivre votre solde ;</li>
+       <ul><li>acheter des minutes de chat avec Aura et suivre votre solde ;</li>
        <li>commander une consultation par e-mail (Oui / Non ou Ressenti) ;</li>
        <li>retrouver l'historique de vos consultations et de vos paiements.</li></ul>`,
       { label: 'Accéder à mon espace', url: `${appUrl}/compte` }));
@@ -315,6 +315,8 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       consultations: (ok(consultations) ?? []).map((c: any) => ({ ...c, form_url: c.status === 'paid' ? `/form?session_id=${encodeURIComponent(c.stripe_session_id)}` : null, stripe_session_id: undefined })),
       transactions: ok(transactions),
       chat_sessions: ok(sessions),
+      // Offre de bienvenue disponible tant qu'aucun pack de minutes n'a été acheté.
+      welcome_offer: !(ok(transactions) ?? []).some((t: any) => t.kind === 'purchase' && String(t.package_id).startsWith('minutes')),
     });
   }));
 
@@ -346,7 +348,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     // Réponse identique dans tous les cas : on ne révèle pas si l'adresse a un historique.
     if (await unclaimedCount(user.email)) {
       await sendMail(user.email, 'Retrouvez vos consultations ✦', emailLayout('Vos consultations passées',
-        `<p>Bonjour ${esc(user.name)},</p><p>Confirmez que cette adresse est bien la vôtre : vos consultations passées avec Laura seront ajoutées à votre espace, avec ses réponses.</p>
+        `<p>Bonjour ${esc(user.name)},</p><p>Confirmez que cette adresse est bien la vôtre : vos consultations passées avec Aura seront ajoutées à votre espace, avec ses réponses.</p>
          <p style="color:#8a7178;font-size:13px">Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.</p>`,
         { label: 'Ajouter mes consultations', url: `${appUrl}/compte?reclamer=${claimToken(user.email, 7)}` }));
     }
@@ -380,7 +382,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       payment_method_types: ['card'],
       customer_email: user.email,
       client_reference_id: user.id,
-      line_items: [{ price_data: { currency: 'eur', unit_amount: pk.price_cents, product_data: { name: pk.kind === 'minutes' ? `${pk.name} de chat avec Laura` : pk.name } }, quantity: 1 }],
+      line_items: [{ price_data: { currency: 'eur', unit_amount: pk.price_cents, product_data: { name: pk.kind === 'minutes' ? `${pk.name} de chat avec Aura` : pk.name } }, quantity: 1 }],
       // `service` garde le nom de la prestation : le parcours /form existant s'en sert.
       metadata: { flow: 'account', user_id: user.id, package_id: pk.id, service: pk.kind === 'one_shot' ? pk.service : 'account_minutes', ...(opts.roomId ? { room_id: opts.roomId } : {}) },
       success_url: success,
@@ -400,6 +402,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   }));
 
   /* ── Crédit après paiement (webhook + retour de paiement) ── */
+  const WELCOME_PACKAGE = 'minutes_5', WELCOME_SECONDS = 180;
   async function fulfill(session: Stripe.Checkout.Session): Promise<{ inserted: boolean; kind?: string } | null> {
     if (session.metadata?.flow !== 'account' || session.payment_status !== 'paid') return null;
     const userId = session.metadata.user_id;
@@ -409,6 +412,19 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       p_session: session.id, p_user: userId, p_package: packageId, p_amount: session.amount_total,
       p_email: session.customer_details?.email ?? null,
     })) as { inserted: boolean; kind: string; balance_seconds?: number };
+    // Offre de bienvenue : premier achat de minutes = pack de 5 minutes → +3 minutes (une seule fois par compte).
+    let welcome = false;
+    if (result.inserted && packageId === WELCOME_PACKAGE) {
+      const { count } = await db.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('kind', 'purchase').like('package_id', 'minutes%');
+      if ((count ?? 0) === 1) {
+        const ins = await db.from('transactions').insert({ user_id: userId, kind: 'adjustment', seconds_delta: WELCOME_SECONDS, stripe_session_id: 'bienvenue:' + userId });
+        if (!ins.error) {
+          const { data: u } = await db.from('users').select('balance_seconds').eq('id', userId).single();
+          await db.from('users').update({ balance_seconds: (u?.balance_seconds ?? 0) + WELCOME_SECONDS, updated_at: new Date().toISOString() }).eq('id', userId);
+          welcome = true;
+        }
+      }
+    }
     if (result.inserted) {
       const [{ data: user }, { data: pk }] = await Promise.all([
         db.from('users').select('email,name,balance_seconds').eq('id', userId).single(),
@@ -421,9 +437,10 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
            <table role="presentation" style="width:100%;border-collapse:collapse;margin:12px 0">
              <tr><td style="padding:6px 0;color:#8a7178">Offre</td><td style="text-align:right">${esc(isMinutes ? `${pk.name} de chat` : pk.name)}</td></tr>
              <tr><td style="padding:6px 0;color:#8a7178">Montant</td><td style="text-align:right">${euros(session.amount_total!)}</td></tr>
+             ${welcome ? `<tr><td style="padding:6px 0;color:#8a7178">Offre de bienvenue</td><td style="text-align:right"><strong>+3 minutes offertes</strong></td></tr>` : ''}
              ${isMinutes ? `<tr><td style="padding:6px 0;color:#8a7178">Nouveau solde</td><td style="text-align:right"><strong>${formatDuration(user.balance_seconds)}</strong></td></tr>` : ''}
            </table>
-           <p>${isMinutes ? 'Vos minutes sont disponibles dès maintenant pour un chat avec Laura. Le temps est décompté à la seconde, uniquement pendant l\'échange.' : 'Si ce n\'est pas déjà fait, posez votre question via le formulaire : Laura vous répond par e-mail. La consultation apparaît dans votre espace client.'}</p>`,
+           <p>${isMinutes ? 'Vos minutes sont disponibles dès maintenant pour un chat avec Aura. Le temps est décompté à la seconde, uniquement pendant l\'échange.' : 'Si ce n\'est pas déjà fait, posez votre question via le formulaire : Aura vous répond par e-mail. La consultation apparaît dans votre espace client.'}</p>`,
           { label: isMinutes ? 'Voir mon solde' : 'Mon espace client', url: `${appUrl}/compte` }));
       }
     }
@@ -462,10 +479,10 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       const { data: user } = await db.from('users').select('id,email,name,marketing_opt_in').eq('id', c.user_id).single();
       if (!user?.marketing_opt_in) continue;
       await sendMail(user.email, 'Comment les choses ont-elles évolué ? ✦', emailLayout(`Bonjour ${user.name}`,
-        `<p>Il y a quelques jours, Laura vous a répondu pour votre ${esc(c.service)}. Si la situation a évolué ou si une nouvelle question vous occupe, elle est là.</p>
+        `<p>Il y a quelques jours, Aura vous a répondu pour votre ${esc(c.service)}. Si la situation a évolué ou si une nouvelle question vous occupe, elle est là.</p>
          <p>Pour vous remercier de votre fidélité, votre prochaine <strong>Consultation Ressenti est à 5 €</strong> au lieu de 10 €.</p>`,
         { label: 'Poser ma nouvelle question', url: `${appUrl}/compte` }).replace('Cet e-mail concerne votre compte client.',
-        `Vous recevez cet e-mail car vous avez accepté les nouvelles d'Aura Intuitive. <a href="${unsubscribeUrl(user.id)}" style="color:#8a7178">Se désinscrire</a>`));
+        `Vous recevez cet e-mail car vous avez accepté les nouvelles d’Aura Intuitive. <a href="${unsubscribeUrl(user.id)}" style="color:#8a7178">Se désinscrire</a>`));
     }
   }
   function startRetentionJobs(): void {

@@ -1,6 +1,6 @@
 # Aura Intuitive
 
-> Aura Intuitive est un service de voyance en ligne par email créé par Laura, voyante et médium intuitive. Consultations personnalisées dès 1€, sans abonnement, réponse sous 24h. Paiement unique sécurisé via Stripe. Basé en Île-de-France, France. Disponible en français et en anglais.
+> Aura Intuitive est un service de voyance en ligne par email créé par Aura, voyante et médium intuitive. Consultations personnalisées dès 1€, sans abonnement, réponse sous 24h. Paiement unique sécurisé via Stripe. Basé en Île-de-France, France. Disponible en français et en anglais.
 
 ## Consultations
 
@@ -10,7 +10,7 @@
 ## Pages principales
 
 - [Accueil](https://www.auraintuitive.fr/): Présentation des services, avis clients, FAQ.
-- [À propos](https://www.auraintuitive.fr/a-propos): Laura, son parcours de médium intuitive, sa méthode et sa vision d'une voyance honnête et accessible.
+- [À propos](https://www.auraintuitive.fr/a-propos): Aura, son parcours de médium intuitive, sa méthode et sa vision d'une voyance honnête et accessible.
 - [Blog](https://www.auraintuitive.fr/blog): 31 articles sur la voyance, la guidance spirituelle, les heures miroirs et les relations.
 - [Mentions légales](https://www.auraintuitive.fr/mentions-legales): Informations légales, RGPD et politique de confidentialité.
 
@@ -59,7 +59,7 @@
 Aura Intuitive is also available in English. Same pricing (payment in EUR via Stripe): Intuitive Reading €10, Yes/No Answer €1, both answered by email within 24h.
 
 - [English homepage](https://www.auraintuitive.fr/en/): Services, reviews and FAQ in English.
-- [About Laura](https://www.auraintuitive.fr/en/about): The intuitive psychic behind Aura Intuitive.
+- [About Aura](https://www.auraintuitive.fr/en/about): The intuitive psychic behind Aura Intuitive.
 - [English blog](https://www.auraintuitive.fr/en/blog): 31 articles on psychic readings, mirror hours, love and spiritual guidance.
 - [Mirror hours complete guide](https://www.auraintuitive.fr/en/blog/mirror-hours-complete-guide)
 - [11:11 mirror hour meaning](https://www.auraintuitive.fr/en/blog/mirror-hour-11-11-meaning)
