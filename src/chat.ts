@@ -81,7 +81,6 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  });
  const act=async(id:string,actor:string,action:string,body?:string,request?:string)=>{
   const room=check(await db.rpc('chat_action',{p_room:id,p_actor:actor,p_action:action,p_body:body??null,p_request:request??null}));
-  if(room?.ended&&room.user_id&&account)account.chatSessionEnded(room).catch(e=>console.error('Récap chat:',e.message));
   return room;
  };
  const snapshot=async(id:string,actor:string)=>{

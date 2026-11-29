@@ -237,7 +237,6 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
  */
 export function startAiWorker(db: SupabaseClient, hooks: {
   onDistress?: (room: { id: string; name: string }, message: string) => Promise<void>;
-  onEnded?: (room: any) => Promise<void>;
 } = {}) {
   const inFlight = new Set<string>();
   const sending = new Set<string>(); // conversations dont la réponse en plusieurs messages est en cours d'envoi
@@ -251,8 +250,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     const last = history[history.length - 1]!;
     // Le client ne répond plus depuis 3 minutes : l'échange se met en pause pour ne pas consommer son crédit.
     if (mode === 'auto' && last.sender !== 'client' && !sending.has(room.id) && !typingRooms.has(room.id) && Date.now() - Date.parse(last.created_at) > IDLE_PAUSE_MS) {
-      const { data: r } = await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
-      if (r?.ended && r.user_id) await hooks.onEnded?.(r).catch((e) => console.error('Récap chat:', e.message));
+      await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
       return;
     }
     if (last.sender !== 'client' || inFlight.has(last.id) || sending.has(room.id)) return;
@@ -287,8 +285,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       if (mode === 'auto') {
         const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: AI_TROUBLE_MESSAGE, p_request: requestIdFor('ai-trouble:' + last.id) });
         if (sent.error) console.error('IA secours:', sent.error.message);
-        const { data: r } = await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
-        if (r?.ended && r.user_id) await hooks.onEnded?.(r).catch((e) => console.error('Récap chat:', e.message));
+        await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
       }
     } finally {
       typingRooms.delete(room.id);
@@ -309,8 +306,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       if (effective === 'auto') {
         // Présence « côté Laura » tenue par l'IA : sans elle, l'échange se mettrait en pause au bout de 30 s.
         for (const room of rooms) {
-          const { data: r } = await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'heartbeat', p_body: null, p_request: null });
-          if (r?.ended && r.user_id) await hooks.onEnded?.(r).catch((e) => console.error('Récap chat:', e.message));
+          await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'heartbeat', p_body: null, p_request: null });
         }
       }
       for (const room of rooms) void handleRoom(room, effective);

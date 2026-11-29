@@ -448,23 +448,6 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     res.json({ paid: session.payment_status === 'paid' });
   }));
 
-  /* ── Récapitulatif de séance de chat ── */
-  async function chatSessionEnded(room: { id: string; user_id?: string | null; segment_seconds?: number; remaining_seconds?: number }): Promise<void> {
-    if (!room.user_id || !room.segment_seconds) return;
-    const { data: user } = await db.from('users').select('email,name,balance_seconds').eq('id', room.user_id).single();
-    if (!user) return;
-    const when = new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'long', timeStyle: 'short' });
-    await sendMail(user.email, 'Récapitulatif de votre consultation ✦', emailLayout('Récapitulatif de votre consultation',
-      `<p>Bonjour ${esc(user.name)}, merci pour cet échange avec Laura.</p>
-       <table role="presentation" style="width:100%;border-collapse:collapse;margin:12px 0">
-         <tr><td style="padding:6px 0;color:#8a7178">Date</td><td style="text-align:right">${esc(when)}</td></tr>
-         <tr><td style="padding:6px 0;color:#8a7178">Durée décomptée</td><td style="text-align:right">${formatDuration(room.segment_seconds)}</td></tr>
-         <tr><td style="padding:6px 0;color:#8a7178">Solde restant</td><td style="text-align:right"><strong>${formatDuration(user.balance_seconds)}</strong></td></tr>
-       </table>
-       <p>L'intégralité de l'échange reste consultable dans votre espace, rubrique « Votre journal ».</p>`,
-      { label: 'Revoir la conversation', url: `${appUrl}/compte?chat=${room.id}` }));
-  }
-
   /* ── Désinscription en un clic (lien dans chaque e-mail de relance) ── */
   router.get('/unsubscribe', wrap(async (req, res) => {
     const id = String(req.query.u ?? ''), t = String(req.query.t ?? '');
@@ -504,7 +487,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     res.status(500).json({ error: 'Une erreur est survenue. Réessayez dans un instant.' });
   });
 
-  return { router, currentUser, fulfill, createCheckout, chatSessionEnded, startRetentionJobs, claimToken };
+  return { router, currentUser, fulfill, createCheckout, startRetentionJobs, claimToken };
 }
 
 export type AccountModule = ReturnType<typeof installAccount>;
