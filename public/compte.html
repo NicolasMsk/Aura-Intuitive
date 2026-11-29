@@ -57,9 +57,9 @@
           <label>Votre prénom<input name="name" autocomplete="given-name" maxlength="80" required></label>
           <label>Adresse e-mail<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
           <label>Mot de passe<input name="password" type="password" autocomplete="new-password" minlength="8" required><span class="hint">Au moins 8 caractères.</span></label>
+          <label class="check"><input name="cgv" type="checkbox" value="1" required><span>J’accepte les <a href="/cgv" target="_blank" rel="noopener">conditions générales de vente</a> et les <a href="/mentions-legales" target="_blank" rel="noopener">mentions légales</a>.</span></label>
           <label class="check"><input name="marketing_opt_in" type="checkbox" value="1"><span>Recevoir des nouvelles de Laura et les offres fidélité par e-mail. Désinscription en un clic.</span></label>
           <button class="btn btn-wine" type="submit">Créer mon espace</button>
-          <p class="hint">En créant votre espace, vous acceptez nos <a href="/mentions-legales">mentions légales</a>.</p>
         </form>
 
         <form id="forgotForm" novalidate hidden>

@@ -610,6 +610,9 @@ app.get('/a-propos', (_req: Request, res: Response): void => {
 app.get('/mentions-legales', (_req: Request, res: Response): void => {
   res.sendFile(path.join(__dirname, '..', 'public', 'mentions-legales.html'));
 });
+app.get('/cgv', (_req: Request, res: Response): void => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'cgv.html'));
+});
 
 /* ── Blog pages ──────────────────────────────────────── */
 

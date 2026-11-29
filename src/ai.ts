@@ -14,7 +14,7 @@
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, type Profile } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, type Profile } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -86,14 +86,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)))
  */
 export function replyDelayMs(clientText: string, replyText: string, rnd = Math.random): number {
   // lecture (~45 ms/caractère) + réflexion (2 à 8 s) + frappe au téléphone (~140 ms/caractère)
-  return Math.min(60000, Math.max(6000, 4000 + clientText.length * 45 + 2000 + rnd() * 6000 + replyText.length * 140));
+  return Math.min(50000, Math.max(5000, 3200 + clientText.length * 36 + 1600 + rnd() * 4800 + replyText.length * 112));
 }
 /** Pause avant chaque message suivant : frappe, plus longue après « je regarde » ou pour un tirage de cartes. */
 export function nextPartDelayMs(previous: string, part: string, rnd = Math.random): number {
-  let ms = 1500 + part.length * 140 + rnd() * 2500;
-  if (/je (regarde|reviens)/i.test(previous)) ms += 8000 + rnd() * 6000;
-  if (/\b(cartes?|tirage|je tire|j'ai tir)/i.test(part)) ms += 5000 + rnd() * 4000;
-  return Math.min(35000, ms);
+  let ms = 1200 + part.length * 112 + rnd() * 2000;
+  if (/je (regarde|reviens)|je tire/i.test(previous)) ms += 6500 + rnd() * 5000;
+  if (/\b(cartes?|tirage|je tire|j'ai tir)/i.test(part)) ms += 4000 + rnd() * 3500;
+  return Math.min(30000, ms);
 }
 
 /** Petites fautes de frappe de temps en temps (lettres voisines, inversion, lettre oubliée), parfois corrigées ensuite. */
@@ -135,7 +135,7 @@ async function sendParts(db: SupabaseClient, roomId: string, parts: string[], se
       typingRooms.add(roomId);
       // Après « je regarde, je reviens », Laura prend un vrai temps de lecture avant de répondre.
       await sleep(i === 0 ? firstDelayMs : nextPartDelayMs(parts[i - 1]!, parts[i]!));
-      const { error } = await db.rpc('chat_ai_send', { p_room: roomId, p_body: parts[i], p_request: requestIdFor(`${seed}:${i}`) });
+      const { error } = await db.rpc('chat_ai_send', { p_room: roomId, p_body: stripPeriods(parts[i]!), p_request: requestIdFor(`${seed}:${i}`) });
       if (error) { console.error('IA envoi:', error.message); break; }
     }
   } finally { typingRooms.delete(roomId); }
@@ -163,6 +163,12 @@ export async function clientProfile(db: SupabaseClient, room: Room): Promise<Pro
     const { data: m } = await db.from('chat_messages').select('body,created_at').eq('room_id', chats[0].id).eq('sender', 'client').order('created_at', { ascending: false }).limit(1);
     lastAt = Date.parse(m?.[0]?.created_at ?? chats[0].created_at); lastTopic = String(m?.[0]?.body ?? '');
   }
+  let tutoie = (cons ?? []).some((c: any) => clientTutoie([{ id: '', sender: 'client', body: String(c.message ?? ''), created_at: '' }]));
+  const pastIds = (rooms ?? []).slice(0, 8).map((r: any) => r.id);
+  if (!tutoie && pastIds.length) {
+    const { data: pm } = await db.from('chat_messages').select('body').in('room_id', pastIds).eq('sender', 'client').order('created_at', { ascending: false }).limit(60);
+    tutoie = clientTutoie((pm ?? []).map((m: any) => ({ id: '', sender: 'client' as const, body: String(m.body), created_at: '' })));
+  }
   const c0 = cons?.[0];
   if (c0 && Date.parse(c0.answered_at || c0.created_at) > lastAt) { lastAt = Date.parse(c0.answered_at || c0.created_at); lastTopic = String(c0.message ?? ''); }
   return {
@@ -170,6 +176,7 @@ export async function clientProfile(db: SupabaseClient, room: Room): Promise<Pro
     visits: (cons?.length ?? 0) + chats.length,
     hoursSinceLast: lastAt ? (Date.now() - lastAt) / 3600000 : null,
     lastTopic: clip(lastTopic.replace(/\s+/g, ' '), 100),
+    tutoie,
   };
 }
 export async function clientMemory(db: SupabaseClient, room: Room): Promise<string> {
@@ -207,7 +214,9 @@ async function callModel(messages: Array<{ role: string; content: string }>, max
     const res = await fetch(cfg.url, {
       method: 'POST', signal: ctrl.signal,
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: process.env.AI_MODEL || cfg.model, messages, temperature, max_tokens: maxTokens }),
+      body: JSON.stringify(/^(gpt-5|o\d)/.test(process.env.AI_MODEL || cfg.model)
+        ? { model: process.env.AI_MODEL || cfg.model, messages, max_completion_tokens: maxTokens * 4 + 600, reasoning_effort: 'minimal' }
+        : { model: process.env.AI_MODEL || cfg.model, messages, temperature, max_tokens: maxTokens }),
     });
     if (!res.ok) throw new Error(`${provider} HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const json: any = await res.json();
@@ -244,11 +253,17 @@ export async function generateReply(history: Msg[], clientName: string, profile:
     LAURA_SYSTEM_PROMPT,
     RULES,
     relationRules(profile, clientTutoie(history)),
+    nowContext(),
     `Prénom indiqué par la personne : ${firstName.slice(0, 40)}.`,
     rel !== 'new' && profile.memory
       ? `HISTORIQUE (échanges PASSÉS, uniquement pour rester cohérente). Ne fais JAMAIS allusion de toi-même à l'historique : c'est toujours la personne qui amène le sujet ou la personne dont elle veut parler. Sers-t'en seulement quand elle en reparle elle-même (même prénom, même situation), pour ne pas contredire ce qui a été dit. Ne mélange jamais les personnes ni les dates.\n${profile.memory}`
       : '',
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind)}`,
+    kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3).join(', ')}.` : '',
+    kind === 'reading' || kind === 'followup'
+      ? (isSensitive(history) ? tarotInstruction('drawn', drawCards(1), true) : tarotInstruction(tarotMove(history), drawCards(2)))
+      : '',
+    energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
     `RÉFÉRENCES DE TON ET DE LONGUEUR (situations fictives, à ne jamais citer ni réutiliser)\n${TONE_REFERENCES}`,
   ].filter(Boolean).join('\n\n');
   const messages = [
@@ -256,7 +271,10 @@ export async function generateReply(history: Msg[], clientName: string, profile:
     ...history.slice(-40).map((m) => ({ role: m.sender === 'client' ? 'user' : 'assistant', content: m.body })),
   ];
   const raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
-  return { body: splitParts(raw).slice(0, LIMITS[kind].parts).join('\n\n'), provider, distress: false, kind };
+  // En cours d'échange, jamais de salutation en tête (« Hello Nicolas, … »), sauf réponse à une salutation.
+  let parts = splitParts(raw);
+  if (kind !== 'greeting' && history.some((m) => m.sender === 'laura')) parts = parts.map((p, i) => (i === 0 ? stripLeadingGreeting(p) : p)).filter(Boolean);
+  return { body: parts.slice(0, LIMITS[kind].parts).join('\n\n'), provider, distress: false, kind };
 }
 
 /**
@@ -284,7 +302,7 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
     const { data } = await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id', room.id)
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(60);
     const history = ((data ?? []) as Msg[]).reverse();
-    if (history[history.length - 1]?.sender === 'client') return; // la boucle répondra au dernier message
+    if (history.length) return; // reprise : pas de nouvel accueil (la personne reprend où elle en était)
     const startedAt = Date.now();
     typingRooms.add(room.id);
     try {
@@ -293,7 +311,7 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
       try { body = (await generateSafe(history, room.name, profile)).body; }
       catch { body = fallbackGreeting(room.name.split(' ')[0] ?? '', profile); }
       const parts = humanize(splitParts(body));
-      await sendParts(db, room.id, parts, `ai-greet:${room.id}:${history.length}`, Math.min(14000, 3000 + parts[0]!.length * 110) - (Date.now() - startedAt));
+      await sendParts(db, room.id, parts, `ai-greet:${room.id}:${history.length}`, Math.min(11000, 2400 + parts[0]!.length * 90) - (Date.now() - startedAt));
     } finally { typingRooms.delete(room.id); }
   })().catch((e) => console.error('IA accueil:', e.message));
 }

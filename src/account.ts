@@ -226,6 +226,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     if (!EMAIL_RE.test(email) || email.length > 254) { res.status(400).json({ error: 'Adresse e-mail invalide.' }); return; }
     if (!name || name.length > 80) { res.status(400).json({ error: 'Indiquez votre prénom (80 caractères maximum).' }); return; }
     if (password.length < 8 || password.length > 200) { res.status(400).json({ error: 'Le mot de passe doit contenir au moins 8 caractères.' }); return; }
+    if (req.body.cgv !== true) { res.status(400).json({ error: 'Cochez la case pour accepter les conditions générales de vente.' }); return; }
 
     const { data, error } = await db.from('users').insert({ email, name, password_hash: await hashPassword(password), marketing_opt_in: req.body.marketing_opt_in === true }).select(USER_COLS).single();
     if (error) {

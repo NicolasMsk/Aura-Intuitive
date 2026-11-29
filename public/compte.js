@@ -54,6 +54,7 @@
     try { await api('/login', v); await load(); await resumeIntent(); } catch (err) { authError(err.message); }
   }); });
   $('#registerForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
+    if (!v.cgv) { authError('Cochez la case pour accepter les conditions générales de vente.'); return; }
     try { await api('/register', v); await load(); flash('Votre espace est créé. Un e-mail de bienvenue vient de partir.'); await resumeIntent(); }
     catch (err) { authError(err.message); }
   }); });
@@ -257,7 +258,7 @@
     try {
       const { messages } = await api('/chats/' + encodeURIComponent(det.dataset.chat));
       box.innerHTML = messages.length
-        ? messages.map((m) => `<div class="line ${m.sender === 'laura' ? 'laura' : 'client'}"><span class="who">${m.sender === 'laura' ? (m.ai ? 'Laura · réponse IA' : 'Laura') : 'Vous'} <time>${new Date(m.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</time></span>${esc(m.body)}</div>`).join('')
+        ? messages.map((m) => `<div class="line ${m.sender === 'laura' ? 'laura' : 'client'}"><span class="who">${m.sender === 'laura' ? 'Laura' : 'Vous'} <time>${new Date(m.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</time></span>${esc(m.body)}</div>`).join('')
         : '<p class="detail">Aucun message dans cette conversation.</p>';
     } catch (err) { box.innerHTML = `<p class="detail">${esc(err.message)}</p>`; delete det.dataset.loaded; }
   }, true);
