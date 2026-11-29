@@ -17,10 +17,52 @@
 .typing-dots i:nth-child(2){animation-delay:.15s}.typing-dots i:nth-child(3){animation-delay:.3s}
 @keyframes typing-dot{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
 .chat-bubble.pending{opacity:.65}
-.chat-log{scroll-behavior:smooth}
+
 @media(max-width:760px){.typing{margin:0 16px 8px}}
 
 .gift{display:inline-flex;align-items:center;gap:6px}
 .gift select{width:auto;padding:9px 30px 9px 10px;min-height:40px;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%23e2bc87' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
 @media(max-width:760px){.session-actions{flex-wrap:wrap;justify-content:flex-end}}
 .chat-bubble.grouped{margin-top:-3px}.chat-bubble.grouped .chat-author{display:none}
+
+/* Défilement : « Laura écrit… » en surimpression (ne décale plus les messages), place réservée en bas */
+.typing{position:absolute;left:0;bottom:6px;pointer-events:none;z-index:1}
+.chat-log{padding-bottom:52px}
+/* Mobile : en haut ou en bas de la conversation, le geste continue sur la page au lieu de bloquer */
+@media(max-width:760px){.chat-log{overscroll-behavior:auto}}
+
+/* Fin de conversation, crédit faible */
+.end-button{color:#e7b8c4}
+.low-credit{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 26px 0;padding:10px 14px;border-radius:12px;background:#5a2a3a;border:1px solid #a0566e;font-size:.875rem}
+.low-credit .secondary-button{min-height:36px;padding:6px 12px}
+.end-panel{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;margin:8px 26px 16px;padding:22px 20px;border-radius:18px;background:radial-gradient(circle at 50% 0,#e2bc8714,transparent 70%),#2a1c25;border:1px solid #6d465a}
+.end-panel h3{font:1.2rem Georgia,serif;margin:4px 0 0}
+.end-panel p{color:var(--muted);font-size:.875rem;max-width:440px;margin:0}
+.end-symbol{color:var(--gold);font-size:1.4rem}
+.end-actions{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px 16px;margin-top:10px}
+.back-button{font-size:1.8rem;line-height:1;text-decoration:none;padding:0 10px 4px 0;color:var(--gold)}
+
+/* Mobile : conversation ouverte en plein écran, seuls les messages défilent, saisie toujours en bas */
+@media(max-width:760px){
+  body:not(.embedded).in-conversation .app-header,body:not(.embedded).in-conversation .app-intro,body:not(.embedded).in-conversation .app-footnote,body:not(.embedded).in-conversation .sidebar{display:none}
+  body:not(.embedded).in-conversation .chat-app{padding:0}
+  body:not(.embedded).in-conversation .chat-shell{border:0;border-radius:0;min-height:0;box-shadow:none}
+  body:not(.embedded).in-conversation .conversation{height:100dvh;min-height:0}
+  body:not(.embedded).in-conversation .message-area{flex:1;min-height:0}
+  body:not(.embedded).in-conversation .chat-log{flex:1;height:auto;min-height:0;overscroll-behavior:contain}
+  body:not(.embedded).in-conversation .conversation-footer{display:none}
+  body:not(.embedded).in-conversation .conversation-header{padding:10px 14px}
+  body:not(.embedded).in-conversation .credit-bar{padding:8px 14px}
+  body:not(.embedded).in-conversation .session-hint{padding:8px 14px 0;font-size:.75rem}
+  body:not(.embedded).in-conversation .ai-notice{margin:2px 14px 4px;font-size:.7rem}
+  .low-credit,.end-panel{margin-left:14px;margin-right:14px}
+  .session-actions{gap:10px}
+}
+@media(max-width:760px){
+  body:not(.embedded).in-conversation .credit-bar{flex-wrap:wrap;gap:6px 10px}
+  body:not(.embedded).in-conversation .credit-bar>div:first-child{flex-wrap:nowrap;align-items:baseline}
+  body:not(.embedded).in-conversation .credit-label,body:not(.embedded).in-conversation .rate-label{display:none}
+  body:not(.embedded).in-conversation #timer{font-size:1.25rem}
+  body:not(.embedded).in-conversation .session-actions{flex:1;justify-content:flex-end;gap:8px}
+  body:not(.embedded).in-conversation .session-actions .primary-button,body:not(.embedded).in-conversation .session-actions .secondary-button{min-height:36px;padding:6px 12px;font-size:.8125rem}
+}

@@ -50,6 +50,9 @@ const requestIdFor = (seed: string) => {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 };
 
+/** Sans message du client pendant ce délai, un échange tenu par l'IA se met en pause. */
+export const IDLE_PAUSE_MS = Number(process.env.AI_IDLE_PAUSE_MS) || 3 * 60 * 1000;
+
 /** Conversations où l'IA est en train d'« écrire » (affiché côté client : « Laura écrit… »). */
 export const typingRooms = new Set<string>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
@@ -211,6 +214,12 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     if (error || !data?.length) return;
     const history = (data as Msg[]).reverse();
     const last = history[history.length - 1]!;
+    // Le client ne répond plus depuis 3 minutes : l'échange se met en pause pour ne pas consommer son crédit.
+    if (mode === 'auto' && last.sender !== 'client' && !sending.has(room.id) && !typingRooms.has(room.id) && Date.now() - Date.parse(last.created_at) > IDLE_PAUSE_MS) {
+      const { data: r } = await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
+      if (r?.ended && r.user_id) await hooks.onEnded?.(r).catch((e) => console.error('Récap chat:', e.message));
+      return;
+    }
     if (last.sender !== 'client' || inFlight.has(last.id) || sending.has(room.id)) return;
     // Message tout juste reçu : « Laura écrit… » s'affiche déjà, la réponse part une fois la rafale terminée.
     if (Date.now() - Date.parse(last.created_at) < 4000) { if (mode === 'auto') typingRooms.add(room.id); return; }

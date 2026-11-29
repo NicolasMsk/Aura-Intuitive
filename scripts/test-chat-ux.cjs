@@ -19,7 +19,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
   for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
   const body = new Element(); body.dataset.chatAdmin = String(admin);
   const documentHandlers = {}, windowHandlers = {}, calls = [], parentMessages = [];
-  const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', remaining_seconds: active ? 300 : credit, created_at: '2026-11-27T10:00:00Z' };
+  const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', remaining_seconds: active ? (credit || 300) : credit, segment_seconds: 0, created_at: '2026-11-27T10:00:00Z' };
   let history = ai ? [{ id: 'c1', sender: 'client', body: 'Il va revenir ?', created_at: '2026-11-27T10:00:30Z' }, { id: 'l1', sender: 'laura', body: 'Coucou ma belle', created_at: '2026-11-27T10:00:40Z', ai: true }] : [], messageNumber = 0;
   const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })), ...(admin && ai ? { ai_mode: aiDraft ? 'draft' : 'auto', ai_draft: aiDraft } : {}) });
   const context = {
@@ -118,6 +118,26 @@ async function run() {
   assert.ok(covered.calls.some(c => c.url.endsWith('/begin') && c.options?.method === 'POST'), 'Begin calls the server');
   const waitingLaura = await fixture({ aiLive: false, credit: 600 });
   assert.equal(waitingLaura.elements.begin.hidden, true, 'No start button when Laura is on her console');
+  // Terminer : premier clic = confirmation, second clic = fin, puis résumé.
+  const ending = await fixture({ active: true, ai: true });
+  ending.elements.end.onclick();
+  assert.equal(ending.calls.filter(c => c.url.endsWith('/stop')).length, 0, 'First click only asks for confirmation');
+  assert.match(ending.elements.end.textContent, /Confirmer/);
+  ending.elements.end.onclick(); await ending.flush();
+  assert.equal(ending.calls.filter(c => c.url.endsWith('/stop')).length, 1, 'Second click ends the conversation');
+  assert.equal(ending.elements.endPanel.hidden, false, 'End summary is shown');
+  assert.equal(ending.elements.send.hidden, true, 'Composer is hidden after the end');
+  assert.match(ending.elements.endSummary.textContent, /Temps restant/);
+  // Crédit faible : alerte sous une minute.
+  const low = await fixture({ active: true, credit: 45 });
+  assert.equal(low.elements.lowCredit.hidden, false, 'Low credit warning under one minute');
+  const plenty = await fixture({ active: true, credit: 600 });
+  assert.equal(plenty.elements.lowCredit.hidden, true);
+  // Crédit épuisé : message clair et offre de recharge ouverte.
+  const empty = await fixture({ ai: true, credit: 0 });
+  assert.match(empty.elements.sessionHint.textContent, /écoulé/);
+  assert.equal(empty.elements.creditPanel.hidden, false, 'Top-up offer opens when time is up');
+  console.log('Conversation end & credit: 4 scenarios passed (confirm, summary, low credit, time up).');
   console.log('AI takeover: 2 scenarios passed (client starts when AI covers, waits for Laura otherwise).');
   console.log('Laura status: 3 scenarios passed (client sees busy, console keeps saved status, admin sets busy).');
   console.log('Account gate: 2 scenarios passed (logged out, logged in).');
