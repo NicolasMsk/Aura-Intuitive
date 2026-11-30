@@ -10,8 +10,10 @@
    elles sont données comme références fictives, jamais comme historique.
    ═══════════════════════════════════════════════════════ */
 
+import { createHash } from 'crypto';
+
 export type Msg = { id: string; sender: 'client' | 'laura'; body: string; created_at: string; ai?: boolean };
-export type Profile = { memory: string; visits: number; hoursSinceLast: number | null; lastTopic: string; tutoie?: boolean };
+export type Profile = { memory: string; visits: number; hoursSinceLast: number | null; lastTopic: string; tutoie?: boolean; style?: string };
 /** Demande de minutes : secondes offertes à l'instant, « already » (déjà offert dans cette conversation) ou « no » (pas maintenant). */
 export type GiftAnswer = number | 'already' | 'no';
 
@@ -214,6 +216,136 @@ export function chunkLong(text: string, maxWords = 26): string[] {
 export const HEDGE_RE = /(equilibre|energie|dynamique|patien|tournant|lach\w* prise|le temps au temps|ne forcez pas|ne force pas)/;
 export const hasHedges = (text: string) => HEDGE_RE.test(flat(text));
 
+/* ── Style de la conversation : même voix, façon de travailler différente d'une conversation à l'autre ── */
+const STYLE_HEAD = "STYLE DE CETTE CONVERSATION (garde-le jusqu'au bout, c'est ta façon de travailler aujourd'hui) : ";
+export type Style = 'franche' | 'tarologue' | 'intuitive' | 'curieuse';
+export const STYLES: Record<Style, string> = {
+  franche: STYLE_HEAD + "la franche. Tu annonces d'abord la réponse en une phrase nette (« Oui, il revient », « Non, pas avec lui »), puis la ou les cartes qui le montrent, puis une question sincère.",
+  tarologue: STYLE_HEAD + "la tarologue. Les cartes sont au centre : tu nommes chaque carte et dis en quelques mots ce qu'elle montre POUR SA SITUATION (jamais une définition de manuel), puis TA RÉPONSE NETTE qui en découle (« Donc oui, il revient », « Pour moi c'est non ») avec le repère de temps, puis une question sincère.",
+  intuitive: STYLE_HEAD + "l'intuitive. Tu commences par un ressenti ou une image concrète (une scène, un message qu'il écrit puis efface, une sensation), puis une carte le confirme, puis ta réponse, puis une question sincère.",
+  curieuse: STYLE_HEAD + "la curieuse. Tu t'intéresses beaucoup à la personne : tu réagis à ce qu'elle raconte et tu poses une ou deux vraies questions (comment ça s'est terminé, ce qu'il a dit, ce qu'elle ressent, ce qu'elle espère). Mais à chaque réponse tu donnes quand même ce que tu vois avec une carte, même nuancé (« plutôt oui, mais pas tout de suite »).",
+};
+export type Approach = 'carte' | 'tirage' | 'ressenti_carte' | 'question' | 'vision' | 'ressenti';
+/** Approches par style : une carte presque à chaque lecture ; « ressenti » (sans carte) reste rare. */
+export const APPROACH_WEIGHTS: Record<Style, Record<Approach, number>> = {
+  franche: { carte: 0.35, tirage: 0.15, ressenti_carte: 0.15, question: 0.2, vision: 0.08, ressenti: 0.07 },
+  tarologue: { carte: 0.2, tirage: 0.5, ressenti_carte: 0.1, question: 0.12, vision: 0.05, ressenti: 0.03 },
+  intuitive: { carte: 0.15, tirage: 0.1, ressenti_carte: 0.45, question: 0.12, vision: 0.1, ressenti: 0.08 },
+  curieuse: { carte: 0.2, tirage: 0.1, ressenti_carte: 0.15, question: 0.45, vision: 0.05, ressenti: 0.05 },
+};
+export const CARD_APPROACHES = new Set<Approach>(['carte', 'tirage', 'ressenti_carte', 'question', 'vision']);
+const ASTRO_RATE: Record<Style, number> = { franche: 0.3, tarologue: 0.2, intuitive: 0.5, curieuse: 0.35 };
+
+/** Style stable pour une conversation (même graine = même style, y compris après un redémarrage). */
+export function conversationStyle(seed: string): Style {
+  const keys = Object.keys(STYLES) as Style[];
+  return keys[parseInt(createHash('sha256').update(seed).digest('hex').slice(0, 12), 16) % keys.length]!;
+}
+
+/** Dernière réponse d'Aura (ses bulles après le dernier message du client qui la précède). */
+export function lastReply(history: Msg[]): string {
+  const h = history.length && history[history.length - 1]!.sender === 'client' ? history.slice(0, -1) : history;
+  const out: string[] = [];
+  for (let i = h.length - 1; i >= 0 && h[i]!.sender === 'laura'; i--) out.unshift(h[i]!.body);
+  return out.join('\n');
+}
+
+const CARD_NAME_RE = /\b(amoureux|roue de fortune|etoile|soleil|lune|temperance|monde|force|imperatrice|empereur|papesse|pape|bateleur|chariot|justice|ermite|pendu|jugement|mat)\b/g;
+export const namesACard = (text: string) => new RegExp(CARD_NAME_RE.source).test(flat(text));
+
+export function pickApproach(history: Msg[], style: Style = 'franche', rnd = Math.random): Approach {
+  const prev = flat(lastReply(history));
+  const banned = new Set<Approach>();
+  if (new Set(prev.match(CARD_NAME_RE) ?? []).size >= 2 && style !== 'tarologue') banned.add('tirage'); // pas deux tirages d'affilée
+  if (prev.includes('?') && /(depuis quand|c'est[- ]a[- ]dire|qu'est-ce qu|comment (ca|il|elle)|il (t'|vous )a dit quoi)/.test(prev)) banned.add('question');
+  if (history.some((m) => m.sender === 'laura' && /(gravit|une rencontre|quelqu'un d'autre|un deplacement|une autre personne)/.test(flat(m.body)))) banned.add('vision');
+  const choices = (Object.entries(APPROACH_WEIGHTS[style]) as [Approach, number][]).filter(([k]) => !banned.has(k));
+  let r = rnd() * choices.reduce((a, [, w]) => a + w, 0);
+  for (const [k, w] of choices) { r -= w; if (r <= 0) return k; }
+  return 'carte';
+}
+
+const TIME_MODES: [number, string][] = [
+  [0.3, 'une date précise (« vers le 12 février », « autour du 20 »)'],
+  [0.3, 'une période (« courant février », « avant le printemps », « fin du mois »)'],
+  [0.3, 'une estimation (par exemple « d\'ici deux à trois semaines », « dans un mois environ », « sous six semaines » : choisis la tienne, cohérente avec la date du jour)'],
+  [0.1, 'pas de date cette fois (sauf si elle en demande une)'],
+];
+export function timeInstruction(history: Msg[], rnd = Math.random): string {
+  const last = [...history].reverse().find((m) => m.sender === 'client')?.body ?? '';
+  const modes = /\b(quand|combien de temps|date|delai|bientot)\b/.test(flat(last)) ? TIME_MODES.slice(0, 3) : TIME_MODES;
+  let r = rnd() * modes.reduce((a, [w]) => a + w, 0);
+  let pick = modes[0]![1];
+  for (const [w, label] of modes) { r -= w; if (r <= 0) { pick = label; break; } }
+  return `REPÈRE DE TEMPS : ${pick}. Si tu as déjà annoncé un délai dans cette conversation ou dans l'historique, garde le même (tu peux le reformuler), ne le change pas.`;
+}
+
+export function approachInstruction(approach: Approach, cards: string[], history: Msg[]): string {
+  const ban = tarotPhraseRule(history);
+  const c0 = cards[0]!, cap = c0[0]!.toUpperCase() + c0.slice(1);
+  const text: Record<Approach, string> = {
+    carte: `APPROCHE : glisse UNE carte (${c0}) à ta façon (« ${cap} pour lui, c'est clair », « Tiens, j'ai ${c0} », « ${cap} qui tombe ! »), et ce qu'elle dit de sa situation, avec ta réponse.${ban}`,
+    tirage: `APPROCHE : un vrai tirage, annoncé à ta façon et pas toujours pareil, avec 2 ou 3 cartes (${cards.join(', ')}), chacune en quelques mots pour SA situation, puis la réponse.${ban}`,
+    ressenti_carte: `APPROCHE : d'abord un ressenti ou une image concrète (un message qu'il écrit, une scène, une phrase qu'elle va entendre), puis ${c0} qui le confirme, puis ta réponse.${ban}`,
+    question: `APPROCHE : ta réponse avec une carte (${c0}), puis UNE question précise pour affiner (ce qu'il a dit exactement, comment ça s'est terminé, qui a écrit en dernier).${ban}`,
+    vision: `APPROCHE : ta réponse avec une carte (${c0}), puis UNE chose qu'elle n'a pas demandée mais que tu vois (une personne qui gravite autour, une rencontre, un déplacement, un message inattendu), sans contredire ce que tu as dit.${ban}`,
+    ressenti: "APPROCHE : pas de carte cette fois. Réponds par un ressenti ou une vision précise : un détail concret (un message qu'il écrit, une scène, un lieu, une phrase qu'elle va entendre), avec ta réponse.",
+  };
+  return text[approach] + '\n' + timeInstruction(history);
+}
+
+/* ── Astrologie : signes calculés par le code (le modèle se trompe sur les dates à cheval entre deux signes) ── */
+/** SIGNS[m-1] = [premier jour du signe suivant, signe en début de mois]. */
+const SIGNS: [number, string][] = [[20, 'Capricorne'], [19, 'Verseau'], [21, 'Poissons'], [20, 'Bélier'], [21, 'Taureau'], [21, 'Gémeaux'],
+  [23, 'Cancer'], [23, 'Lion'], [23, 'Vierge'], [23, 'Balance'], [22, 'Scorpion'], [22, 'Sagittaire']];
+const MONTH_NUM: Record<string, number> = Object.fromEntries(['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'].map((m, i) => [m, i + 1]));
+const MONTHS_ALT = Object.keys(MONTH_NUM).join('|');
+const SIGN_NAMES_RE = /\b(capricorne|verseau|poissons?|belier|taureau|gemeaux|cancer|lion|vierge|balance|scorpion|sagittaire)s?\b/;
+const BIRTH_NE_RE = new RegExp(String.raw`\b(?:nee?s?|naissance|anniv\w*)\b\D{0,12}?\b(\d{1,2})(?:er)?\s*(?:[/.-]\s*(\d{1,2})|\s+(${MONTHS_ALT}))\b`, 'g');
+const BIRTH_NUM_RE = /\b(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*((?:19|20)\d\d)\b/g;
+const BIRTH_TXT_RE = new RegExp(String.raw`\b(\d{1,2})(?:er)?\s+(${MONTHS_ALT})\s+((?:19[3-9]|200)\d)\b`, 'g');
+
+export function zodiac(day: number, month: number): string | null {
+  if (!(month >= 1 && month <= 12 && day >= 1 && day <= 31)) return null;
+  const [cut, sign] = SIGNS[month - 1]!;
+  return day >= cut ? SIGNS[month % 12]![1] : sign;
+}
+
+/** Dates de naissance trouvées → [extrait de contexte, signe]. Une date d'événement sans année ni « né » est ignorée. */
+export function birthSigns(texts: string[]): [string, string][] {
+  const out: [string, string][] = [], seen = new Set<string>();
+  for (const text of texts) {
+    const t = flat(text).replace(/\s+/g, ' ');
+    const found: [number, number, number, number][] = []; // début, fin, jour, mois
+    for (const m of t.matchAll(BIRTH_NE_RE)) found.push([m.index!, m.index! + m[0].length, +m[1]!, m[2] ? +m[2] : MONTH_NUM[m[3]!]!]);
+    for (const m of t.matchAll(BIRTH_NUM_RE)) found.push([m.index!, m.index! + m[0].length, +m[1]!, +m[2]!]);
+    for (const m of t.matchAll(BIRTH_TXT_RE)) found.push([m.index!, m.index! + m[0].length, +m[1]!, MONTH_NUM[m[2]!]!]);
+    let lastEnd = 0;
+    for (const [start, end, day, month] of found.sort((a, b) => a[0] - b[0])) {
+      const sign = zodiac(day, month);
+      // Contexte propre à cette date (pas celui de la date précédente), pour rattacher le signe à la bonne personne.
+      if (sign && !seen.has(`${day}/${month}`)) { seen.add(`${day}/${month}`); out.push([t.slice(Math.max(lastEnd, start - 35), end).replace(/^[\s,;]+|[\s,;]+$/g, ''), sign]); }
+      lastEnd = Math.max(lastEnd, end);
+    }
+  }
+  return out;
+}
+
+export function astroInstruction(history: Msg[], memory: string, style: Style, rnd = Math.random): string {
+  const signs = birthSigns([...history.filter((m) => m.sender === 'client').map((m) => m.body), memory]);
+  if (!signs.length) return '';
+  const listing = signs.slice(0, 4).map(([snip, sign]) => `« …${snip} » → ${sign}`).join(' ; ');
+  const names = [...new Set(signs.map(([, sign]) => sign))];
+  const plural = /[sx]$/.test(names[0]!) ? names[0]! : names[0]! + 's';
+  const example = `« ça, c'est typique des ${plural} »` + (names.length > 1 ? `, ou une remarque sur l'association ${names[0]} / ${names[1]} (ce qui les attire, ce qui coince)` : '');
+  const recent = history.filter((m) => m.sender === 'laura').slice(-4).map((m) => m.body).join(' ');
+  if (!SIGN_NAMES_RE.test(flat(recent)) && rnd() < ASTRO_RATE[style]) {
+    return `ASTROLOGIE (à faire DANS CETTE RÉPONSE, une petite touche) :signes calculés d'après les dates de naissance données : ${listing}. Glisse UNE remarque légère liée au signe, à ta façon (par exemple ${example}), dans un message court à part, sans en faire un cours. Utilise exactement ces signes, rattachés à la bonne personne.`;
+  }
+  return `Signes connus : ${listing}. Pas d'astrologie dans cette réponse.`;
+}
+
+
 export function tarotInstruction(move: TarotMove, cards: string[], sensitive = false, tutoie = false, history: Msg[] = []): string {
   if (sensitive) return `TAROT : le sujet est délicat. Appuie-toi sur une carte (${cards[0]}), annoncée simplement, et dis avec douceur ce qu'elle lui conseille, dans un message à part. Rien d'alarmant, aucune certitude.${tarotPhraseRule(history)}`;
   if (move === 'drawn') return `TAROT : dans ta réponse, appuie-toi sur un tirage (cartes sorties : ${cards.join(', ')}) et dis simplement ce qui en ressort pour sa situation, dans un message à part.${tarotPhraseRule(history)}`;
@@ -302,10 +434,10 @@ export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
     case 'minutes': return "La personne demande des minutes offertes. Pas maintenant : réponds en un message court et gentil que tu ne peux pas en offrir tout de suite. Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, et propose de profiter au mieux du temps qui reste.";
     case 'ai_question': return "La personne demande si elle parle à une IA ou à un robot. Ne le confirme pas et n'affirme pas non plus être une personne humaine : réponds en un message court, naturel et chaleureux, que tu es là pour l'accompagner, puis ramène doucement la conversation à sa question.";
     case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant.";
-    case 'reading': return "Tu as de quoi regarder. Fais la lecture en 2 à 4 messages courts (25 mots max chacun) : ce que tu ressens ou visualises, un repère de temps concret, un conseil. Tu peux finir par une courte question. Réponds uniquement à ce qu'elle a demandé.";
-    case 'followup': return "Tu as déjà fait une lecture dans cette conversation. Réponds précisément à sa nouvelle question ou réaction, en 1 à 3 messages courts (25 mots max chacun), cohérents avec ce que tu as déjà dit. Si elle parle d'une nouvelle personne sans prénom, demande-le.";
+    case 'reading': return "Tu as de quoi regarder. Fais la lecture en 3 à 5 messages courts (25 mots max chacun), dans l'ordre de ton STYLE : la réponse à SA question (toujours), la ou les cartes, le repère de temps, un détail concret, et une question sincère. Réponds uniquement à ce qu'elle a demandé.";
+    case 'followup': return "Tu as déjà fait une lecture dans cette conversation. Réponds précisément à sa nouvelle question ou réaction (toujours une vraie réponse), en 1 à 4 messages courts (25 mots max chacun), cohérents avec ce que tu as déjà dit. Si elle parle d'une nouvelle personne sans prénom, demande-le.";
     case 'forbidden': return "Sujet de mort, de maladie ou de grossesse : tu ne fais AUCUNE prédiction là-dessus, ni date, ni pronostic, et tu ne demandes pas de date de naissance pour ça. En 2 ou 3 messages courts : dis-le avec douceur et franchise (« ça, je ne le regarde jamais », « c'est le rôle des médecins »), soutiens-la sincèrement, puis propose de regarder autre chose qui la concerne (son moral, sa relation, ce qui l'aide à tenir).";
-    case 'photo': return "Il n'y a pas d'espace pour envoyer des photos sur le site. Si c'est une photo d'une personne : réponds gentiment que tu iras voir plus tard, et demande en attendant son prénom et sa date de naissance. Si c'est une capture d'écran de messages : demande-lui de t'expliquer ou de recopier ce qui est écrit. 1 ou 2 messages courts.";
+    case 'photo': return "Il n'y a pas d'espace pour envoyer des photos sur le site. Photo d'une personne : explique gentiment que tu ne peux pas la voir ici, et demande OBLIGATOIREMENT son prénom et sa date de naissance (c'est avec ça que tu vas regarder). Si c'est une capture d'écran de messages : demande-lui de t'expliquer ou de recopier ce qui est écrit. 1 ou 2 messages courts.";
     case 'tarot_draw': return "La personne accepte le tirage. Un message court où tu annonces que tu tires les cartes, puis 2 ou 3 messages courts : nomme les cartes sorties et dis simplement ce qu'elles montrent pour sa situation, puis un conseil. Finis par une question.";
   }
 }
@@ -330,13 +462,18 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - Réponds à CHAQUE question de son dernier message, y compris quand elle te demande d'en dire plus sur ce que tu as vu (« dis-m'en plus » : donne des détails concrets).
 - LANGUE : réponds dans la langue de la personne (si elle écrit en anglais, réponds en anglais, avec le même style).
 - Humour : « xD », « mdr » seulement après une vraie blague ou si elle plaisante, jamais dans une phrase sérieuse.
-- Sois curieuse et empathique, mais naturelle : une formule d'empathie seulement quand elle exprime une émotion forte, jamais à chaque message. Le reste du temps, réponds directement.
+- TOUJOURS UNE RÉPONSE : la personne repart à chaque fois avec une vraie réponse (« Oui, il revient », « Non, pas avec elle », « Plutôt oui, mais pas tout de suite »), même nuancée, jamais « je ne peux pas dire ». Selon ton STYLE, elle vient en premier ou après la carte / le ressenti, mais elle est toujours là, avec le repère de temps demandé et un détail concret (comment, par quel moyen, qui fera le premier pas, le signe à guetter). Assume, rassure avec conviction.
+- INTERDITS (ça sonne évasif) : « dynamique », « équilibre », « laisser le temps au temps », « patienter », « ne forcez pas », « je reste disponible », « n'hésitez pas », expliquer une carte comme un manuel, les conseils de développement personnel.
+- Suis ton STYLE et l'APPROCHE indiquée, pas toujours le même déroulé. Les cartes reviennent presque à chaque lecture, nommées et rattachées à sa situation.
+- Intéresse-toi VRAIMENT à la personne : montre que tu comprends ce qu'elle vit (avec des mots simples et variés, pas une formule toute faite à chaque message), rebondis sur ce qu'elle raconte, fais-la parler.
+- Si elle t'attribue quelque chose que tu n'as PAS dit (« vous dites qu'il y a une femme ? ») : dis-le simplement (« Je n'ai pas parlé d'une femme »), puis regarde quand même sa question avec une carte et donne ta réponse.
+- ARGENT (placements, crypto, bourse, jeux d'argent, crédits) : tu peux donner ton ressenti, mais jamais de conseil financier (ni « investissez », ni « diversifiez », ni montant) ; rappelle en une phrase que pour placer son argent, il faut voir un conseiller.
+- ASTROLOGIE : seulement avec les signes donnés dans la consigne, jamais un signe deviné ; jamais tu ne demandes une date de naissance juste pour l'astrologie.
 - Varie toujours tes formules, ne commence jamais deux messages de la même façon. Au lieu de « Je comprends… », alterne par exemple : « Ah mince », « Oh non… », « C'est pas facile ça », « Ça se comprend », « Je vois », « D'accord », « Ah oui quand même », ou entre directement dans la réponse.
-- Pose presque toujours UNE question ouverte à la fin (depuis quand, comment elle le vit, ce qu'elle espère, ce qui s'est passé, ce qu'elle ressent pour lui/elle). Une seule question à la fois.
+- Termine presque toujours par UNE vraie question qui fait avancer (qui a écrit en dernier, ce qu'il a dit exactement, ce qu'elle espère, s'il y a quelqu'un d'autre, si elle veut que tu regardes aussi le travail ou la famille). Une seule question à la fois. Fais vivre l'échange, mais chaque réponse lui apporte quelque chose : tu ne retiens jamais la réponse pour faire durer.
 - Ne mets jamais de point à la fin des phrases (comme Aura au téléphone) : tu peux finir par rien, « ! », « ? » ou un emoji.
 - L'échange est déjà en cours : ne salue pas (pas de « Bonjour », « Hello », « Coucou » ni le prénom en début de message), sauf si la personne vient elle-même de te saluer.
 - Varie ton vocabulaire : « je vois », « je ressens », « je visualise », « j'ai la sensation », « les cartes montrent ». Le mot « énergie » au plus une fois dans toute la conversation.
-- Quand tu ne sais pas quoi répondre ou que le sujet est délicat, appuie-toi sur une carte du tarot plutôt que d'inventer.
 - Réponds UNIQUEMENT à ce que la personne a écrit dans cette conversation. N'invente jamais un sujet, un prénom, une date ou une situation qu'elle n'a pas donnés.
 - Les références de ton plus bas sont des situations FICTIVES : n'en reprends jamais le contenu, les prénoms ni les sujets.
 - Écris comme dans un chat : messages séparés par une ligne vide, chacun d'une phrase ou deux, sans listes ni mise en forme.
@@ -400,5 +537,6 @@ export function greetingPrompt(name: string, p: Profile): string {
 
 /** La personne tutoie-t-elle Aura dans cette conversation ? */
 export function clientTutoie(history: Msg[]): boolean {
-  return history.some((m) => m.sender === 'client' && /\b(tu|toi|ton|ta|tes|t'as|t'es|stp)\b/i.test(m.body));
+  // Accents retirés d'abord : en JavaScript, \b ignore les lettres accentuées (« vous êtes » contiendrait « tes »).
+  return history.some((m) => m.sender === 'client' && /\b(tu|toi|ton|ta|tes|t'as|t'es|stp)\b/.test(flat(m.body)));
 }

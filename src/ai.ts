@@ -14,7 +14,7 @@
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -184,7 +184,8 @@ export function humanize(parts: string[], rnd = Math.random): string[] {
 /** Comme Aura en chat : plusieurs messages courts plutôt qu'un pavé (séparés par une ligne vide, 5 au plus). */
 export function splitParts(body: string): string[] {
   const parts = body.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
-  return parts.length > 5 ? [...parts.slice(0, 4), parts.slice(4).join(' ')] : parts.length ? parts : [body.trim()];
+  // Pas de fusion des bulles en trop (elle collait des phrases coupées) : la limite par situation est appliquée ensuite.
+  return parts.length ? parts.slice(0, 8) : [body.trim()];
 }
 
 /** Envoie les messages un par un, avec « Aura écrit… » et un temps de frappe proportionnel à chacun. */
@@ -314,9 +315,15 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
 
   const kind = classify(history);
   const rel = relationOf(profile);
+  // Style tiré une fois par conversation (graine : premier message du client), approche tirée à chaque réponse.
+  const firstClient = history.find((m) => m.sender === 'client');
+  const style = (profile.style as Style) || conversationStyle(`${firstClient?.id ?? ''}|${firstClient?.body ?? ''}`);
+  const sensitive = isSensitive(history);
+  const approach = kind === 'reading' || kind === 'followup' ? (sensitive ? null : pickApproach(history, style)) : null;
   const system = [
     LAURA_SYSTEM_PROMPT,
     RULES,
+    STYLES[style],
     relationRules(profile, clientTutoie(history)),
     nowContext(),
     `Prénom indiqué par la personne : ${firstName.slice(0, 40)}.`,
@@ -326,8 +333,9 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind, gift)}`,
     kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3).join(', ')}.${tarotPhraseRule(history)}` : '',
     kind === 'reading' || kind === 'followup'
-      ? (isSensitive(history) ? tarotInstruction('drawn', drawCards(1), true, false, history) : tarotInstruction(tarotMove(history), drawCards(2), false, clientTutoie(history) || !!profile.tutoie || rel === 'regular', history))
+      ? (approach ? approachInstruction(approach, drawCards(3), history) : tarotInstruction('drawn', drawCards(1), true, false, history))
       : '',
+    kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
     energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
     empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
     recentOpeners(history).length ? `Débuts de tes derniers messages (ne les réutilise pas) : ${recentOpeners(history).map((o) => '« ' + o + ' »').join(', ')}.` : '',
@@ -338,6 +346,11 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     ...history.slice(-40).map((m) => ({ role: m.sender === 'client' ? 'user' : 'assistant', content: m.body })),
   ];
   let raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  if (((approach && CARD_APPROACHES.has(approach)) || kind === 'tarot_draw') && !namesACard(raw)) {
+    // Carte prévue mais absente : redemandée, la carte doit être nommée dans cette réponse.
+    messages[0]!.content += '\n\nIMPORTANT : nomme la ou les cartes sorties et ce qu\'elles montrent pour sa situation DANS CETTE RÉPONSE.';
+    raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  }
   if (hasHedges(raw) && (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw')) {
     // Formules vagues (« patience », « équilibre », « un tournant ») : réponse redemandée avec une conclusion nette.
     messages[0]!.content += "\n\nIMPORTANT : réécris sans « équilibre », « énergie », « dynamique », « patience », « tournant », « lâcher prise ». Conclus par une réponse nette (oui / non, une date, ce qui va se passer concrètement).";
@@ -348,10 +361,10 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     messages[0]!.content += '\n\nIMPORTANT : tu la TUTOIES dans chaque message (tu, toi, ton, ta), jamais « vous », « votre », « vos ».';
     raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
   }
-  if (!clientTutoie(history) && !profile.tutoie && rel !== 'regular' && addressesWithTu(raw)) {
-    // Elle vouvoie : le modèle passe parfois au « tu » (références de ton) — réponse redemandée au vouvoiement.
-    messages[0]!.content += '\n\nIMPORTANT : tu la VOUVOIES dans chaque message (vous, votre, vos), jamais « tu », « ton », « ta », « toi ».';
-    raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  // Elle vouvoie : le modèle passe parfois au « tu » (références de ton) — réponse redemandée au vouvoiement (2 essais).
+  for (let i = 0; i < 2 && !clientTutoie(history) && !profile.tutoie && rel !== 'regular' && addressesWithTu(raw); i++) {
+    if (!messages[0]!.content.includes('tu la VOUVOIES')) messages[0]!.content += '\n\nIMPORTANT : tu la VOUVOIES dans chaque message (vous, votre, vos), jamais « tu », « ton », « ta », « toi ».';
+    raw = await callModel(messages, LIMITS[kind].tokens, i ? 0.5 : 0.75);
   }
   // En cours d'échange, jamais de salutation en tête (« Hello Nicolas, … »), sauf réponse à une salutation.
   let parts = splitParts(raw);
