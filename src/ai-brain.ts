@@ -284,7 +284,7 @@ export function approachInstruction(approach: Approach, cards: string[], history
   const ban = tarotPhraseRule(history);
   const c0 = cards[0]!, cap = c0[0]!.toUpperCase() + c0.slice(1);
   const text: Record<Approach, string> = {
-    carte: `APPROCHE : glisse UNE carte (${c0}) à ta façon (« ${cap} pour lui, c'est clair », « Tiens, j'ai ${c0} », « ${cap} qui tombe ! »), et ce qu'elle dit de sa situation, avec ta réponse.${ban}`,
+    carte: `APPROCHE : glisse UNE carte (${c0}) à ta façon (« Tiens, j'ai ${c0} », « ${cap} qui tombe ! », « ${cap} qui sort, c'est clair »), et ce qu'elle dit de la personne de SA question, avec ta réponse.${ban}`,
     tirage: `APPROCHE : un vrai tirage, annoncé à ta façon et pas toujours pareil, avec 2 ou 3 cartes (${cards.join(', ')}), chacune en quelques mots pour SA situation, puis la réponse.${ban}`,
     ressenti_carte: `APPROCHE : d'abord un ressenti ou une image concrète (un message qu'il écrit, une scène, une phrase qu'elle va entendre), puis ${c0} qui le confirme, puis ta réponse.${ban}`,
     question: `APPROCHE : ta réponse avec une carte (${c0}), puis UNE question précise pour affiner (ce qu'il a dit exactement, comment ça s'est terminé, qui a écrit en dernier).${ban}`,
@@ -388,13 +388,13 @@ export function classify(history: Msg[]): Kind {
   const t = norm(last.body);
   const question = /\?/.test(last.body);
   if (FORBIDDEN_RE.test(t) && (question || /\b(est-ce|est ce|savoir|dis[- ]moi|dites[- ]moi|quand|va-t-il|va-t-elle|vais-je)\b/.test(t))) return 'forbidden';
+  if (/\b(ia|robot|intelligence artificielle|chatgpt|une machine|vraie laura|un bot|une vraie personne)\b/.test(t)) return 'ai_question';
   if (acceptedTarot(history)) return 'tarot_draw';
   // Demande explicite de tirage (« je voudrais un tirage », « tu peux me tirer les cartes ? »).
   if (/(je veux bien|je voudrais|j'aimerais|on peut|vous pouvez|tu peux|pouvez[- ]vous|peux[- ]tu|faites[- ]moi|fais[- ]moi)[^?]{0,25}(tirage|tirer|cartes|tarot)/.test(t)
     || (/\b(un|petit|nouveau|autre|mini) tirage\b/.test(t) && /(stp|svp|s'il (te|vous) pla|\?|peux|pouvez|veux|voudrais|aimerais|fais|faites)/.test(t)
       && !/(pas (besoin )?(de|d'un) tirage|merci pour (ce|le|ton|votre) tirage)/.test(t))) return 'tarot_draw';
   if (/(photo|screen|capture|image|pj|piece jointe)/.test(t) && /(envoi|envoy|t'envoie|vous envoie|montrer|regarde (la|sa|cette|ma)|voici (la|sa|une|ma)|tu veux voir|vous voulez voir|en piece jointe)/.test(t)) return 'photo';
-  if (/\b(ia|robot|intelligence artificielle|chatgpt|une machine|vraie laura|un bot|une vraie personne)\b/.test(t)) return 'ai_question';
   if (/(minutes?|du temps|temps) (offerte?s?|gratuite?s?|en plus|cadeau)|(m'|me )?(offrir|offre|offrez|donner|donne|donnez|rajouter|rajoute|ajouter|ajoute|avoir|ai droit a) (moi |-moi )?(quelques |des |une |un peu de |deux |trois |\d+ |un peu )?(minutes?|mins?)\b|des minutes stp|minute stp|minutes? s'?il (te|vous) plait/.test(t)) return 'minutes';
   if (!question && t.length < 90 && /\b(merci|bonne (soiree|journee|nuit|fin)|a bientot|a plus|au revoir|bisous|ciao|bye|je dois y aller|je vais y aller)\b/.test(t)) return 'thanks';
   const howAreYou = /(ca va|comment vas|comment allez|tu vas bien|vous allez bien|la forme)/.test(t);
@@ -424,6 +424,9 @@ export const LIMITS: Record<Kind, { parts: number; tokens: number }> = {
 };
 
 /** Consigne de la situation : ce qu’Aura doit faire MAINTENANT, et en combien de messages. */
+const MINUTES_EXAMPLES = ['Navrée, je ne peux pas offrir de minutes pour le moment', "Ah, pour l'instant ce n'est pas possible de mon côté",
+  "Désolée, les minutes offertes ce n'est pas possible pour l'instant", 'Je ne peux pas en offrir là tout de suite, désolée',
+  'Malheureusement, pas de minutes offertes de mon côté pour le moment', "Ce n'est pas possible pour l'instant, je suis désolée"];
 export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
   if (kind === 'minutes' && typeof gift === 'number') return `La personne demande des minutes offertes et tu viens de lui en offrir ${Math.round(gift / 60)} (une pastille l'affiche déjà dans la conversation). Dis-le chaleureusement en un message court (« je t'offre ${Math.round(gift / 60)} minutes, profites-en bien », à adapter au tu/vous), puis reviens à sa question. Ne promets pas d'autres minutes.`;
   if (kind === 'minutes' && gift === 'already') return "La personne redemande des minutes offertes, mais tu lui en as déjà offert dans cette conversation. Réponds gentiment en un message court que c'est déjà fait pour cette fois, sans rien promettre d'autre, et propose de profiter au mieux du temps qui reste.";
@@ -431,7 +434,7 @@ export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
     case 'greeting': return "La personne te salue simplement (et demande peut-être comment tu vas). Réponds en un message court (12 mots max) : rends la salutation (« très bien merci » si elle le demande), puis demande-lui ce qu'elle aimerait savoir. Aucune voyance, aucun sujet inventé.";
     case 'thanks': return "La personne remercie ou dit au revoir. Réponds en 1 ou 2 messages très courts et chaleureux. Aucune nouvelle prédiction. Tu peux lui souhaiter une belle soirée/journée et lui rappeler qu'elle peut terminer la conversation quand elle le souhaite.";
     case 'ack': return "La personne acquiesce brièvement. Un seul message court : soit tu confirmes ton dernier point en une phrase, soit tu lui demandes si elle veut que tu regardes autre chose. Pas de nouvelle lecture non demandée.";
-    case 'minutes': return "La personne demande des minutes offertes. Pas maintenant : réponds en un message court et gentil que tu ne peux pas en offrir tout de suite. Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, et propose de profiter au mieux du temps qui reste.";
+    case 'minutes': return `La personne demande des minutes offertes. Pas maintenant : réponds en un message court et gentil, à ta façon et jamais avec la même phrase, que tu ne peux pas en offrir pour l'instant, avec TES mots (dans l'esprit de « ${MINUTES_EXAMPLES[Math.floor(Math.random() * MINUTES_EXAMPLES.length)]} », sans recopier). Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, et propose de profiter au mieux du temps qui reste.`;
     case 'ai_question': return "La personne demande si elle parle à une IA ou à un robot. Ne le confirme pas et n'affirme pas non plus être une personne humaine : réponds en un message court, naturel et chaleureux, que tu es là pour l'accompagner, puis ramène doucement la conversation à sa question.";
     case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant.";
     case 'reading': return "Tu as de quoi regarder. Fais la lecture en 3 à 5 messages courts (25 mots max chacun), dans l'ordre de ton STYLE : la réponse à SA question (toujours), la ou les cartes, le repère de temps, un détail concret, et une question sincère. Réponds uniquement à ce qu'elle a demandé.";
@@ -457,6 +460,14 @@ export function relationRules(p: Profile, tutoie: boolean): string {
   return `${base}\n${address}${recent ? "\nVous vous êtes parlé il y a moins de 48 h : tu peux dire « Re » ou faire comme une conversation qui reprend." : ''}`;
 }
 
+/** Ce qu'Aura a déjà annoncé dans cette conversation, rappelé pour qu'elle ne se contredise pas. */
+const CLAIM_RE = /\b(oui|non|pas de|je (ne )?vois|il y a|je (la |le )?sens|ambigu|trahi|tromp|flirt|revien|reviendra|d'ici|vers le|avant (le|la|fin)|courant|clairement|debut|mi-|fin (du |de )|dans (les |la )?\w* ?(semaines?|mois|jours))/;
+export function previousClaims(history: Msg[], limit = 6): string {
+  const claims = history.filter((m) => m.sender === 'laura' && !m.body.includes('?') && CLAIM_RE.test(flat(m.body))).map((m) => m.body).slice(-limit);
+  if (!claims.length) return '';
+  return `TES ANNONCES DANS CETTE CONVERSATION : ${claims.map((c) => '« ' + c + ' »').join(' / ')}. Tu ne les contredis JAMAIS. Si elle doute, insiste ou repose la question, tu réponds clairement DANS LA MÊME LIGNE (« Non, je reste sur ce que je vois »), tu expliques l'élément nouveau sans changer d'avis, et tu la rassures.`;
+}
+
 export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - PHRASES BATEAU INTERDITES : « merci pour ta/votre confiance », « merci pour votre réponse / question / ces précisions », « je me suis permise », « je regarde ça pour vous ». Entre directement dans le vif.
 - Réponds à CHAQUE question de son dernier message, y compris quand elle te demande d'en dire plus sur ce que tu as vu (« dis-m'en plus » : donne des détails concrets).
@@ -466,6 +477,11 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - INTERDITS (ça sonne évasif) : « dynamique », « équilibre », « laisser le temps au temps », « patienter », « ne forcez pas », « je reste disponible », « n'hésitez pas », expliquer une carte comme un manuel, les conseils de développement personnel.
 - Suis ton STYLE et l'APPROCHE indiquée, pas toujours le même déroulé. Les cartes reviennent presque à chaque lecture, nommées et rattachées à sa situation.
 - Intéresse-toi VRAIMENT à la personne : montre que tu comprends ce qu'elle vit (avec des mots simples et variés, pas une formule toute faite à chaque message), rebondis sur ce qu'elle raconte, fais-la parler.
+- EMPATHIE CHALEUREUSE : pas de « c'est dur ça », « je comprends votre inquiétude » (froid et répétitif). Rassure plutôt, avec douceur et conviction : « Je vous rassure tout de suite », « Respirez, je regarde avec vous ».
+- TIERCE PERSONNE : même quand tu vois quelqu'un qui gravite autour, rassure : dis ce que ça représente vraiment, ce qui joue en sa faveur à elle, et ce qu'elle peut faire. Jamais d'annonce brutale.
+- COHÉRENCE ABSOLUE : ce que tu as vu ne change pas parce qu'elle doute, insiste ou repose la question autrement. Un élément nouveau se nuance DANS LA MÊME LIGNE (« Je reste sur ce que je vous ai dit : pas de trahison »). Jamais « oui » après « non », jamais une autre date pour le même événement.
+- LA BONNE PERSONNE : ta lecture porte sur la personne de SA question (si elle demande ce que ressent sa copine, tu parles de sa copine, pas de l'autre homme).
+- Si elle te remercie en passant (« merci pour les minutes »), réagis-y en quelques mots avant de continuer.
 - Si elle t'attribue quelque chose que tu n'as PAS dit (« vous dites qu'il y a une femme ? ») : dis-le simplement (« Je n'ai pas parlé d'une femme »), puis regarde quand même sa question avec une carte et donne ta réponse.
 - ARGENT (placements, crypto, bourse, jeux d'argent, crédits) : tu peux donner ton ressenti, mais jamais de conseil financier (ni « investissez », ni « diversifiez », ni montant) ; rappelle en une phrase que pour placer son argent, il faut voir un conseiller.
 - ASTROLOGIE : seulement avec les signes donnés dans la consigne, jamais un signe deviné ; jamais tu ne demandes une date de naissance juste pour l'astrologie.

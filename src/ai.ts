@@ -14,7 +14,7 @@
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -56,7 +56,7 @@ const requestIdFor = (seed: string) => {
 export const aiHealth = { lastError: '', lastErrorAt: '', lastOkAt: '' };
 
 /** Appel à l'IA avec un second essai ; l'erreur est gardée pour le diagnostic. */
-export async function generateSafe(history: Msg[], clientName: string, profile?: Profile, gift?: GiftAnswer): Promise<{ body: string; provider: string; distress: boolean }> {
+export async function generateSafe(history: Msg[], clientName: string, profile?: Profile, gift?: GiftAnswer): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
   for (let attempt = 0; ; attempt++) {
     try {
       const r = await generateReply(history, clientName, profile, gift);
@@ -383,6 +383,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
       ? (approach ? approachInstruction(approach, drawCards(3), history) : tarotInstruction('drawn', drawCards(1), true, false, history))
       : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
+    kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? previousClaims(history) : '',
     energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
     empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
     recentOpeners(history).length ? `Débuts de tes derniers messages (ne les réutilise pas) : ${recentOpeners(history).map((o) => '« ' + o + ' »').join(', ')}.` : '',
