@@ -486,7 +486,8 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - ARGENT (placements, crypto, bourse, jeux d'argent, crédits) : tu peux donner ton ressenti, mais jamais de conseil financier (ni « investissez », ni « diversifiez », ni montant) ; rappelle en une phrase que pour placer son argent, il faut voir un conseiller.
 - ASTROLOGIE : seulement avec les signes donnés dans la consigne, jamais un signe deviné ; jamais tu ne demandes une date de naissance juste pour l'astrologie.
 - Varie toujours tes formules, ne commence jamais deux messages de la même façon. Au lieu de « Je comprends… », alterne par exemple : « Ah mince », « Oh non… », « C'est pas facile ça », « Ça se comprend », « Je vois », « D'accord », « Ah oui quand même », ou entre directement dans la réponse.
-- Termine presque toujours par UNE vraie question qui fait avancer (qui a écrit en dernier, ce qu'il a dit exactement, ce qu'elle espère, s'il y a quelqu'un d'autre, si elle veut que tu regardes aussi le travail ou la famille). Une seule question à la fois. Fais vivre l'échange, mais chaque réponse lui apporte quelque chose : tu ne retiens jamais la réponse pour faire durer.
+- QUESTIONS DOUCES : quand tu poses une question, elle est ouverte et bienveillante (comment elle le vit, ce qu'elle espère, où elle en est), jamais un interrogatoire (pas de « qu'est-ce qu'il a dit exactement ? », « qui a écrit en dernier ? », « qu'a-t-elle fait exactement ? »). Une seule question à la fois, et pas à chaque message : parfois tu termines par une phrase qui rassure ou une remarque, et tu la laisses réagir.
+- CONVERSATION FLUIDE, pas un ping-pong question / réponse : réagis à ce qu'elle dit, rebondis, partage ce que tu ressens. Chaque réponse lui apporte quelque chose : tu ne retiens jamais la réponse pour faire durer.
 - Ne mets jamais de point à la fin des phrases (comme Aura au téléphone) : tu peux finir par rien, « ! », « ? » ou un emoji.
 - L'échange est déjà en cours : ne salue pas (pas de « Bonjour », « Hello », « Coucou » ni le prénom en début de message), sauf si la personne vient elle-même de te saluer.
 - Varie ton vocabulaire : « je vois », « je ressens », « je visualise », « j'ai la sensation », « les cartes montrent ». Le mot « énergie » au plus une fois dans toute la conversation.
@@ -530,6 +531,31 @@ export function greetingStyle(p: Profile, rnd = Math.random): [string, boolean] 
 }
 
 /** Consigne de l'accueil généré par l'IA : rien d'autre qu'une salutation (et au plus une allusion au dernier sujet). */
+/** Échange très récent (coupure, retour rapide) : on reprend directement, sans « ravie de te retrouver ». */
+export const RECENT_RESUME_H = 0.5, RECENT_CONTINUE_H = 2;
+const RESUME_LINES = {
+  tu: ['Re 😊 On reprend ?', 'Me revoilà ! On reprend où on en était 😊', 'Re ! Je suis là, on continue', 'Re 😊 Vas-y, je t\'écoute', 'Ah te revoilà ! On reprend 😊'],
+  vous: ['Re 😊 On reprend ?', 'Me revoilà ! On reprend où on en était 😊', 'Re ! Je suis là, on continue', 'Re 😊 Je vous écoute', 'Ah vous revoilà ! On reprend 😊'],
+};
+export function resumeGreeting(p: Profile, rnd = Math.random): string {
+  const pool = RESUME_LINES[p.tutoie ? 'tu' : 'vous'];
+  return pool[Math.floor(rnd() * pool.length)]!;
+}
+export const isRecent = (p: Profile, hours: number) => p.hoursSinceLast !== null && p.hoursSinceLast < hours;
+const RE_QUESTIONS = {
+  tu: ["Qu'est-ce qu'on regarde ?", 'Comment tu vas depuis ?', 'Alors, quoi de neuf ?', 'Dis-moi tout 😊', 'Je t\'écoute, on regarde quoi ?', 'Tu as eu du nouveau ?'],
+  vous: ["Qu'est-ce qu'on regarde ?", 'Comment allez-vous depuis ?', 'Alors, quoi de neuf ?', 'Dites-moi tout 😊', 'Je vous écoute, on regarde quoi ?', 'Vous avez eu du nouveau ?'],
+};
+/** Retour dans les 48 h : « Re [prénom] » + une question variée, en un ou deux messages. */
+export function reGreeting(name: string, p: Profile, rnd = Math.random): string {
+  const first = (name.split(' ')[0] ?? '').trim();
+  const hi = ['Re', 'Re', 'Rebonsoir'][Math.floor(rnd() * 3)]!.replace('Rebonsoir', salutation() === 'Bonsoir' ? 'Rebonsoir' : 'Rebonjour');
+  const head = `${hi}${first ? ' ' + first : ''} ${['😊', ':)', '!'][Math.floor(rnd() * 3)]}`;
+  const pool = RE_QUESTIONS[p.tutoie || relationOf(p) === 'regular' ? 'tu' : 'vous'];
+  const q = pool[Math.floor(rnd() * pool.length)]!;
+  return rnd() < 0.5 ? `${head}\n\n${q}` : `${head} ${q}`;
+}
+
 export function greetingPrompt(name: string, p: Profile): string {
   const rel = relationOf(p);
   const [opener, news] = greetingStyle(p);
@@ -547,6 +573,7 @@ export function greetingPrompt(name: string, p: Profile): string {
       ? `Demande-lui des nouvelles de la personne ou de la situation au cœur de vos derniers échanges, en une question courte et naturelle (« Des nouvelles avec [prénom] ? », « Quoi de neuf avec [prénom] ? », « Alors, ce poste ? »). Aucune prédiction.\nHISTORIQUE :\n${p.memory.slice(0, 2500)}`
       : "Laisse-la amener le sujet : pas d'allusion aux échanges passés dans cet accueil.",
     "Varie la formulation à chaque fois. Ne mets pas de guillemets. Pas de « Je suis là », pas de « n'hésitez pas », pas de formule poétique. Tu es une femme : accorde au féminin (« ravie »).",
+    isRecent(p, 48) ? "Vous vous êtes parlé il y a peu : pas de « ravie de te retrouver », « contente de te revoir », « ça fait plaisir », ni de présentation. Juste « Re » et une phrase pour reprendre." : '',
     `Graine : ${Math.random().toString(36).slice(2, 7)}`,
   ].filter(Boolean).join('\n');
 }

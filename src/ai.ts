@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -365,6 +365,10 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
 
   // Accueil : consigne isolée, sans exemples ni historique, pour qu'aucun sujet ne puisse être inventé.
   if (greeting) {
+    // Coupure ou retour dans la demi-heure : on reprend directement (phrase choisie par le code, pas de « ravie de te retrouver »).
+    if (isRecent(profile, RECENT_RESUME_H)) return { body: resumeGreeting(profile), provider: 'resume', distress: false, kind: 'greeting' };
+    // Moins de 48 h : « Re » + une question qui change, sans « ravie de te retrouver » (contradictoire avec « Re »).
+    if (isRecent(profile, 48)) return { body: reGreeting(firstName, profile), provider: 'resume', distress: false, kind: 'greeting' };
     const body = await callModel([{ role: 'system', content: greetingPrompt(firstName, profile) }], 100, 0.9);
     const parts = splitParts(body).slice(0, 3);
     // Une seule salutation : si le modèle propose deux variantes d'accueil, on garde la première.
@@ -372,7 +376,10 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     return { body: kept.join('\n\n'), provider, distress: false, kind: 'greeting' };
   }
 
-  const kind = classify(history);
+  // Échange très récent (moins de 2 h) : c'est la suite de la même consultation, on ne redemande ni prénom ni date.
+  const continuing = isRecent(profile, RECENT_CONTINUE_H) && !!profile.memory;
+  const classified = classify(history);
+  const kind = continuing && (classified === 'ask_context' || classified === 'greeting') && history.some((m) => m.sender === 'client' && m.body.trim().length > 12) ? 'followup' : classified;
   const rel = relationOf(profile);
   // Style tiré une fois par conversation (graine : premier message du client), approche tirée à chaque réponse.
   const firstClient = history.find((m) => m.sender === 'client');
@@ -389,6 +396,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     rel !== 'new' && profile.memory
       ? `HISTORIQUE (vos échanges PASSÉS). Sers-t'en naturellement, comme une voyante qui connaît sa cliente : rappelle ce que tu avais vu (« je reste sur ce que je vous avais dit »), reprends les prénoms, réagis aux nouvelles, sans contredire ce qui a été dit. N'invente rien qui n'y figure pas, ne mélange jamais les personnes ni les dates.\n${profile.memory}`
       : '',
+    continuing ? `SUITE DIRECTE : vous vous êtes parlé il y a ${Math.max(1, Math.round((profile.hoursSinceLast ?? 0) * 60))} minutes. C'est la suite de la même consultation : reprends directement là où vous en étiez, sans salutation ni présentation, et ne redemande ni prénom ni date de naissance déjà donnés dans l'historique.` : '',
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind, gift)}`,
     kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3).join(', ')}.${tarotPhraseRule(history)}` : '',
     kind === 'reading' || kind === 'followup'
@@ -428,7 +436,12 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   }
   // En cours d'échange, jamais de salutation en tête (« Hello Nicolas, … »), sauf réponse à une salutation.
   let parts = splitParts(raw);
-  if (kind !== 'greeting' && history.some((m) => m.sender === 'laura')) parts = parts.map((p, i) => (i === 0 ? stripLeadingGreeting(p) : p)).filter(Boolean);
+  // Jamais deux salutations : dès qu'Aura a salué dans cet échange, un « Re » / « Bonjour » en tête de réponse est retiré.
+  const greetedAlready = history.some((m) => m.sender === 'laura' && /^\s*(re|bonjour|bonsoir|coucou+|hello|salut|hey)\b/i.test(m.body));
+  if ((kind !== 'greeting' || greetedAlready) && history.some((m) => m.sender === 'laura')) {
+    const stripped = parts.map((p, i) => (i === 0 ? stripLeadingGreeting(p) : p)).filter(Boolean);
+    if (stripped.length) parts = stripped; // jamais de réponse vide (« Re :) » seul)
+  }
   // Pas de phrases bateau (« merci pour ta confiance », « je me suis permise »), pas de « xD » dans une phrase sérieuse.
   parts = stripLol(parts.map(cleanStockPhrases).filter(Boolean), last?.body ?? '').filter(Boolean);
   parts = parts.flatMap((p) => chunkLong(p));
