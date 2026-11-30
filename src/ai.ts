@@ -191,6 +191,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)))
  * Délai naturel avant l'envoi : temps de lecture du message du client + temps de frappe de la réponse,
  * compté depuis l'arrivée du message du client (entre 3 et 30 secondes).
  */
+/** « Aura écrit… » apparaît 1 à 2 s après le message de la cliente (variable mais stable pour un même message). */
+export function typingDelayMs(messageId: string): number {
+  let h = 0;
+  for (const ch of messageId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return 1000 + (h % 1001);
+}
+const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Rythme : lecture + réflexion + frappe, accéléré pour ne jamais laisser plus de ~20 s de silence (au-delà, la cliente décroche). */
 const PACE = 0.7;
 export const FIRST_DELAY_MAX_MS = 18000, PART_DELAY_MIN_MS = 3000, PART_DELAY_MAX_MS = 9000;
@@ -547,8 +554,17 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     }
     const replyKey = last.id + ':' + turn.generation;
     if (last.sender !== 'client' || inFlight.has(replyKey) || sending.has(turnKey)) return;
-    // Message tout juste reçu : « Aura écrit… » s'affiche déjà, la réponse part une fois la rafale terminée.
-    if (Date.now() - Date.parse(last.created_at) < 4000) { if (mode === 'auto') typingRooms.add(room.id); return; }
+    // Message tout juste reçu : « Aura écrit… » s'affiche 1 à 2 s après l'envoi (le temps de lire), pas dès « Entrée » ;
+    // la réponse part une fois la rafale terminée.
+    const age = Date.now() - Date.parse(last.created_at);
+    if (age < 4000) {
+      if (mode === 'auto') {
+        const wait = typingDelayMs(last.id) - age;
+        if (wait <= 0) typingRooms.add(room.id);
+        else if (!typingTimers.has(last.id)) typingTimers.set(last.id, setTimeout(() => { typingTimers.delete(last.id); typingRooms.add(room.id); }, wait));
+      }
+      return;
+    }
 
     if (mode === 'draft') {
       const { data: existing } = await db.from('ai_drafts').select('client_message_id').eq('client_message_id', last.id).maybeSingle();
