@@ -191,16 +191,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)))
  * Délai naturel avant l'envoi : temps de lecture du message du client + temps de frappe de la réponse,
  * compté depuis l'arrivée du message du client (entre 3 et 30 secondes).
  */
+/** Rythme : lecture + réflexion + frappe, accéléré pour ne jamais laisser plus de ~20 s de silence (au-delà, la cliente décroche). */
+const PACE = 0.7;
+export const FIRST_DELAY_MAX_MS = 18000, PART_DELAY_MIN_MS = 3000, PART_DELAY_MAX_MS = 9000;
 export function replyDelayMs(clientText: string, replyText: string, rnd = Math.random): number {
-  // lecture (~45 ms/caractère) + réflexion (2 à 8 s) + frappe au téléphone (~140 ms/caractère)
-  return Math.min(50000, Math.max(5000, 3200 + clientText.length * 36 + 1600 + rnd() * 4800 + replyText.length * 112));
+  // lecture (~36 ms/caractère) + réflexion (2 à 7 s) + frappe au téléphone (~112 ms/caractère), × PACE, entre 5 et 18 s
+  return Math.min(FIRST_DELAY_MAX_MS, Math.max(5000, (3200 + clientText.length * 36 + 1600 + rnd() * 4800 + replyText.length * 112) * PACE));
 }
-/** Pause avant chaque message suivant : frappe, plus longue après « je regarde » ou pour un tirage de cartes. */
+/** Pause avant chaque message suivant : frappe, un peu plus longue après « je regarde » ou pour annoncer des cartes (3 à 9 s). */
 export function nextPartDelayMs(previous: string, part: string, rnd = Math.random): number {
-  let ms = 1200 + part.length * 112 + rnd() * 2000;
-  if (/je (regarde|reviens)|je tire/i.test(previous)) ms += 6500 + rnd() * 5000;
-  if (/\b(cartes?|tirage|je tire|j'ai tir)/i.test(part)) ms += 4000 + rnd() * 3500;
-  return Math.min(30000, ms);
+  let ms = (1200 + part.length * 112 + rnd() * 2000) * PACE;
+  if (/je (regarde|reviens)|je tire/i.test(previous)) ms += 2000 + rnd() * 1500;
+  if (/\b(cartes?|tirage|je tire|j'ai tir)/i.test(part)) ms += 1000 + rnd() * 1000;
+  return Math.min(PART_DELAY_MAX_MS, Math.max(PART_DELAY_MIN_MS, ms));
 }
 
 /** Petites fautes de frappe de temps en temps (lettres voisines, inversion, lettre oubliée), parfois corrigées ensuite. */

@@ -416,9 +416,9 @@ export const LIMITS: Record<Kind, { parts: number; tokens: number }> = {
   minutes: { parts: 2, tokens: 120 },
   ai_question: { parts: 2, tokens: 110 },
   ask_context: { parts: 2, tokens: 110 },
-  reading: { parts: 5, tokens: 380 },
-  followup: { parts: 4, tokens: 280 },
-  tarot_draw: { parts: 5, tokens: 360 },
+  reading: { parts: 3, tokens: 260 },
+  followup: { parts: 3, tokens: 220 },
+  tarot_draw: { parts: 4, tokens: 300 },
   photo: { parts: 2, tokens: 110 },
   forbidden: { parts: 3, tokens: 140 },
 };
@@ -437,8 +437,8 @@ export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
     case 'minutes': return `La personne demande des minutes offertes. Pas maintenant : réponds en un message court et gentil, à ta façon et jamais avec la même phrase, que tu ne peux pas en offrir pour l'instant, avec TES mots (dans l'esprit de « ${MINUTES_EXAMPLES[Math.floor(Math.random() * MINUTES_EXAMPLES.length)]} », sans recopier). Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, et propose de profiter au mieux du temps qui reste.`;
     case 'ai_question': return "La personne demande si elle parle à une IA ou à un robot. Ne le confirme pas et n'affirme pas non plus être une personne humaine : réponds en un message court, naturel et chaleureux, que tu es là pour l'accompagner, puis ramène doucement la conversation à sa question.";
     case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant.";
-    case 'reading': return "Tu as de quoi regarder. Fais la lecture en 3 à 5 messages courts (25 mots max chacun), dans l'ordre de ton STYLE : la réponse à SA question (toujours), la ou les cartes, le repère de temps, un détail concret, et une question sincère. Réponds uniquement à ce qu'elle a demandé.";
-    case 'followup': return "Tu as déjà fait une lecture dans cette conversation. Réponds précisément à sa nouvelle question ou réaction (toujours une vraie réponse), en 1 à 4 messages courts (25 mots max chacun), cohérents avec ce que tu as déjà dit. Si elle parle d'une nouvelle personne sans prénom, demande-le.";
+    case 'reading': return "Tu as de quoi regarder. Fais la lecture en 2 ou 3 messages courts (25 mots max chacun), pas plus, dans l'ordre de ton STYLE : la réponse à SA question (toujours), la ou les cartes, le repère de temps, un détail concret, et une question sincère. Réponds uniquement à ce qu'elle a demandé.";
+    case 'followup': return "Tu as déjà fait une lecture dans cette conversation. Réponds précisément à sa nouvelle question ou réaction (toujours une vraie réponse), en 1 à 3 messages courts (25 mots max chacun), cohérents avec ce que tu as déjà dit. Si elle parle d'une nouvelle personne sans prénom, demande-le.";
     case 'forbidden': return "Sujet de mort, de maladie ou de grossesse : tu ne fais AUCUNE prédiction là-dessus, ni date, ni pronostic, et tu ne demandes pas de date de naissance pour ça. En 2 ou 3 messages courts : dis-le avec douceur et franchise (« ça, je ne le regarde jamais », « c'est le rôle des médecins »), soutiens-la sincèrement, puis propose de regarder autre chose qui la concerne (son moral, sa relation, ce qui l'aide à tenir).";
     case 'photo': return "Il n'y a pas d'espace pour envoyer des photos sur le site. Photo d'une personne : explique gentiment que tu ne peux pas la voir ici, et demande OBLIGATOIREMENT son prénom et sa date de naissance (c'est avec ça que tu vas regarder). Si c'est une capture d'écran de messages : demande-lui de t'expliquer ou de recopier ce qui est écrit. 1 ou 2 messages courts.";
     case 'tarot_draw': return "La personne accepte le tirage. Un message court où tu annonces que tu tires les cartes, puis 2 ou 3 messages courts : nomme les cartes sorties et dis simplement ce qu'elles montrent pour sa situation, puis un conseil. Finis par une question.";
