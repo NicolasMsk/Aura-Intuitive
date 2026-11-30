@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, endsWithQuestion, endingInstruction, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, FOREIGN_RE, stripForeignWords, mergeQuotes, endsWithQuestion, endingInstruction, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -417,6 +417,9 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     ...history.slice(-40).map((m) => ({ role: m.sender === 'client' ? 'user' : 'assistant', content: m.body })),
   ];
   let raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  // Un mot d'une autre langue s'est glissé (ex. « честно ») : réponse redemandée, puis retiré en dernier recours.
+  if (FOREIGN_RE.test(raw)) raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  if (FOREIGN_RE.test(raw)) raw = stripForeignWords(raw);
   if (((approach && CARD_APPROACHES.has(approach)) || kind === 'tarot_draw') && !namesACard(raw)) {
     // Carte prévue mais absente : redemandée, la carte doit être nommée dans cette réponse.
     messages[0]!.content += '\n\nIMPORTANT : nomme la ou les cartes sorties et ce qu\'elles montrent pour sa situation DANS CETTE RÉPONSE.';
@@ -458,6 +461,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   // Trop de bulles : on garde les premières et la dernière (souvent la question), jamais de bulle géante.
   const max = LIMITS[kind].parts;
   if (parts.length > max) parts = [...parts.slice(0, Math.max(1, max - 1)), parts[parts.length - 1]!];
+  parts = mergeQuotes(parts);
   // Réponse prévue « sans question » qui finit quand même par une question : on retire cette dernière bulle.
   if (!askBack && parts.length > 1 && parts[parts.length - 1]!.trim().endsWith('?')) parts = parts.slice(0, -1);
   return { body: parts.join('\n\n'), provider, distress: false, kind };

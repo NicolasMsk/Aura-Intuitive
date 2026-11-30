@@ -274,6 +274,12 @@ const TIME_MODES: [number, string][] = [
 ];
 export function timeInstruction(history: Msg[], rnd = Math.random): string {
   const last = [...history].reverse().find((m) => m.sender === 'client')?.body ?? '';
+  const said = flat(history.filter((m) => m.sender === 'laura').map((m) => m.body).join(' '));
+  const asksWhen = /\b(quand|combien de temps|date|delai|bientot)\b/.test(flat(last));
+  if (!asksWhen && /\b(d'ici|vers (le|la|mi|fin|debut)|autour du|courant|semaines?|mois|janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre|printemps|ete|automne|hiver)\b/.test(said)) {
+    // Délai déjà annoncé : on ne le répète pas à chaque message (seulement si elle demande « quand ? »).
+    return "REPÈRE DE TEMPS : tu l'as déjà donné dans cette conversation, ne le répète pas cette fois.";
+  }
   const modes = /\b(quand|combien de temps|date|delai|bientot)\b/.test(flat(last)) ? TIME_MODES.slice(0, 3) : TIME_MODES;
   let r = rnd() * modes.reduce((a, [w]) => a + w, 0);
   let pick = modes[0]![1];
@@ -356,6 +362,20 @@ export function tarotInstruction(move: TarotMove, cards: string[], sensitive = f
 }
 
 /** Ponctuation d’Aura : jamais de point à la fin des phrases (« ... », « ! » et « ? » sont gardés). */
+/** Mot d'un autre alphabet (cyrillique, grec, arménien, hébreu, arabe, asiatique) : glissement du modèle. */
+export const FOREIGN_RE = /[\u0370-\u03ff\u0400-\u04ff\u0530-\u058f\u0590-\u05ff\u0600-\u06ff\u3040-\u30ff\u4e00-\u9fff]/;
+export const stripForeignWords = (text: string) => text.split(' ').filter((w) => !FOREIGN_RE.test(w)).join(' ').replace(/ {2,}/g, ' ').trim();
+/** Un message cité (« … ») n'est jamais coupé entre deux bulles. */
+export function mergeQuotes(parts: string[]): string[] {
+  const out: string[] = [];
+  for (const x of parts) {
+    const prev = out[out.length - 1];
+    if (prev !== undefined && (prev.match(/«/g) ?? []).length > (prev.match(/»/g) ?? []).length) out[out.length - 1] = `${prev} ${x}`;
+    else out.push(x);
+  }
+  return out;
+}
+
 export function stripPeriods(text: string): string {
   return text
     .split('\n')
@@ -478,7 +498,7 @@ const CLAIM_RE = /\b(oui|non|pas de|je (ne )?vois|il y a|je (la |le )?sens|ambig
 export function previousClaims(history: Msg[], limit = 6): string {
   const claims = history.filter((m) => m.sender === 'laura' && !m.body.includes('?') && CLAIM_RE.test(flat(m.body))).map((m) => m.body).slice(-limit);
   if (!claims.length) return '';
-  return `TES ANNONCES DANS CETTE CONVERSATION : ${claims.map((c) => '« ' + c + ' »').join(' / ')}. Tu ne les contredis JAMAIS. Si elle doute, insiste ou repose la question, tu réponds clairement DANS LA MÊME LIGNE que ces annonces (« Je reste sur ce que je vois »), tu expliques l'élément nouveau sans changer d'avis, et tu la rassures. Uniquement ces annonces-là : n'ajoute aucune personne ni aucun sujet qu'elle n'a pas évoqué.`;
+  return `TES ANNONCES DANS CETTE CONVERSATION : ${claims.map((c) => '« ' + c + ' »').join(' / ')}. Tu ne les contredis JAMAIS, mais tu ne les répètes pas à chaque message (pas de « je reste sur… » ni du même délai partout : redis-les seulement si elle doute ou le demande). Si elle doute, insiste ou repose la question, tu réponds clairement DANS LA MÊME LIGNE que ces annonces (« Je reste sur ce que je vois »), tu expliques l'élément nouveau sans changer d'avis, et tu la rassures. Uniquement ces annonces-là : n'ajoute aucune personne ni aucun sujet qu'elle n'a pas évoqué.`;
 }
 
 export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
@@ -499,6 +519,8 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - ARGENT (placements, crypto, bourse, jeux d'argent, crédits) : tu peux donner ton ressenti, mais jamais de conseil financier (ni « investissez », ni « diversifiez », ni montant) ; rappelle en une phrase que pour placer son argent, il faut voir un conseiller.
 - ASTROLOGIE : seulement avec les signes donnés dans la consigne, jamais un signe deviné ; jamais tu ne demandes une date de naissance juste pour l'astrologie.
 - Varie toujours tes formules, ne commence jamais deux messages de la même façon. Au lieu de « Je comprends… », alterne par exemple : « Ah mince », « Oh non… », « C'est pas facile ça », « Ça se comprend », « Je vois », « D'accord », « Ah oui quand même », ou entre directement dans la réponse.
+- CARTES : tu ne nommes QUE des arcanes majeurs (l'Amoureux, la Roue de Fortune, l'Étoile, le Soleil, la Lune, la Tempérance, le Monde, la Force, l'Impératrice, l'Empereur, le Chariot, la Justice, l'Ermite, le Pendu, le Jugement, la Papesse, le Pape, le Bateleur, le Mat), de préférence celles indiquées. Jamais de « Cavalier », « Valet », « 8 de Deniers » ou autre carte mineure.
+- Écris uniquement en français (ou dans la langue de la personne) : jamais un mot d'une autre langue au milieu d'une phrase.
 - QUESTIONS DOUCES : quand tu poses une question, elle est ouverte et bienveillante (comment elle le vit, ce qu'elle espère, où elle en est), jamais un interrogatoire (pas de « qu'est-ce qu'il a dit exactement ? », « qui a écrit en dernier ? », « qu'a-t-elle fait exactement ? »). Une seule question à la fois, et pas à chaque message : parfois tu termines par une phrase qui rassure ou une remarque, et tu la laisses réagir.
 - CONVERSATION FLUIDE, pas un ping-pong question / réponse : réagis à ce qu'elle dit, rebondis, partage ce que tu ressens. Chaque réponse lui apporte quelque chose : tu ne retiens jamais la réponse pour faire durer.
 - Ne mets jamais de point à la fin des phrases (comme Aura au téléphone) : tu peux finir par rien, « ! », « ? » ou un emoji.
