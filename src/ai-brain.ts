@@ -523,7 +523,7 @@ export function greetingStyle(p: Profile, rnd = Math.random): [string, boolean] 
     return [`Ouvre par ${pick([`« ${hello} :) »`, `« ${hello} » suivi de son prénom`, `« ${hello} ! »`])}, chaleureuse, un peu plus proche qu'avec une inconnue.`, news];
   }
   const longAgo = p.hoursSinceLast !== null && p.hoursSinceLast > 24 * 30;
-  const opener = pick(['« Coucou » + son prénom, avec des points d’exclamation (« Coucou Marie !!! »)', '« Coucouuuu » (avec plusieurs u)',
+  const opener = pick(['« Coucou » + son prénom, avec des points d’exclamation (« Coucou [son prénom] !!! »)', '« Coucouuuu » (avec plusieurs u)',
     '« Coucou ! » + un emoji ❤️ ou 🥰', `« ${hello} ma belle » si elle te tutoie, sinon « ${hello} » + son prénom`]);
   const extra = longAgo ? ' Tu peux ajouter « Ça fait longtemps !! ».' : pick(['', ' Tu peux ajouter « Comment ça va ? ».', ' Tu peux ajouter « Racontez-moi tout ❤️❤️ » (ou « Raconte-moi tout » si tutoiement).']);
   return [`Ouvre par ${opener}.${extra} Ton complice, comme avec une amie.`, news];
@@ -544,7 +544,7 @@ export function greetingPrompt(name: string, p: Profile): string {
       : `Vous vous connaissez (${p.visits} échanges).`,
     'Écris UN SEUL accueil (pas plusieurs variantes), une seule salutation au début.',
     news
-      ? `Demande-lui des nouvelles de la personne ou de la situation au cœur de vos derniers échanges, en une question courte et naturelle (« Des nouvelles avec Paul ? », « Quoi de neuf avec Paul ? », « Alors, ce poste ? »). Aucune prédiction.\nHISTORIQUE :\n${p.memory.slice(0, 2500)}`
+      ? `Demande-lui des nouvelles de la personne ou de la situation au cœur de vos derniers échanges, en une question courte et naturelle (« Des nouvelles avec [prénom] ? », « Quoi de neuf avec [prénom] ? », « Alors, ce poste ? »). Aucune prédiction.\nHISTORIQUE :\n${p.memory.slice(0, 2500)}`
       : "Laisse-la amener le sujet : pas d'allusion aux échanges passés dans cet accueil.",
     "Varie la formulation à chaque fois. Ne mets pas de guillemets. Pas de « Je suis là », pas de « n'hésitez pas », pas de formule poétique. Tu es une femme : accorde au féminin (« ravie »).",
     `Graine : ${Math.random().toString(36).slice(2, 7)}`,
