@@ -47,7 +47,8 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   if(!enabled()){res.json({enabled:false,available:false,status:'offline'});return;}
   let status=await chosenStatus();const available=status!=='offline';
   const aiLive=available&&await aiCovering(db);
-  if(status==='online'&&!aiLive){const {count}=await db.from('chat_rooms').select('id',{count:'exact',head:true}).eq('state','active');if((count??0)>0)status='busy';}
+  // Une conversation en cours (Aura ou l'IA) : « Occupée » pour les autres, une seule cliente à la fois.
+  if(status==='online'){const {count}=await db.from('chat_rooms').select('id',{count:'exact',head:true}).eq('state','active');if((count??0)>0)status='busy';}
   res.json({enabled:true,available,status,ai_live:aiLive,from_cents_per_minute:60,ai:aiConfig().mode!=='off'});
  }));
  router.use((req,res,next)=>{if(!enabled()){res.status(503).json({error:'Le chat sera bientôt disponible.'});return;}

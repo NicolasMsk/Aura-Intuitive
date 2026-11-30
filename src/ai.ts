@@ -431,6 +431,10 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
  * Utilise la fonction SQL chat_ai_start si elle existe, sinon démarre directement la conversation.
  */
 export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
+  // Une seule conversation à la fois, comme une vraie voyante : si une autre est en cours, on refuse (la cliente voit « Occupée »).
+  const othersActive = async () => ((await db.from('chat_rooms').select('id,settled_at').eq('state', 'active').neq('id', room.id)).data ?? []) as Array<{ id: string; settled_at: string | null }>;
+  if ((await othersActive()).length) throw new Error('Aura est déjà en conversation');
+  const { data: before } = await db.from('chat_rooms').select('state').eq('id', room.id).single();
   const rpc = await db.rpc('chat_ai_start', { p_room: room.id });
   if (rpc.error) {
     if (!/chat_ai_start|function|schema cache/i.test(rpc.error.message)) throw new Error(rpc.error.message);
@@ -444,6 +448,15 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
       const now = new Date().toISOString();
       const up = await db.from('chat_rooms').update({ state: 'active', settled_at: now, admin_seen: now, segment_seconds: 0 }).eq('id', room.id).neq('state', 'active');
       if (up.error) throw new Error(/chat_one_active|duplicate/i.test(up.error.message) ? 'Aura est déjà en conversation' : up.error.message);
+    }
+  }
+  // Deux clientes ont cliqué au même moment : la première démarrée garde la place, l'autre revient à son état précédent.
+  if (before?.state !== 'active') {
+    const { data: mine } = await db.from('chat_rooms').select('settled_at').eq('id', room.id).single();
+    const first = (await othersActive()).some((o) => (o.settled_at ?? '') < (mine?.settled_at ?? '') || ((o.settled_at ?? '') === (mine?.settled_at ?? '') && o.id < room.id));
+    if (first) {
+      await db.from('chat_rooms').update({ state: before?.state ?? 'waiting' }).eq('id', room.id).eq('state', 'active');
+      throw new Error('Aura est déjà en conversation');
     }
   }
   // Message d'accueil en arrière-plan : le client voit l'échange démarrer sans attendre la génération.
