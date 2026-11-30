@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, FOREIGN_RE, stripForeignWords, mergeQuotes, endsWithQuestion, endingInstruction, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, namesACard as namesCard, FOREIGN_RE, stripForeignWords, mergeQuotes, endsWithQuestion, endingInstruction, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -208,7 +208,7 @@ export function replyDelayMs(clientText: string, replyText: string, rnd = Math.r
 /** Pause avant chaque message suivant : frappe, un peu plus longue après « je regarde » ou pour annoncer des cartes (3 à 9 s). */
 export function nextPartDelayMs(previous: string, part: string, rnd = Math.random): number {
   let ms = (1200 + part.length * 112 + rnd() * 2000) * PACE;
-  if (/je (regarde|reviens)|je tire/i.test(previous)) ms += 2000 + rnd() * 1500;
+  if (/je (regarde|reviens|me concentre)|je tire/i.test(previous)) ms += 3500 + rnd() * 2500; // « je me concentre un instant » : vraie pause
   if (/\b(cartes?|tirage|je tire|j'ai tir)/i.test(part)) ms += 1000 + rnd() * 1000;
   return Math.min(PART_DELAY_MAX_MS, Math.max(PART_DELAY_MIN_MS, ms));
 }
@@ -407,6 +407,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? previousClaims(history) : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? endingInstruction(askBack) : '',
+    lauraPhrasesInstruction(kind),
     energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
     empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
     recentOpeners(history).length ? `Débuts de tes derniers messages (ne les réutilise pas) : ${recentOpeners(history).map((o) => '« ' + o + ' »').join(', ')}.` : '',
@@ -459,9 +460,13 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     return acc;
   }, []);
   // Trop de bulles : on garde les premières et la dernière (souvent la question), jamais de bulle géante.
+  parts = mergeQuotes(parts); // une citation « … » n'est jamais coupée ni amputée par la limite de bulles
   const max = LIMITS[kind].parts;
   if (parts.length > max) parts = [...parts.slice(0, Math.max(1, max - 1)), parts[parts.length - 1]!];
   parts = mergeQuotes(parts);
+  // Première lecture après avoir reçu prénom / date : « Super merci, je me concentre un instant », puis la lecture (comme Aura).
+  const firstReading = kind === 'reading' && !history.some((m) => m.sender === 'laura' && namesCard(m.body));
+  if (firstReading && last && hasContext([last.body]) && Math.random() < 0.6) parts = [receivedLine(), ...parts];
   // Réponse prévue « sans question » qui finit quand même par une question : on retire cette dernière bulle.
   if (!askBack && parts.length > 1 && parts[parts.length - 1]!.trim().endsWith('?')) parts = parts.slice(0, -1);
   return { body: parts.join('\n\n'), provider, distress: false, kind };
