@@ -1,5 +1,17 @@
 # Chat privé Laura — activation
 
+## Prise de main d’Aura sur le bot (2026-11-30)
+
+En mode `AI_MODE=auto`, ouvrir `/chat-admin` permet de suivre les réponses sans arrêter le bot. Pour une conversation active, **Prendre la main** arrête le bot et active la saisie manuelle. **Relancer le bot** rend la main à l’automatisation, avec l’historique complet. La consultation et le décompte se poursuivent sans réinitialiser le crédit. Les autres conversations ne sont pas modifiées. La fermeture de la console ne réactive pas automatiquement un bot qu’Aura a arrêté.
+
+Avant de déployer ce correctif sur Railway, exécuter [20261130_manual_takeover.sql](../migrations/20261130_manual_takeover.sql) dans le SQL Editor du projet Supabase existant, après les migrations précédentes. Cette migration ajoute un numéro de génération par conversation et les fonctions de prise de main/envoi protégé. Elle invalide les anciennes réponses, y compris si Aura arrête puis relance rapidement le bot. Les fonctions sont réservées au rôle serveur. Un message manuel coupe également le bot dans la même transaction.
+
+Validation locale : `npm run build`, `node scripts/test-chat-ux.cjs` et `node scripts/test-ai-control.cjs`. Les tests couvrent l’observation console ouverte, la prise de main, l’envoi manuel, la relance, l’échec d’une reprise, l’annulation du délai de frappe et l’isolation des conversations. Les tests de contrôle utilisent une base simulée ; la migration et les verrous doivent encore être vérifiés sur un environnement PostgreSQL de test. Vérifier également l’interface dans un navigateur avant la mise en production.
+
+La migration est préparée dans le dépôt ; elle n’a pas été appliquée à Supabase pendant cette session. Les notes d’activation historiques ci-dessous décrivent les versions précédentes.
+
+## Activation initiale
+
 Le code utilise le serveur Express, Stripe et Supabase existants. Aucun nouveau service.
 
 1. Exécuter migrations/20261127_live_chat.sql dans le projet Supabase existant (schema.sql doit déjà avoir été appliqué).

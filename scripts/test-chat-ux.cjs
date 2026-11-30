@@ -13,13 +13,13 @@ class Element {
   focus() { this.focused = true; }
   requestSubmit() { this.onsubmit({ preventDefault() {} }); }
 }
-async function fixture({ admin = false, active = false, enabled = true, failSend = false, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null, aiLive = false, credit = 0, idleLeft = null } = {}) {
+async function fixture({ admin = false, active = false, enabled = true, failSend = false, failTakeover = false, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null, aiLive = false, credit = 0, idleLeft = null } = {}) {
   const html = fs.readFileSync(admin ? 'public/chat-admin.html' : 'public/chat.html', 'utf8');
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element(m[1])]));
   for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
   const body = new Element(); body.dataset.chatAdmin = String(admin);
   const documentHandlers = {}, windowHandlers = {}, calls = [], parentMessages = [];
-  const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', remaining_seconds: active ? (credit || 300) : credit, segment_seconds: 0, created_at: '2026-11-27T10:00:00Z' };
+  const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', ai_paused: false, remaining_seconds: active ? (credit || 300) : credit, segment_seconds: 0, created_at: '2026-11-27T10:00:00Z' };
   let history = ai ? [{ id: 'c1', sender: 'client', body: 'Il va revenir ?', created_at: '2026-11-27T10:00:30Z' }, { id: 'l1', sender: 'laura', body: 'Coucou ma belle', created_at: '2026-11-27T10:00:40Z', ai: true }] : [], messageNumber = 0;
   const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })), idle_left: room.state === 'active' ? idleLeft : null, ...(admin && ai ? { ai_mode: aiDraft ? 'draft' : 'auto', ai_draft: aiDraft } : {}) });
   const context = {
@@ -36,10 +36,14 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
       else if (url.endsWith('/admin/presence') && !options?.body) data = { status: lauraStatus || 'offline' };
       else if (url.endsWith('/presence') || url.endsWith('/heartbeat')) data = { success: true };
       else if (url.endsWith('/rooms')) data = [{ ...room }];
+      else if (url.endsWith('/ai')) {
+        if (failTakeover) return { ok: false, status: 503, json: async () => ({ error: 'Reprise impossible' }) };
+        room.ai_paused = JSON.parse(options.body).paused; data = snapshot();
+      }
       else if (url.endsWith('/messages')) {
         if (failSend) return { ok: false, status: 503, json: async () => ({ error: 'Test: connexion interrompue' }) };
         const payload = JSON.parse(options.body);
-        history.push({ id: String(++messageNumber), sender: 'client', body: payload.body, created_at: '2026-11-27T10:01:00Z' }); data = {};
+        history.push({ id: String(++messageNumber), sender: admin ? 'laura' : 'client', body: payload.body, created_at: '2026-11-27T10:01:00Z' }); data = {};
       } else if (url.endsWith('/stop')) { room.state = 'paused'; data = room; }
       else if (url.endsWith('/end')) { room.state = 'ended'; data = snapshot(); }
       else data = snapshot();
@@ -104,6 +108,37 @@ async function run() {
   const draft = await fixture({ admin: true, active: true, ai: true, aiDraft: { client_message_id: 'c1', body: 'Brouillon IA', provider: 'mock' } });
   assert.equal(draft.elements.aiPanel.hidden, false); assert.equal(draft.elements.aiDraft.textContent, 'Brouillon IA');
   draft.elements.aiUse.onclick(); assert.equal(draft.elements.message.value, 'Brouillon IA', 'Laura can use the AI draft');
+  const observe = await fixture({ admin: true, active: true, ai: true, lauraStatus: 'online' });
+  assert.match(observe.elements.aiState.textContent, /Bot actif/);
+  assert.equal(observe.elements.aiToggle.textContent, 'Prendre la main');
+  assert.equal(observe.elements.message.disabled, true, 'Observation does not allow competing manual replies');
+  assert.equal(observe.calls.filter(c => c.url.endsWith('/ai')).length, 0, 'Opening the console does not pause the bot');
+  observe.elements.message.value = 'Message à conserver';
+  observe.elements.send.onsubmit({ preventDefault() {} }); await observe.flush();
+  assert.equal(observe.calls.filter(c => c.url.endsWith('/messages')).length, 0, 'Programmatic submit cannot bypass observation');
+  observe.elements.aiToggle.onclick(); await observe.flush();
+  assert.equal(observe.room.ai_paused, true);
+  assert.equal(observe.room.state, 'active', 'Taking over keeps the consultation active');
+  assert.equal(observe.elements.timer.textContent, '05:00', 'Taking over keeps the available time');
+  assert.equal(observe.elements.aiToggle.textContent, 'Relancer le bot');
+  assert.equal(observe.elements.message.disabled, false);
+  assert.equal(observe.elements.message.focused, true);
+  assert.equal(observe.elements.message.value, 'Message à conserver', 'Taking over preserves the draft');
+  observe.elements.send.onsubmit({ preventDefault() {} }); await observe.flush();
+  assert.equal(observe.calls.filter(c => c.url.endsWith('/messages')).length, 1, 'Aura can reply after taking over');
+  observe.elements.aiToggle.onclick(); await observe.flush();
+  assert.equal(observe.room.ai_paused, false);
+  assert.match(observe.elements.aiState.textContent, /Bot actif/);
+  assert.equal(observe.elements.message.disabled, true, 'Returning control disables competing manual replies');
+  const rejected = await fixture({ admin: true, active: true, ai: true, failTakeover: true });
+  rejected.elements.aiToggle.onclick(); await rejected.flush();
+  assert.equal(rejected.room.ai_paused, false, 'Failed takeover leaves the bot in control');
+  assert.equal(rejected.elements.message.disabled, true);
+  assert.equal(rejected.elements.error.hidden, false);
+  assert.equal(rejected.elements.aiToggle.disabled, false, 'Failed takeover can be retried');
+  const notStarted = await fixture({ admin: true, ai: true });
+  assert.equal(notStarted.elements.aiToggle.disabled, true, 'No takeover before a conversation starts');
+  console.log('Manual takeover: observation, guarded submit, takeover, manual reply, resume, rejected takeover and inactive control passed.');
   const guest = await fixture({ loggedOut: true });
   assert.equal(guest.elements.loginGate.hidden, false, 'Logged-out visitor sees the login invitation');
   assert.equal(guest.elements.newRoom.hidden, true, 'No conversation without an account');

@@ -5,6 +5,7 @@ import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
 import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping, idleSecondsLeft } from './ai';
+import { cancelAiTurn, setAiPaused } from './ai-control';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
@@ -90,8 +91,8 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   const room=await act(id,actor,'heartbeat');
   const messages=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
   // Aura a relancé un client silencieux : secondes restantes avant la fermeture automatique.
-  const idle_left=room?.state==='active'?idleSecondsLeft(id,messages[0]):null;
-  return {room,messages:messages.reverse(),typing:typingRooms.has(id),idle_left};
+  const idle_left=room?.state==='active'&&!room.ai_paused?idleSecondsLeft(id,messages[0]):null;
+  return {room,messages:messages.reverse(),typing:!room.ai_paused&&typingRooms.has(id),idle_left,...(actor==='laura'?{ai_mode:aiConfig().mode}:{})};
  };
  const older=async(req:Request,res:Response,id:string)=>{
   const before=String(req.query.before??'');const beforeId=String(req.query.before_id??'');
@@ -143,6 +144,11 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  const message=async(req:Request,res:Response,id:string,actor:string)=>{
   const body=typeof req.body.body==='string'?req.body.body.trim():'';
   if(!body || body.length>2000 || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(req.body.request_id??'')){res.status(400).json({error:'Message invalide (2 000 caractères maximum).'});return;}
+  if(actor==='laura'){
+   check(await db.rpc('chat_human_send',{p_room:id,p_body:body,p_request:req.body.request_id}));
+   cancelAiTurn(id);
+   res.json(await snapshot(id,'laura'));return;
+  }
   res.json(await act(id,actor,'send',body,req.body.request_id));
  };
  const sendLimiter=rateLimit({windowMs:60000,max:40,standardHeaders:true,legacyHeaders:false});
@@ -228,7 +234,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   const action=String(req.params.action),id=String(req.params.room);
   if(action==='messages'){await message(req,res,id,'laura');return;}
   if(action==='ai'){if(typeof req.body.paused!=='boolean'){res.status(400).json({error:'Valeur invalide.'});return;}
-   check(await db.from('chat_rooms').update({ai_paused:req.body.paused}).eq('id',id));res.json({ai_paused:req.body.paused});return;}
+   await setAiPaused(db,id,req.body.paused);res.json(await snapshot(id,'laura'));return;}
   if(action==='gift'){
    // Aura offre des minutes au client (1 à 30 min).
    const minutes=Number(req.body.minutes);
@@ -245,6 +251,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    }
    res.json(await snapshot(id,'laura'));return;}
   if(!['start','stop'].includes(action)){res.status(400).json({error:'Action invalide.'});return;}
+  if(action==='start')await setAiPaused(db,id,true);
   res.json(await act(id,'laura',action));
  }));
  router.use((err:Error,_req:Request,res:Response,_next:NextFunction)=>{console.error('Chat:',err.message);res.status(503).json({error:'Action impossible. Vérifiez la connexion, le crédit et la présence des deux participants.'});});

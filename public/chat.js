@@ -6,7 +6,7 @@
   let selected = null, current = null, messages = [], olderMessages = [];
   let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
   let pending = null, outgoing = null, pollTimer = null, endedRoom = null, creditOffered = null, openRequested = false, starting = false, topUpOpen = false, lastState = {}, unread = 0, baseTitle = document.title, snapshotAt = 0, serverSeconds = 0, connected = false;
-  let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false;
+  let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false, currentAiMode = 'off';
   // Client silencieux : Aura le relance, puis la conversation se ferme (secondes données par le serveur).
   let idleLeft = null, idleAt = 0, idleRoom = null, typedAt = 0, closeAfterEnd = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
@@ -25,6 +25,7 @@
   async function task(fn, button) {
     if (busy) return;
     busy = true; clearError();
+    if (current) updateControls();
     const label = button?.textContent;
     if (button) { button.disabled = true; button.textContent = 'Un instant…'; button.setAttribute('aria-busy', 'true'); }
     try { await fn(); } catch (e) { showError(e); }
@@ -36,8 +37,9 @@
   function updateInput() {
     $('charCount').textContent = $('message').value.length.toLocaleString('fr-FR') + ' / 2 000';
     $('message').style.height = 'auto'; $('message').style.height = Math.min($('message').scrollHeight, 160) + 'px';
-    $('sendButton').disabled = busy || !connected || current?.state !== 'active' || !$('message').value.trim();
+    $('sendButton').disabled = busy || !connected || current?.state !== 'active' || observingBot() || !$('message').value.trim();
   }
+  function observingBot() { return admin && currentAiMode === 'auto' && !current?.ai_paused; }
   function showCredit(show) { if (admin) return; $('creditPanel').hidden = !show; $('showCredit').setAttribute('aria-expanded', String(show)); }
   const STATE_LABEL = { active: 'En cours', waiting: 'En attente', paused: 'En pause', ended: 'Terminée' };
   function updateControls() {
@@ -45,15 +47,20 @@
     $('sessionBadge').textContent = STATE_LABEL[current.state] || 'En pause';
     $('sessionBadge').classList.toggle('active', active);
     $('sessionBadge').classList.toggle('ended', current.state === 'ended');
-    $('message').disabled = !active || !connected;
-    $('message').placeholder = !connected ? 'Reconnexion en cours…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Aura') + '…' : 'Votre échange n’a pas encore commencé…';
+    $('message').disabled = !active || !connected || observingBot();
+    $('message').placeholder = !connected ? 'Reconnexion en cours…' : observingBot() ? 'Prenez la main pour écrire vous-même…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Aura') + '…' : 'Votre échange n’a pas encore commencé…';
     $('stop').disabled = busy || !active || !connected;
-    // Console d’Aura fermée : le client démarre lui-même l'échange, la réponse arrive tout de suite.
+    // Le client peut démarrer avec le bot, même si Aura observe depuis sa console.
     if (!admin) { $('begin').hidden = !aiLive || active || !current.remaining_seconds; $('begin').disabled = busy || !connected; }
     if (admin) $('start').disabled = busy || active || current.state === 'ended' || !current.remaining_seconds || !available || !connected;
     else { $('buy').disabled = busy || !online || !connected; $('showCredit').textContent = current.remaining_seconds ? 'Ajouter du temps' : 'Choisir mon temps'; }
     $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Aura va commencer l’échange.';
     $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente.';
+    if (admin) {
+      $('aiToggle').disabled = busy || !connected || !active || currentAiMode === 'off';
+      if (active && observingBot()) $('composerHint').textContent = 'Le bot répond. Cliquez sur « Prendre la main » pour intervenir.';
+      else if (active && current.ai_paused) $('composerHint').textContent = 'Vous répondez au client. Le bot est arrêté pour cette conversation.';
+    }
     if (!admin) clientState(active);
     updateInput(); drawTimer(); notifyParent();
   }
@@ -194,15 +201,17 @@
     $('welcome').hidden = true; $('conversation').hidden = false; if (openRequested || current.state === 'active') document.body.classList.add('in-conversation');
     $('roomName').textContent = admin ? current.name : 'Aura';
     $('roomSubtitle').textContent = admin ? 'Conversation privée avec votre client' : 'Votre guidance personnelle';
-    updateControls(); paintMessages(forceBottom); aiUi(data);
+    aiUi(data); updateControls(); paintMessages(forceBottom);
   }
   // IA : brouillon et pause côté Aura.
   function aiUi(data) {
     if (!admin) return;
-    const mode = data.ai_mode || 'off';
+    const mode = data.ai_mode || currentAiMode;
+    currentAiMode = mode;
     $('aiPanel').hidden = mode === 'off';
-    $('aiState').textContent = current.ai_paused ? 'En pause pour ce client' : mode === 'auto' ? 'Répond automatiquement' : 'Propose des brouillons';
-    $('aiToggle').textContent = current.ai_paused ? 'Réactiver' : 'Mettre en pause';
+    $('aiState').textContent = current.state === 'ended' ? 'Conversation terminée' : current.ai_paused ? 'Vous avez la main' : mode === 'auto' ? 'Bot actif · vous observez' : 'L’IA propose des brouillons';
+    $('aiToggle').textContent = current.ai_paused ? (mode === 'auto' ? 'Relancer le bot' : 'Réactiver les brouillons') : 'Prendre la main';
+    $('aiHint').textContent = current.ai_paused ? 'Écrivez au client ci-dessous. Le bot restera arrêté jusqu’à votre décision de le relancer.' : mode === 'auto' ? 'Suivez les réponses en direct. Prendre la main arrête le bot sans interrompre la consultation.' : 'Vous choisissez et envoyez les réponses. Vous pouvez aussi arrêter les brouillons.';
     const draft = mode === 'draft' && !current.ai_paused ? data.ai_draft : null;
     $('aiDraft').hidden = $('aiUse').hidden = !draft;
     if (draft) $('aiDraft').textContent = draft.body;
@@ -276,7 +285,12 @@
   }
   $('historyToggle').onclick = () => { const open = $('sidebar').classList.toggle('history-open'); $('historyToggle').setAttribute('aria-expanded', String(open)); };
   if (admin) {
-    $('aiToggle').onclick = () => task(async () => { await api(base + '/' + selected + '/ai', { paused: !current.ai_paused }); await refresh(); });
+    $('aiToggle').onclick = () => task(async () => {
+      if (!current || current.state !== 'active') return;
+      const id = selected, version = ++selectedVersion;
+      const data = await api(base + '/' + id + '/ai', { paused: !current.ai_paused });
+      if (id === selected && version === selectedVersion) { render(data); if (current.ai_paused) $('message').focus(); }
+    });
     $('aiUse').onclick = () => { $('message').value = $('aiDraft').textContent; storeDraft(); updateInput(); $('message').focus(); };
     for (const input of document.getElementsByName('lauraStatus')) input.onchange = () => task(async () => {
       const previous = mode; mode = input.value; available = mode !== 'offline';
@@ -357,7 +371,7 @@
   });
   $('message').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!$('sendButton').disabled) $('send').requestSubmit(); } });
   $('send').onsubmit = e => { e.preventDefault();
-    const body = $('message').value.trim(); if (!body || !selected || current?.state !== 'active' || outgoing) return;
+    const body = $('message').value.trim(); if (!body || !selected || current?.state !== 'active' || outgoing || busy || observingBot()) return;
     const room = selected, originalDraft = $('message').value;
     if (!pending || pending.body !== body || pending.room !== room) pending = { body, room, request_id: crypto.randomUUID() };
     outgoing = { room, message: { id: 'pending-' + pending.request_id, sender: admin ? 'laura' : 'client', body, created_at: new Date().toISOString(), pending: true } };

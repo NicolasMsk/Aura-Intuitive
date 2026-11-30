@@ -4,8 +4,8 @@
 
    AI_MODE     off (défaut)
                draft : l'IA propose des brouillons, Aura envoie
-               auto  : l'IA répond quand la console d’Aura est fermée ;
-                       quand Aura est sur sa console, l'IA propose des brouillons
+               auto  : l'IA répond jusqu'à la prise de main explicite d’Aura,
+                       indépendamment de l'ouverture de sa console
    AI_PROVIDER mock (défaut, réponses de test) | openai | grok
    AI_MODEL    optionnel (défaut : gpt-6-luna / grok-3-mini)
    OPENAI_API_KEY ou XAI_API_KEY selon le fournisseur.
@@ -13,6 +13,8 @@
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
+export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
 import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
@@ -39,11 +41,11 @@ export async function presence(db: SupabaseClient): Promise<{ available: boolean
   return { available, onConsole: available && Date.now() - Date.parse(data?.heartbeat ?? '') < 30000 };
 }
 
-/** L'IA tient le chat quand le mode auto est actif, qu’Aura n'est pas hors ligne et que sa console est fermée. */
+/** Ouvrir la console ne coupe pas l'IA : seule la prise de main par conversation le fait. */
 export async function aiCovering(db: SupabaseClient): Promise<boolean> {
   if (aiConfig().mode !== 'auto') return false;
   const p = await presence(db);
-  return p.available && !p.onConsole;
+  return p.available;
 }
 
 /** request_id déterministe : une seule réponse IA par message client, même après redémarrage. */
@@ -184,7 +186,6 @@ export async function closeStopped(db: SupabaseClient, roomId: string): Promise<
 }
 
 /** Conversations où l'IA est en train d'« écrire » (affiché côté client : « Aura écrit… »). */
-export const typingRooms = new Set<string>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 /**
  * Délai naturel avant l'envoi : temps de lecture du message du client + temps de frappe de la réponse,
@@ -236,16 +237,16 @@ export function splitParts(body: string): string[] {
 }
 
 /** Envoie les messages un par un, avec « Aura écrit… » et un temps de frappe proportionnel à chacun. */
-async function sendParts(db: SupabaseClient, roomId: string, parts: string[], seed: string, firstDelayMs: number): Promise<void> {
+async function sendParts(db: SupabaseClient, turn: AiTurn, parts: string[], seed: string, firstDelayMs: number): Promise<void> {
   try {
     for (let i = 0; i < parts.length; i++) {
-      typingRooms.add(roomId);
+      if (!await aiTurnCurrent(db, turn)) return;
+      typingRooms.add(turn.roomId);
       // Après « je regarde, je reviens », Aura prend un vrai temps de lecture avant de répondre.
-      await sleep(i === 0 ? firstDelayMs : nextPartDelayMs(parts[i - 1]!, parts[i]!));
-      const { error } = await db.rpc('chat_ai_send', { p_room: roomId, p_body: stripPeriods(parts[i]!), p_request: requestIdFor(`${seed}:${i}`) });
-      if (error) { console.error('IA envoi:', error.message); break; }
+      if (!await waitAiTurn(turn, i === 0 ? firstDelayMs : nextPartDelayMs(parts[i - 1]!, parts[i]!))) return;
+      if (!await sendAiMessage(db, turn, stripPeriods(parts[i]!), requestIdFor(`${seed}:${i}`))) return;
     }
-  } finally { typingRooms.delete(roomId); }
+  } finally { clearAiTyping(turn); }
 }
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() + '…' : s);
@@ -435,7 +436,9 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
   // Une seule conversation à la fois, comme une vraie voyante : si une autre est en cours, on refuse (la cliente voit « Occupée »).
   const othersActive = async () => ((await db.from('chat_rooms').select('id,settled_at').eq('state', 'active').neq('id', room.id)).data ?? []) as Array<{ id: string; settled_at: string | null }>;
   if ((await othersActive()).length) throw new Error('Aura est déjà en conversation');
-  const { data: before } = await db.from('chat_rooms').select('state').eq('id', room.id).single();
+  const { data: before, error: beforeError } = await db.from('chat_rooms').select('state,ai_paused,ai_generation').eq('id', room.id).single();
+  if (beforeError || !before || before.ai_paused) throw new Error('Aura a pris la main sur cet échange');
+  const turn = aiTurn(room.id, before.ai_generation);
   const rpc = await db.rpc('chat_ai_start', { p_room: room.id });
   if (rpc.error) {
     if (!/chat_ai_start|function|schema cache/i.test(rpc.error.message)) throw new Error(rpc.error.message);
@@ -466,6 +469,7 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(60);
     const history = ((data ?? []) as Msg[]).reverse();
     if (history.length) return; // reprise : pas de nouvel accueil (la personne reprend où elle en était)
+    if (!await aiTurnCurrent(db, turn)) return;
     const startedAt = Date.now();
     typingRooms.add(room.id);
     try {
@@ -474,8 +478,8 @@ export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
       try { body = (await generateSafe(history, room.name, profile)).body; }
       catch { body = fallbackGreeting(room.name.split(' ')[0] ?? '', profile); }
       const parts = humanize(splitParts(body));
-      await sendParts(db, room.id, parts, `ai-greet:${room.id}:${history.length}`, Math.min(11000, 2400 + parts[0]!.length * 90) - (Date.now() - startedAt));
-    } finally { typingRooms.delete(room.id); }
+      await sendParts(db, turn, parts, `ai-greet:${room.id}:${history.length}`, Math.min(11000, 2400 + parts[0]!.length * 90) - (Date.now() - startedAt));
+    } finally { clearAiTyping(turn); }
   })().catch((e) => console.error('IA accueil:', e.message));
 }
 
@@ -494,7 +498,10 @@ export function startAiWorker(db: SupabaseClient, hooks: {
   const saidGoodbye = new Set<string>();
   let running = false;
 
-  async function handleRoom(room: Room & { segment_seconds?: number }, mode: AiMode, remaining?: number): Promise<void> {
+  async function handleRoom(room: Room & { segment_seconds?: number; ai_generation: number }, mode: AiMode, remaining?: number): Promise<void> {
+    const turn = aiTurn(room.id, room.ai_generation);
+    const turnKey = room.id + ':' + turn.generation;
+    if (!await aiTurnCurrent(db, turn)) return;
     const { data, error } = await db.from('chat_messages').select('id,sender,body,created_at,ai')
       .eq('room_id', room.id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(60);
     if (error || !data?.length) return;
@@ -510,35 +517,33 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         if (await giftSeconds(db, room.user_id, GRACE_SECONDS, roomGiftKey(room.id), room.id)) return;
       }
       if (graceGiven.has(room.id) && remaining <= GOODBYE_AT_S) {
-        // L'IA dit au revoir (quand Aura est sur sa console, c'est elle qui conclut).
-        if (mode === 'auto' && !saidGoodbye.has(room.id) && !sending.has(room.id) && !typingRooms.has(room.id)) {
-          saidGoodbye.add(room.id);
+        // Aura conclut elle-même uniquement après une prise de main explicite.
+        if (mode === 'auto' && !saidGoodbye.has(turnKey) && !sending.has(turnKey) && !typingRooms.has(room.id)) {
+          saidGoodbye.add(turnKey);
           const body = await generateGoodbye(history, clientTutoie(history));
-          const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: body, p_request: requestIdFor('ai-bye:' + room.id) });
-          if (sent.error) console.error('IA au revoir:', sent.error.message);
+          await sendAiMessage(db, turn, body, requestIdFor('ai-bye:' + turnKey));
         }
-        if (saidGoodbye.has(room.id)) return; // plus de nouvelle réponse : la conversation se termine
+        if (saidGoodbye.has(turnKey)) return; // plus de nouvelle réponse : la conversation se termine
       }
     }
     // Client silencieux : relance au bout d'1 minute, puis fermeture 30 s plus tard sans réponse.
-    if (mode === 'auto' && last.sender !== 'client' && !sending.has(room.id) && !typingRooms.has(room.id)) {
+    if (mode === 'auto' && last.sender !== 'client' && !sending.has(turnKey) && !typingRooms.has(room.id)) {
       const idle = Date.now() - lastActivity(room.id, last.created_at);
       if (isIdleNudge(last)) {
         if (idle > IDLE_CLOSE_MS) {
-          await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
-          await closeStopped(db, room.id);
+          await stopAiChat(db, turn);
         }
         return;
       }
       if (idle > IDLE_NUDGE_MS) {
         const pool = clientTutoie(history) ? IDLE_VARIANTS.tu : IDLE_VARIANTS.vous;
         const body = pool[last.id.charCodeAt(last.id.length - 1) % pool.length]!;
-        const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: body, p_request: requestIdFor('ai-idle:' + last.id) });
-        if (sent.error) console.error('IA relance:', sent.error.message);
+        await sendAiMessage(db, turn, body, requestIdFor('ai-idle:' + last.id + ':' + turn.generation));
         return;
       }
     }
-    if (last.sender !== 'client' || inFlight.has(last.id) || sending.has(room.id)) return;
+    const replyKey = last.id + ':' + turn.generation;
+    if (last.sender !== 'client' || inFlight.has(replyKey) || sending.has(turnKey)) return;
     // Message tout juste reçu : « Aura écrit… » s'affiche déjà, la réponse part une fois la rafale terminée.
     if (Date.now() - Date.parse(last.created_at) < 4000) { if (mode === 'auto') typingRooms.add(room.id); return; }
 
@@ -547,7 +552,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       if (existing) return;
     }
 
-    inFlight.add(last.id);
+    inFlight.add(replyKey);
     try {
       if (mode === 'auto') typingRooms.add(room.id);
       // Demande de minutes (IA seule) : Aura en offre une fois par conversation, après au moins 2 minutes d'échange.
@@ -560,32 +565,33 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         }
       }
       const reply = await generateSafe(history, room.name, await clientProfile(db, room), gift);
+      if (!await aiTurnCurrent(db, turn)) return;
       if (mode === 'draft') {
         await db.from('ai_drafts').upsert({ client_message_id: last.id, room_id: room.id, body: reply.body, provider: reply.provider }, { onConflict: 'client_message_id', ignoreDuplicates: true });
       } else {
         const parts = reply.distress ? [reply.body] : humanize(splitParts(reply.body));
         const firstDelay = reply.distress ? 0 : replyDelayMs(last.body, parts[0]!) - (Date.now() - Date.parse(last.created_at));
-        sending.add(room.id);
-        try { await sendParts(db, room.id, parts, 'ai-reply:' + last.id, firstDelay); } finally { sending.delete(room.id); }
+        sending.add(turnKey);
+        try { await sendParts(db, turn, parts, 'ai-reply:' + replyKey, firstDelay); } finally { sending.delete(turnKey); }
       }
       // Détresse : l'IA se retire de cette conversation, Aura reprend.
+      if (!await aiTurnCurrent(db, turn)) return;
       if (reply.distress) {
-        await db.from('chat_rooms').update({ ai_paused: true }).eq('id', room.id);
+        await setAiPaused(db, room.id, true);
         await hooks.onDistress?.(room, last.body).catch((e) => console.error('Alerte détresse:', e.message));
       }
     } catch (err: any) {
+      if (!await aiTurnCurrent(db, turn)) return; // Une erreur d'une ancienne réponse ne ferme pas le chat d’Aura.
       console.error('IA:', err.message);
       // L'IA ne répond pas : on prévient le client et on met l'échange en pause (aucune attente facturée).
       if (mode === 'auto') {
-        const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: AI_TROUBLE_MESSAGE, p_request: requestIdFor('ai-trouble:' + last.id) });
-        if (sent.error) console.error('IA secours:', sent.error.message);
-        await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'stop', p_body: null, p_request: null });
-        await closeStopped(db, room.id);
+        if (!await sendAiMessage(db, turn, AI_TROUBLE_MESSAGE, requestIdFor('ai-trouble:' + replyKey))) return;
+        await stopAiChat(db, turn);
       }
     } finally {
-      typingRooms.delete(room.id);
+      clearAiTyping(turn);
       // On garde la trace quelques secondes pour éviter un double traitement pendant l'écriture.
-      setTimeout(() => inFlight.delete(last.id), 90000);
+      setTimeout(() => inFlight.delete(replyKey), 90000);
     }
   }
 
@@ -595,9 +601,9 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     running = true;
     try {
       const p = await presence(db);
-      const effective: AiMode = mode === 'auto' && p.onConsole ? 'draft' : mode;
-      const { data } = await db.from('chat_rooms').select('id,name,user_id,segment_seconds').eq('state', 'active').eq('ai_paused', false);
-      const rooms = (data ?? []) as Array<Room & { segment_seconds?: number }>;
+      if (!p.available) return;
+      const { data } = await db.from('chat_rooms').select('id,name,user_id,segment_seconds,ai_generation').eq('state', 'active').eq('ai_paused', false);
+      const rooms = (data ?? []) as Array<Room & { segment_seconds?: number; ai_generation: number }>;
       for (const room of rooms) {
         if (!room.user_id || midChecked.has(room.id) || (room.segment_seconds ?? 0) < 300) continue;
         midChecked.add(room.id);
@@ -605,7 +611,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         void (async () => { if (await isRegular(db, room)) await giftSeconds(db, room.user_id!, randomGiftSeconds(), roomGiftKey(room.id), room.id); })().catch((e) => console.error('Cadeau:', e.message));
       }
       const closed = new Set<string>();
-      if (effective === 'auto') {
+      if (mode === 'auto') {
         // Présence « côté Aura » tenue par l'IA : sans elle, l'échange s'arrêterait au bout de 30 s.
         for (const room of rooms) {
           const { data: r } = await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'heartbeat', p_body: null, p_request: null });
@@ -616,7 +622,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       const balances = new Map<string, number>();
       const uids = [...new Set(rooms.map((r) => r.user_id).filter((u): u is string => !!u))];
       if (uids.length) { const { data: us } = await db.from('users').select('id,balance_seconds').in('id', uids); for (const u of us ?? []) balances.set(u.id, u.balance_seconds); }
-      for (const room of rooms) if (!closed.has(room.id)) void handleRoom(room, effective, room.user_id ? balances.get(room.user_id) : undefined);
+      for (const room of rooms) if (!closed.has(room.id)) void handleRoom(room, mode, room.user_id ? balances.get(room.user_id) : undefined).catch(err => console.error('IA conversation:', err.message));
     } catch (err: any) {
       console.error('IA boucle:', err.message);
     } finally {
