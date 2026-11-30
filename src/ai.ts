@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, endsWithQuestion, endingInstruction, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -386,6 +386,8 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const style = (profile.style as Style) || conversationStyle(`${firstClient?.id ?? ''}|${firstClient?.body ?? ''}`);
   const sensitive = isSensitive(history);
   const approach = kind === 'reading' || kind === 'followup' ? (sensitive ? null : pickApproach(history, style)) : null;
+  // Fluidité : environ une réponse sur trois finit par une question (comme la vraie Aura), pas un ping-pong question / réponse.
+  const askBack = kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? endsWithQuestion(history) : true;
   const system = [
     LAURA_SYSTEM_PROMPT,
     RULES,
@@ -404,6 +406,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
       : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? previousClaims(history) : '',
+    kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? endingInstruction(askBack) : '',
     energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
     empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
     recentOpeners(history).length ? `Débuts de tes derniers messages (ne les réutilise pas) : ${recentOpeners(history).map((o) => '« ' + o + ' »').join(', ')}.` : '',
@@ -445,9 +448,18 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   // Pas de phrases bateau (« merci pour ta confiance », « je me suis permise »), pas de « xD » dans une phrase sérieuse.
   parts = stripLol(parts.map(cleanStockPhrases).filter(Boolean), last?.body ?? '').filter(Boolean);
   parts = parts.flatMap((p) => chunkLong(p));
+  // Bulle d'un seul mot (« Tiens », « Alors ») : rattachée à la suivante plutôt qu'envoyée seule.
+  parts = parts.reduce((acc: string[], p) => {
+    const prev = acc[acc.length - 1];
+    if (prev !== undefined && prev.trim().split(/\s+/).length === 1 && !/[?!]$/.test(prev.trim())) acc[acc.length - 1] = `${prev.trim()}, ${p.charAt(0).toLowerCase()}${p.slice(1)}`;
+    else acc.push(p);
+    return acc;
+  }, []);
   // Trop de bulles : on garde les premières et la dernière (souvent la question), jamais de bulle géante.
   const max = LIMITS[kind].parts;
   if (parts.length > max) parts = [...parts.slice(0, Math.max(1, max - 1)), parts[parts.length - 1]!];
+  // Réponse prévue « sans question » qui finit quand même par une question : on retire cette dernière bulle.
+  if (!askBack && parts.length > 1 && parts[parts.length - 1]!.trim().endsWith('?')) parts = parts.slice(0, -1);
   return { body: parts.join('\n\n'), provider, distress: false, kind };
 }
 

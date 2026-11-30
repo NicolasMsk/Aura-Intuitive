@@ -213,7 +213,8 @@ export function chunkLong(text: string, maxWords = 26): string[] {
 }
 
 /** Formules vagues qui font « évasif » : la réponse est redemandée avec une conclusion nette. */
-export const HEDGE_RE = /(equilibre|energie|dynamique|patien|tournant|lach\w* prise|le temps au temps|ne forcez pas|ne force pas)/;
+// Son vocabulaire à elle reste permis : « une énergie de silence », « énergie tierce », « dynamique évitante », « lâcher prise ».
+export const HEDGE_RE = /(equilibre|energie(?! (de |d'|tierce|feminine|masculine))|dynamique(?! evitante)|patien|tournant|le temps au temps|ne forcez pas|ne force pas)/;
 export const hasHedges = (text: string) => HEDGE_RE.test(flat(text));
 
 /* ── Style de la conversation : même voix, façon de travailler différente d'une conversation à l'autre ── */
@@ -458,6 +459,18 @@ export function relationRules(p: Profile, tutoie: boolean): string {
     ? `La personne te tutoie${tutoie ? '' : ' (dans vos échanges précédents)'} : tutoie-la aussi, dès maintenant.`
     : rel === 'regular' ? 'Tutoie-la.' : 'Vouvoie-la tant qu\'elle ne te tutoie pas.';
   return `${base}\n${address}${recent ? "\nVous vous êtes parlé il y a moins de 48 h : tu peux dire « Re » ou faire comme une conversation qui reprend." : ''}`;
+}
+
+/** Comme la vraie Aura : peu de questions. Après une réponse qui finissait par une question, presque jamais de nouvelle question. */
+export function endsWithQuestion(history: Msg[], rnd = Math.random): boolean {
+  const prev = lastReply(history).trim();
+  if (!prev) return rnd() < 0.4;
+  return rnd() < (prev.endsWith('?') ? 0.1 : 0.4);
+}
+export function endingInstruction(question: boolean): string {
+  return question
+    ? 'FIN DE TA RÉPONSE : tu peux finir par UNE question douce et ouverte (pas un interrogatoire).'
+    : "FIN DE TA RÉPONSE : cette fois, ne termine PAS par une question. Termine par une phrase qui rassure, un conseil concret ou ce que tu continues à sentir, et laisse-la réagir.";
 }
 
 /** Ce qu'Aura a déjà annoncé dans cette conversation, rappelé pour qu'elle ne se contredise pas. */
