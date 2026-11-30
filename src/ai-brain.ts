@@ -194,7 +194,7 @@ export function stripLol(parts: string[], clientText: string): string[] {
 }
 
 /** La réponse vouvoie-t-elle la personne ? (« vous deux », « entre vous » ne comptent pas) */
-export const addressesWithVous = (text: string) => /\b(votre|vos|vous (etes|avez|allez|devez|pouvez|voulez|verrez|meritez|inquietez|conseille)|dites[- ]lui|ne vous|je vous|vous (ai|invite|offre|souhaite|propose|accompagne))\b/.test(flat(text));
+export const addressesWithVous = (text: string) => /\b(votre|vos|vous (etes|avez|allez|devez|pouvez|voulez|verrez|meritez|inquietez|conseille)|dites[- ](lui|moi)|ne vous|je vous|(pour|avec|a) vous|vous (ai|invite|offre|souhaite|propose|accompagne))\b/.test(flat(text));
 
 /** La réponse tutoie-t-elle la personne ? (pour une cliente qui vouvoie) */
 export const addressesWithTu = (text: string) => /\b(tu|toi|ton|ta|tes)\b|\bt'(?!il|elle|on)[a-z]|\bdis-moi\b|\bte (dis|conseille|guider|trotte|sens|propose)\b/.test(flat(text));

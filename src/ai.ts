@@ -106,10 +106,24 @@ export const randomGiftSeconds = () => 60 * (1 + Math.floor(Math.random() * 4));
  */
 export const IDLE_NUDGE_MS = Number(process.env.AI_IDLE_NUDGE_MS) || 60 * 1000;
 export const IDLE_CLOSE_MS = Number(process.env.AI_IDLE_CLOSE_MS) || 30 * 1000;
-export const IDLE_MESSAGES = [
-  "Vous êtes toujours là ? 🙏 Je ne reçois plus vos messages…\n\nÉcrivez-moi pour continuer, sinon notre échange se fermera dans 30 secondes ❤️",
-  "Coucou, vous êtes là ? Je ne reçois plus rien de votre côté 🙏\n\nSi vous voulez continuer, écrivez-moi : sans réponse, la conversation se fermera dans 30 secondes ✨",
-];
+/** Relances variées (tu / vous) : la liste sert aussi à reconnaître une relance déjà envoyée. */
+export const IDLE_VARIANTS = {
+  vous: [
+    "Vous êtes toujours là ? 🙏 Je ne reçois plus vos messages…\n\nÉcrivez-moi pour continuer, sinon notre échange se fermera dans 30 secondes ❤️",
+    "Coucou, vous êtes là ? Je ne reçois plus rien de votre côté 🙏\n\nSi vous voulez continuer, écrivez-moi : sans réponse, la conversation se fermera dans 30 secondes ✨",
+    "Je vous attends 😊 Vous êtes encore avec moi ?\n\nSans message de votre part, l'échange se fermera dans 30 secondes",
+    "Petit silence de votre côté… tout va bien ? 🙏\n\nRépondez-moi pour qu'on continue, sinon je fermerai la conversation dans 30 secondes",
+    "Vous m'entendez toujours ? 😊 Je ne vois plus rien arriver\n\nDites-moi si on continue : sans réponse, la conversation se ferme dans 30 secondes ❤️",
+  ],
+  tu: [
+    "Tu es toujours là ? 🙏 Je ne reçois plus tes messages…\n\nÉcris-moi pour continuer, sinon notre échange se fermera dans 30 secondes ❤️",
+    "Coucou, tu es là ? Je ne reçois plus rien de ton côté 🙏\n\nSi tu veux continuer, écris-moi : sans réponse, la conversation se fermera dans 30 secondes ✨",
+    "Je t'attends 😊 Tu es encore avec moi ?\n\nSans message de ta part, l'échange se fermera dans 30 secondes",
+    "Petit silence de ton côté… tout va bien ? 🙏\n\nRéponds-moi pour qu'on continue, sinon je fermerai la conversation dans 30 secondes",
+    "Tu m'entends toujours ? 😊 Je ne vois plus rien arriver\n\nDis-moi si on continue : sans réponse, la conversation se ferme dans 30 secondes ❤️",
+  ],
+};
+export const IDLE_MESSAGES = [...IDLE_VARIANTS.vous, ...IDLE_VARIANTS.tu];
 export const isIdleNudge = (m: { sender: string; body: string }) => m.sender === 'laura' && IDLE_MESSAGES.includes(m.body);
 /** Dernière frappe du client par conversation (signalée par le chat) : il écrit, il est donc présent. */
 export const clientTyping = new Map<string, number>();
@@ -125,10 +139,43 @@ export function idleSecondsLeft(roomId: string, last: { sender: string; body: st
  * juste avant la fin. Réservé aux vraies conversations (au moins 2 minutes d'échange) pour éviter les abus.
  */
 export const GRACE_SECONDS = 60, GRACE_TRIGGER_S = 20, GOODBYE_AT_S = 25, GRACE_MIN_USED_S = 120;
+/** Au revoir de secours (d'habitude il est écrit selon la conversation, voir generateGoodbye). */
 export const GOODBYE_MESSAGES = {
-  vous: "Notre temps touche à sa fin 🙏\n\nMerci pour cette belle conversation, je vous souhaite le meilleur. À très vite si vous voulez qu'on en reparle ❤️",
-  tu: "Notre temps touche à sa fin 🙏\n\nMerci pour cet échange, je t'embrasse fort. À très vite si tu veux qu'on en reparle ❤️",
+  vous: [
+    "Notre temps touche à sa fin 🙏\n\nMerci pour cette belle conversation, je vous souhaite le meilleur. À très vite si vous voulez qu'on en reparle ❤️",
+    "On arrive au bout de notre échange 🙏\n\nJe vous souhaite le meilleur, et je serai là si vous voulez qu'on en reparle ✨",
+    "C'est déjà la fin de notre temps ensemble\n\nPrenez bien ce que je vous ai dit, je pense fort à vous ❤️",
+    "Le temps est passé vite ! 🙏\n\nJe vous laisse avec tout ça, et je serai ravie de vous retrouver ✨",
+  ],
+  tu: [
+    "Notre temps touche à sa fin 🙏\n\nMerci pour cet échange, je t'embrasse fort. À très vite si tu veux qu'on en reparle ❤️",
+    "On arrive au bout de notre échange 🙏\n\nJe te souhaite le meilleur, je suis là si tu veux qu'on en reparle ✨",
+    "C'est déjà la fin de ton temps ❤️\n\nGarde bien ce que je t'ai dit, je pense fort à toi",
+    "Le temps est passé trop vite ! 🙏\n\nJe t'embrasse, et j'ai hâte d'avoir de tes nouvelles ✨",
+  ],
 };
+const GOODBYE_RULE = "Le temps de la consultation se termine maintenant. Écris 1 ou 2 messages TRÈS courts (séparés par une ligne vide, 25 mots en tout au maximum) pour lui dire au revoir chaleureusement, en lien avec ce dont vous avez parlé (ce que tu as vu, le prénom de la personne concernée s'il figure dans l'échange), sans nouvelle prédiction. Simple et sincère, comme un SMS. N'invente AUCUN prénom. Pas de formule toute faite : jamais « notre temps touche à sa fin », « prenez soin de vous », « n'hésitez pas », « je reste à votre écoute », « merci pour ce partage », « énergie », « bienveillance ». Ne pousse jamais à racheter du temps, pas de salutation d'ouverture, pas de point final.";
+/** Au revoir de fin de crédit écrit selon la conversation (jamais la même phrase), avec une formule de secours variée. */
+export async function generateGoodbye(history: Msg[], tutoie: boolean): Promise<string> {
+  const pool = tutoie ? GOODBYE_MESSAGES.tu : GOODBYE_MESSAGES.vous;
+  const fallback = pool[Math.floor(Math.random() * pool.length)]!;
+  if (aiConfig().provider === 'mock') return fallback;
+  try {
+    const focus = history.filter((m) => !GIFT_RE.test(m.body) && !isIdleNudge(m)).slice(-8).map((m) => `${m.sender === 'client' ? 'Personne' : 'Aura'} : ${m.body}`).join('\n');
+    // Prénoms présents dans l'échange : un autre prénom en majuscule serait inventé.
+    const known = new Set((focus.match(/\b[A-ZÀ-Ý][a-zà-ÿ]+\b/g) ?? []).map((w) => w.toLowerCase()));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const raw = await callModel([{ role: 'system', content: `${LAURA_SYSTEM_PROMPT}\n\n${tutoie ? 'Tu la TUTOIES.' : 'Tu la VOUVOIES.'}\n\nFin de l'échange :\n${focus}\n\n${GOODBYE_RULE}` }], 90, 0.9);
+      const text = splitParts(raw).slice(0, 2).map((x) => stripPeriods(cleanStockPhrases(stripLeadingGreeting(x)))).filter(Boolean).join('\n\n');
+      const wrong = tutoie ? addressesWithVous(text) : addressesWithTu(text);
+      const flatText = text.toLowerCase().replace(/[’‘]/g, "'").normalize('NFD').replace(/[̀-ͯ]/g, '');
+      const stock = /(touche a sa fin|prenez soin|prends soin|n'hesite|energie|bienveillance|a votre ecoute|a ton ecoute|merci pour ce partage)/.test(flatText);
+      const invented = (text.match(/(?<=[a-zà-ÿ,] )[A-ZÀ-Ý][a-zà-ÿ]+\b/g) ?? []).some((w) => !known.has(w.toLowerCase()));
+      if (text && text.split(/\s+/).length <= 32 && !wrong && !stock && !invented) return text;
+    }
+  } catch (e: any) { console.error('IA au revoir généré:', e?.message ?? e); }
+  return fallback;
+}
 /** Plus de reprise : un échange qui s'arrête (pause, crédit épuisé, absence) est terminé. */
 export async function closeStopped(db: SupabaseClient, roomId: string): Promise<boolean> {
   const { data, error } = await db.from('chat_rooms').update({ state: 'ended', ended_at: new Date().toISOString() }).eq('id', roomId).eq('state', 'paused').select('id');
@@ -451,7 +498,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         // L'IA dit au revoir (quand Aura est sur sa console, c'est elle qui conclut).
         if (mode === 'auto' && !saidGoodbye.has(room.id) && !sending.has(room.id) && !typingRooms.has(room.id)) {
           saidGoodbye.add(room.id);
-          const body = clientTutoie(history) ? GOODBYE_MESSAGES.tu : GOODBYE_MESSAGES.vous;
+          const body = await generateGoodbye(history, clientTutoie(history));
           const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: body, p_request: requestIdFor('ai-bye:' + room.id) });
           if (sent.error) console.error('IA au revoir:', sent.error.message);
         }
@@ -469,7 +516,8 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         return;
       }
       if (idle > IDLE_NUDGE_MS) {
-        const body = IDLE_MESSAGES[last.id.charCodeAt(0) % IDLE_MESSAGES.length]!;
+        const pool = clientTutoie(history) ? IDLE_VARIANTS.tu : IDLE_VARIANTS.vous;
+        const body = pool[last.id.charCodeAt(last.id.length - 1) % pool.length]!;
         const sent = await db.rpc('chat_ai_send', { p_room: room.id, p_body: body, p_request: requestIdFor('ai-idle:' + last.id) });
         if (sent.error) console.error('IA relance:', sent.error.message);
         return;
