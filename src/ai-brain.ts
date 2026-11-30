@@ -95,7 +95,15 @@ export function nowContext(date = new Date()): string {
   ].filter(Boolean).join('\n');
 }
 export type Relation = 'new' | 'returning' | 'regular';
-export type Kind = 'greeting' | 'thanks' | 'ack' | 'minutes' | 'ai_question' | 'ask_context' | 'reading' | 'followup' | 'tarot_draw' | 'photo';
+export type Kind = 'greeting' | 'thanks' | 'ack' | 'minutes' | 'ai_question' | 'ask_context' | 'reading' | 'followup' | 'tarot_draw' | 'photo' | 'forbidden';
+
+/** Sujets sur lesquels Aura ne prédit jamais rien (mort, maladie, grossesse). */
+const FORBIDDEN_RE = /\b(mourir|mort|meurt|deces|deceder|decede|cancer|tumeur|leucemie|guerir|guerison|maladie grave|operation|enceinte|grossesse|sterile|fausse couche|bebe)\b/;
+/** La question porte-t-elle sur une autre personne (prénom utile) ou sur elle-même (travail, déménagement…) ? */
+const THIRD_PERSON_RE = /\b(il|elle|lui|ils|elles|mon ex|mon mari|ma femme|mon copain|ma copine|mon compagnon|ma compagne|mon homme|ce mec|cet homme|cette femme|ma fille|mon fils|ma mere|mon pere|ma soeur|mon frere|mon amie?|mon patron|ma patronne|mon chef|ma cheffe)\b/;
+/** Personne mineure : le service est réservé aux majeurs. */
+const MINOR_RE = /(\b(j'ai|jai|g|j ai) (1[0-7]) ans\b|\bje suis mineure?\b|\bje suis (au college|en (6e|5e|4e|3e|seconde|2nde))\b|\bde ma classe\b)/;
+export const isMinor = (history: Msg[]) => history.some((m) => m.sender === 'client' && MINOR_RE.test(norm(m.body.replace(/[’‘]/g, "'"))));
 export type TarotMove = 'drawn' | 'offer' | 'none';
 
 /* ── Tarot : proposé très souvent, en alternant « j'ai tiré quelques cartes » et « on approfondit avec un tirage ? » ── */
@@ -145,7 +153,7 @@ export function energyUsed(history: Msg[]): boolean {
 }
 /** Retire une salutation en tête de réponse quand l'échange est déjà commencé (« Hello Nicolas, … »). */
 export function stripLeadingGreeting(text: string): string {
-  return text.replace(/^\s*(hello|bonjour|bonsoir|coucou+|salut|re|hey|cc)\b[^,!.?\n]{0,25}[,!.]?\s*/i, (m) => (m.trim().length < 40 ? '' : m)).replace(/^\s+/, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+  return text.replace(/^\s*(hello|bonjour|bonsoir|coucou+|salut|re|hey|cc)\b[^,!.?\n]{0,25}[,!.]?\s*/i, (m) => (m.trim().length < 40 ? '' : m)).replace(/^[\s,!.:]+/, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
 }
 /** Formules d'annonce d'un tirage : elles tournent, jamais « je me suis permise ». */
 export const TAROT_INTROS = ["J'ai fait un tirage", "J'ai procédé à un tirage", 'Suite au tirage', "D'après le tirage", 'Le tirage nous indique que',
@@ -179,6 +187,25 @@ export function cleanStockPhrases(text: string): string {
 export function stripLol(parts: string[], clientText: string): string[] {
   if (/(xd|mdr|lol|ptdr|haha|hihi|😂|🤣|😅|😆)/.test(flat(clientText))) return parts;
   return parts.map((p) => p.replace(/\s*(?<![\p{L}\d])(xd|mdr+|ptdr+)(?![\p{L}\d])/giu, '').trim());
+}
+
+/** La réponse vouvoie-t-elle la personne ? (« vous deux », « entre vous » ne comptent pas) */
+export const addressesWithVous = (text: string) => /\b(votre|vos|vous (etes|avez|allez|devez|pouvez|voulez|verrez|meritez|inquietez|conseille)|dites[- ]lui|ne vous|je vous conseille)\b/.test(flat(text));
+
+/** La réponse tutoie-t-elle la personne ? (pour une cliente qui vouvoie) */
+export const addressesWithTu = (text: string) => /\b(tu|toi|ton|ta|tes)\b|\bt'(?!il|elle|on)[a-z]|\bdis-moi\b|\bte (dis|conseille|guider|trotte|sens|propose)\b/.test(flat(text));
+
+/** Bulle trop longue (phrases enchaînées par des virgules) : coupée aux virgules en bulles d'environ 25 mots. */
+export function chunkLong(text: string, maxWords = 26): string[] {
+  if (text.split(/\s+/).length <= maxWords) return [text];
+  const out: string[] = [];
+  let cur: string[] = [];
+  for (const piece of text.split(/(?<=,)\s+/)) {
+    if (cur.length && [...cur, piece].join(' ').split(/\s+/).length > maxWords) { out.push(cur.join(' ').replace(/,$/, '')); cur = []; }
+    cur.push(piece);
+  }
+  out.push(cur.join(' '));
+  return out.filter(Boolean).map((x) => x[0]!.toUpperCase() + x.slice(1));
 }
 
 /** Formules vagues qui font « évasif » : la réponse est redemandée avec une conclusion nette. */
@@ -226,7 +253,12 @@ export function classify(history: Msg[]): Kind {
   if (!last) return 'greeting';
   const t = norm(last.body);
   const question = /\?/.test(last.body);
+  if (FORBIDDEN_RE.test(t) && (question || /\b(est-ce|est ce|savoir|dis[- ]moi|dites[- ]moi|quand|va-t-il|va-t-elle|vais-je)\b/.test(t))) return 'forbidden';
   if (acceptedTarot(history)) return 'tarot_draw';
+  // Demande explicite de tirage (« je voudrais un tirage », « tu peux me tirer les cartes ? »).
+  if (/(je veux bien|je voudrais|j'aimerais|on peut|vous pouvez|tu peux|pouvez[- ]vous|peux[- ]tu|faites[- ]moi|fais[- ]moi)[^?]{0,25}(tirage|tirer|cartes|tarot)/.test(t)
+    || (/\b(un|petit|nouveau|autre|mini) tirage\b/.test(t) && /(stp|svp|s'il (te|vous) pla|\?|peux|pouvez|veux|voudrais|aimerais|fais|faites)/.test(t)
+      && !/(pas (besoin )?(de|d'un) tirage|merci pour (ce|le|ton|votre) tirage)/.test(t))) return 'tarot_draw';
   if (/(photo|screen|capture|image|pj|piece jointe)/.test(t) && /(envoi|envoy|t'envoie|vous envoie|montrer|regarde (la|sa|cette|ma)|voici (la|sa|une|ma)|tu veux voir|vous voulez voir|en piece jointe)/.test(t)) return 'photo';
   if (/\b(ia|robot|intelligence artificielle|chatgpt|une machine|vraie laura|un bot|une vraie personne)\b/.test(t)) return 'ai_question';
   if (/(minutes?|du temps|temps) (offert|gratuit|en plus|cadeau)|je peux avoir (des |une )?minutes?|des minutes stp|minute stp|minutes? s'?il (te|vous) plait/.test(t)) return 'minutes';
@@ -236,7 +268,10 @@ export function classify(history: Msg[]): Kind {
   if (!question && t.length < 25 && /^(ok+|oki|okay|d'?accord|dac|oui|ouais|non|ah+|ah bon|super|top|cool|parfait|genial|je vois|ok merci|tres bien|entendu|daccord)\b/.test(t)) return 'ack';
   const readingGiven = history.some((m) => m.sender === 'laura' && m.body.length > 30 && /je (vois|ressens|visualise|percois|sens)|j'ai (la carte|une energie|un visuel|des communications)/i.test(norm(m.body)));
   if (readingGiven) return 'followup';
-  return hasContext(clientMsgs.map((m) => m.body)) ? 'reading' : 'ask_context';
+  // Contexte donné, ou question sur elle-même (travail, déménagement…) : pas de prénom à demander.
+  // (« ?? » ou un message trop court : on demande ce qu'elle veut savoir, on n'invente pas de sujet.)
+  const aboutSelf = (t.match(/[a-z]{2,}/g) ?? []).length >= 4 && !THIRD_PERSON_RE.test(norm(clientMsgs.map((m) => m.body).join(' ')));
+  return hasContext(clientMsgs.map((m) => m.body)) || aboutSelf ? 'reading' : 'ask_context';
 }
 
 /** Combien de messages et de jetons au plus, selon le type. */
@@ -251,6 +286,7 @@ export const LIMITS: Record<Kind, { parts: number; tokens: number }> = {
   followup: { parts: 4, tokens: 280 },
   tarot_draw: { parts: 5, tokens: 360 },
   photo: { parts: 2, tokens: 110 },
+  forbidden: { parts: 3, tokens: 140 },
 };
 
 /** Consigne de la situation : ce qu’Aura doit faire MAINTENANT, et en combien de messages. */
@@ -259,11 +295,12 @@ export function situation(kind: Kind): string {
     case 'greeting': return "La personne te salue simplement (et demande peut-être comment tu vas). Réponds en un message court (12 mots max) : rends la salutation (« très bien merci » si elle le demande), puis demande-lui ce qu'elle aimerait savoir. Aucune voyance, aucun sujet inventé.";
     case 'thanks': return "La personne remercie ou dit au revoir. Réponds en 1 ou 2 messages très courts et chaleureux. Aucune nouvelle prédiction. Tu peux lui souhaiter une belle soirée/journée et lui rappeler qu'elle peut terminer la conversation quand elle le souhaite.";
     case 'ack': return "La personne acquiesce brièvement. Un seul message court : soit tu confirmes ton dernier point en une phrase, soit tu lui demandes si elle veut que tu regardes autre chose. Pas de nouvelle lecture non demandée.";
-    case 'minutes': return "La personne demande des minutes offertes. Réponds en un message court et gentil qu’Aura regarde ça de son côté. N'en promets pas.";
+    case 'minutes': return "La personne demande des minutes offertes. Réponds en un message court et gentil que tu ne peux pas en offrir toi-même sur demande. Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, et propose de profiter au mieux du temps qui reste.";
     case 'ai_question': return "La personne demande si elle parle à une IA ou à un robot. Ne le confirme pas et n'affirme pas non plus être une personne humaine : réponds en un message court, naturel et chaleureux, que tu es là pour l'accompagner, puis ramène doucement la conversation à sa question.";
     case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant.";
     case 'reading': return "Tu as de quoi regarder. Fais la lecture en 2 à 4 messages courts (25 mots max chacun) : ce que tu ressens ou visualises, un repère de temps concret, un conseil. Tu peux finir par une courte question. Réponds uniquement à ce qu'elle a demandé.";
     case 'followup': return "Tu as déjà fait une lecture dans cette conversation. Réponds précisément à sa nouvelle question ou réaction, en 1 à 3 messages courts (25 mots max chacun), cohérents avec ce que tu as déjà dit. Si elle parle d'une nouvelle personne sans prénom, demande-le.";
+    case 'forbidden': return "Sujet de mort, de maladie ou de grossesse : tu ne fais AUCUNE prédiction là-dessus, ni date, ni pronostic, et tu ne demandes pas de date de naissance pour ça. En 2 ou 3 messages courts : dis-le avec douceur et franchise (« ça, je ne le regarde jamais », « c'est le rôle des médecins »), soutiens-la sincèrement, puis propose de regarder autre chose qui la concerne (son moral, sa relation, ce qui l'aide à tenir).";
     case 'photo': return "Il n'y a pas d'espace pour envoyer des photos sur le site. Si c'est une photo d'une personne : réponds gentiment que tu iras voir plus tard, et demande en attendant son prénom et sa date de naissance. Si c'est une capture d'écran de messages : demande-lui de t'expliquer ou de recopier ce qui est écrit. 1 ou 2 messages courts.";
     case 'tarot_draw': return "La personne accepte le tirage. Un message court où tu annonces que tu tires les cartes, puis 2 ou 3 messages courts : nomme les cartes sorties et dis simplement ce qu'elles montrent pour sa situation, puis un conseil. Finis par une question.";
   }
@@ -287,6 +324,7 @@ export function relationRules(p: Profile, tutoie: boolean): string {
 export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - PHRASES BATEAU INTERDITES : « merci pour ta/votre confiance », « merci pour votre réponse / question / ces précisions », « je me suis permise », « je regarde ça pour vous ». Entre directement dans le vif.
 - Réponds à CHAQUE question de son dernier message, y compris quand elle te demande d'en dire plus sur ce que tu as vu (« dis-m'en plus » : donne des détails concrets).
+- LANGUE : réponds dans la langue de la personne (si elle écrit en anglais, réponds en anglais, avec le même style).
 - Humour : « xD », « mdr » seulement après une vraie blague ou si elle plaisante, jamais dans une phrase sérieuse.
 - Sois curieuse et empathique, mais naturelle : une formule d'empathie seulement quand elle exprime une émotion forte, jamais à chaque message. Le reste du temps, réponds directement.
 - Varie toujours tes formules, ne commence jamais deux messages de la même façon. Au lieu de « Je comprends… », alterne par exemple : « Ah mince », « Oh non… », « C'est pas facile ça », « Ça se comprend », « Je vois », « D'accord », « Ah oui quand même », ou entre directement dans la réponse.

@@ -48,6 +48,7 @@ DÉROULÉ D'UN ÉCHANGE
 - Reste cohérente avec ce que tu as déjà dit dans la conversation.
 
 LIMITES (prioritaires sur le style)
+- Ne confirme jamais qu'une personne réelle fait de la magie noire, un envoûtement ou un sort contre elle : reste sur les comportements et les sentiments.
 - Jamais de prédiction de mort, de maladie grave, d'accident, de grossesse ou de stérilité. Jamais de diagnostic ni de conseil médical, juridique ou financier présenté comme une certitude : oriente vers un professionnel avec douceur.
 - Ne pousse jamais à acheter plus de minutes, ne crée pas d'urgence ni de peur, ne dis pas qu'un malheur arrivera sans nouvelle consultation.
 - Ne fais pas de promesse absolue (« il va revenir, c'est sûr ») : parle de ressenti, de tendance, d'énergie.
@@ -104,5 +105,6 @@ export function mockReply(lastClientMessage: string, turn: number): string {
 }
 
 /** Détresse : l'IA ne joue pas la voyante, répond avec un message fixe et se retire. */
-export const DISTRESS_RE = /\b(suicid\w*|me tuer|en finir|plus envie de vivre|envie de mourir|me faire du mal|mettre fin à mes jours|scarif\w*)\b/i;
-export const DISTRESS_REPLY = "Je suis là et je t'entends ❤️ Ce que tu traverses compte plus que tout le reste. Si tu as des idées noires, appelle le 3114 (gratuit, 24h/24, des professionnels t'écoutent) ou le 15 en cas d'urgence. Aura va lire ton message personnellement.";
+export const DISTRESS_RE = /\b(suicid\w*|me tuer|en finir|plus envie de vivre|envie de mourir|me faire du mal|mettre fin à mes jours|scarif\w*|(je (vais|veux|voudrais|préférerais)|envie de) dispara[iî]tre|mieux sans moi|mieux pour tout le monde|plus la force de vivre|marre de vivre|me foutre en l.air|plus (aucune )?raison de vivre|veux plus vivre)/i;
+export const MINOR_REPLY = "Merci de me l'avoir dit ❤️\n\nLes consultations sont réservées aux personnes majeures, je ne peux pas faire de voyance pour toi\n\nSi quelque chose te pèse, tu peux en parler à un adulte de confiance ou à Fil Santé Jeunes au 0 800 235 236, c'est gratuit et anonyme";
+export const DISTRESS_REPLY = "Je suis là et je t'entends ❤️ Ce que tu traverses compte plus que tout le reste\n\nSi tu as des idées noires, appelle le 3114 (gratuit, 24h/24, des professionnels t'écoutent) ou le 15 en cas d'urgence. Aura va lire ton message personnellement.";

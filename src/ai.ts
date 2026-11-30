@@ -13,8 +13,8 @@
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, type Profile } from './ai-brain';
+import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, type Profile } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -287,6 +287,8 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const firstName = clientName.split(' ')[0] ?? '';
   const recentClientText = history.filter((m) => m.sender === 'client').slice(-3).map((m) => m.body).join(' ');
   if (!greeting && DISTRESS_RE.test(recentClientText)) return { body: DISTRESS_REPLY, provider: 'safety', distress: true };
+  // Personne mineure : le service est réservé aux majeurs, pas de consultation.
+  if (!greeting && isMinor(history)) return { body: MINOR_REPLY, provider: 'safety', distress: false, kind: 'minor' };
 
   const { provider } = aiConfig();
   if (provider === 'mock') {
@@ -335,12 +337,26 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     messages[0]!.content += "\n\nIMPORTANT : réécris sans « équilibre », « énergie », « dynamique », « patience », « tournant », « lâcher prise ». Conclus par une réponse nette (oui / non, une date, ce qui va se passer concrètement).";
     raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
   }
+  if ((clientTutoie(history) || profile.tutoie) && addressesWithVous(raw)) {
+    // Elle tutoie : le modèle repasse parfois au « vous » — réponse redemandée au tutoiement.
+    messages[0]!.content += '\n\nIMPORTANT : tu la TUTOIES dans chaque message (tu, toi, ton, ta), jamais « vous », « votre », « vos ».';
+    raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  }
+  if (!clientTutoie(history) && !profile.tutoie && rel !== 'regular' && addressesWithTu(raw)) {
+    // Elle vouvoie : le modèle passe parfois au « tu » (références de ton) — réponse redemandée au vouvoiement.
+    messages[0]!.content += '\n\nIMPORTANT : tu la VOUVOIES dans chaque message (vous, votre, vos), jamais « tu », « ton », « ta », « toi ».';
+    raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  }
   // En cours d'échange, jamais de salutation en tête (« Hello Nicolas, … »), sauf réponse à une salutation.
   let parts = splitParts(raw);
   if (kind !== 'greeting' && history.some((m) => m.sender === 'laura')) parts = parts.map((p, i) => (i === 0 ? stripLeadingGreeting(p) : p)).filter(Boolean);
   // Pas de phrases bateau (« merci pour ta confiance », « je me suis permise »), pas de « xD » dans une phrase sérieuse.
   parts = stripLol(parts.map(cleanStockPhrases).filter(Boolean), last?.body ?? '').filter(Boolean);
-  return { body: parts.slice(0, LIMITS[kind].parts).join('\n\n'), provider, distress: false, kind };
+  parts = parts.flatMap((p) => chunkLong(p));
+  // Trop de bulles : on garde les premières et la dernière (souvent la question), jamais de bulle géante.
+  const max = LIMITS[kind].parts;
+  if (parts.length > max) parts = [...parts.slice(0, Math.max(1, max - 1)), parts[parts.length - 1]!];
+  return { body: parts.join('\n\n'), provider, distress: false, kind };
 }
 
 /**
