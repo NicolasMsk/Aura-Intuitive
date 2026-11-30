@@ -14,7 +14,7 @@
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, type Profile } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -56,10 +56,10 @@ const requestIdFor = (seed: string) => {
 export const aiHealth = { lastError: '', lastErrorAt: '', lastOkAt: '' };
 
 /** Appel à l'IA avec un second essai ; l'erreur est gardée pour le diagnostic. */
-export async function generateSafe(history: Msg[], clientName: string, profile?: Profile): Promise<{ body: string; provider: string; distress: boolean }> {
+export async function generateSafe(history: Msg[], clientName: string, profile?: Profile, gift?: GiftAnswer): Promise<{ body: string; provider: string; distress: boolean }> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const r = await generateReply(history, clientName, profile);
+      const r = await generateReply(history, clientName, profile, gift);
       aiHealth.lastOkAt = new Date().toISOString();
       return r;
     } catch (err: any) {
@@ -91,6 +91,12 @@ export async function giftSeconds(db: SupabaseClient, userId: string, seconds: n
 /** Habitué(e) : au moins 4 échanges (consultations répondues + chats de plus d'une minute). */
 export async function isRegular(db: SupabaseClient, room: Room): Promise<boolean> {
   return !!room.user_id && (await clientProfile(db, room)).visits >= 4;
+}
+/** Une seule clé par conversation : quel que soit le moment (milieu, demande, fin de crédit, fin), Aura n'offre des minutes qu'une fois. */
+export const roomGiftKey = (roomId: string) => 'cadeau:' + roomId;
+export async function roomGifted(db: SupabaseClient, roomId: string): Promise<boolean> {
+  const { count } = await db.from('transactions').select('id', { count: 'exact', head: true }).eq('stripe_session_id', roomGiftKey(roomId));
+  return (count ?? 0) > 0;
 }
 export const randomGiftSeconds = () => 60 * (1 + Math.floor(Math.random() * 4)); // 1 à 4 minutes
 
@@ -280,7 +286,7 @@ async function callModel(messages: Array<{ role: string; content: string }>, max
 }
 
 /** Génère une réponse (le plus ancien d'abord). Sans message du client en dernier : message d'accueil. */
-export async function generateReply(fullHistory: Msg[], clientName: string, profile: Profile = EMPTY_PROFILE): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
+export async function generateReply(fullHistory: Msg[], clientName: string, profile: Profile = EMPTY_PROFILE, gift: GiftAnswer = 'no'): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
   const history = fullHistory.filter((m) => !GIFT_RE.test(m.body));
   const last = history[history.length - 1];
   const greeting = !last || last.sender !== 'client';
@@ -317,7 +323,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     rel !== 'new' && profile.memory
       ? `HISTORIQUE (vos échanges PASSÉS). Sers-t'en naturellement, comme une voyante qui connaît sa cliente : rappelle ce que tu avais vu (« je reste sur ce que je vous avais dit »), reprends les prénoms, réagis aux nouvelles, sans contredire ce qui a été dit. N'invente rien qui n'y figure pas, ne mélange jamais les personnes ni les dates.\n${profile.memory}`
       : '',
-    `SITUATION (ce que tu dois faire maintenant) : ${situation(kind)}`,
+    `SITUATION (ce que tu dois faire maintenant) : ${situation(kind, gift)}`,
     kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3).join(', ')}.${tarotPhraseRule(history)}` : '',
     kind === 'reading' || kind === 'followup'
       ? (isSensitive(history) ? tarotInstruction('drawn', drawCards(1), true, false, history) : tarotInstruction(tarotMove(history), drawCards(2), false, clientTutoie(history) || !!profile.tutoie || rel === 'regular', history))
@@ -426,7 +432,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       if (remaining <= GRACE_TRIGGER_S && !graceGiven.has(room.id)) {
         graceGiven.add(room.id);
         // La clé unique empêche de l'offrir deux fois (même après un redémarrage) : false = déjà offerte.
-        if (await giftSeconds(db, room.user_id, GRACE_SECONDS, 'grace:' + room.id, room.id)) return;
+        if (await giftSeconds(db, room.user_id, GRACE_SECONDS, roomGiftKey(room.id), room.id)) return;
       }
       if (graceGiven.has(room.id) && remaining <= GOODBYE_AT_S) {
         // L'IA dit au revoir (quand Aura est sur sa console, c'est elle qui conclut).
@@ -468,7 +474,16 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     inFlight.add(last.id);
     try {
       if (mode === 'auto') typingRooms.add(room.id);
-      const reply = await generateSafe(history, room.name, await clientProfile(db, room));
+      // Demande de minutes (IA seule) : Aura en offre une fois par conversation, après au moins 2 minutes d'échange.
+      let gift: GiftAnswer = 'no';
+      if (mode === 'auto' && room.user_id && classify(history) === 'minutes') {
+        if (await roomGifted(db, room.id)) gift = 'already';
+        else if ((room.segment_seconds ?? 0) >= GRACE_MIN_USED_S) {
+          const s = randomGiftSeconds();
+          gift = await giftSeconds(db, room.user_id, s, roomGiftKey(room.id), room.id) ? s : 'already';
+        }
+      }
+      const reply = await generateSafe(history, room.name, await clientProfile(db, room), gift);
       if (mode === 'draft') {
         await db.from('ai_drafts').upsert({ client_message_id: last.id, room_id: room.id, body: reply.body, provider: reply.provider }, { onConflict: 'client_message_id', ignoreDuplicates: true });
       } else {
@@ -510,7 +525,8 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       for (const room of rooms) {
         if (!room.user_id || midChecked.has(room.id) || (room.segment_seconds ?? 0) < 300) continue;
         midChecked.add(room.id);
-        void (async () => { if (await isRegular(db, room)) await giftSeconds(db, room.user_id!, randomGiftSeconds(), 'cadeau-milieu:' + room.id, room.id); })().catch((e) => console.error('Cadeau:', e.message));
+        if (Math.random() < 0.5) continue; // habitué(e) : cadeau au milieu une fois sur deux, sinon à la fin
+        void (async () => { if (await isRegular(db, room)) await giftSeconds(db, room.user_id!, randomGiftSeconds(), roomGiftKey(room.id), room.id); })().catch((e) => console.error('Cadeau:', e.message));
       }
       const closed = new Set<string>();
       if (effective === 'auto') {

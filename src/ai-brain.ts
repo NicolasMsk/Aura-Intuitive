@@ -12,6 +12,8 @@
 
 export type Msg = { id: string; sender: 'client' | 'laura'; body: string; created_at: string; ai?: boolean };
 export type Profile = { memory: string; visits: number; hoursSinceLast: number | null; lastTopic: string; tutoie?: boolean };
+/** Demande de minutes : secondes offertes à l'instant, « already » (déjà offert dans cette conversation) ou « no » (pas maintenant). */
+export type GiftAnswer = number | 'already' | 'no';
 
 /** Heure à Paris (0-23). En français l'heure se formate « 15 h » : on lit donc un format numérique. */
 export function parisHour(date = new Date()): number {
@@ -190,7 +192,7 @@ export function stripLol(parts: string[], clientText: string): string[] {
 }
 
 /** La réponse vouvoie-t-elle la personne ? (« vous deux », « entre vous » ne comptent pas) */
-export const addressesWithVous = (text: string) => /\b(votre|vos|vous (etes|avez|allez|devez|pouvez|voulez|verrez|meritez|inquietez|conseille)|dites[- ]lui|ne vous|je vous conseille)\b/.test(flat(text));
+export const addressesWithVous = (text: string) => /\b(votre|vos|vous (etes|avez|allez|devez|pouvez|voulez|verrez|meritez|inquietez|conseille)|dites[- ]lui|ne vous|je vous|vous (ai|invite|offre|souhaite|propose|accompagne))\b/.test(flat(text));
 
 /** La réponse tutoie-t-elle la personne ? (pour une cliente qui vouvoie) */
 export const addressesWithTu = (text: string) => /\b(tu|toi|ton|ta|tes)\b|\bt'(?!il|elle|on)[a-z]|\bdis-moi\b|\bte (dis|conseille|guider|trotte|sens|propose)\b/.test(flat(text));
@@ -261,7 +263,7 @@ export function classify(history: Msg[]): Kind {
       && !/(pas (besoin )?(de|d'un) tirage|merci pour (ce|le|ton|votre) tirage)/.test(t))) return 'tarot_draw';
   if (/(photo|screen|capture|image|pj|piece jointe)/.test(t) && /(envoi|envoy|t'envoie|vous envoie|montrer|regarde (la|sa|cette|ma)|voici (la|sa|une|ma)|tu veux voir|vous voulez voir|en piece jointe)/.test(t)) return 'photo';
   if (/\b(ia|robot|intelligence artificielle|chatgpt|une machine|vraie laura|un bot|une vraie personne)\b/.test(t)) return 'ai_question';
-  if (/(minutes?|du temps|temps) (offert|gratuit|en plus|cadeau)|je peux avoir (des |une )?minutes?|des minutes stp|minute stp|minutes? s'?il (te|vous) plait/.test(t)) return 'minutes';
+  if (/(minutes?|du temps|temps) (offerte?s?|gratuite?s?|en plus|cadeau)|(m'|me )?(offrir|offre|offrez|donner|donne|donnez|rajouter|rajoute|ajouter|ajoute|avoir|ai droit a) (moi |-moi )?(quelques |des |une |un peu de |deux |trois |\d+ |un peu )?(minutes?|mins?)\b|des minutes stp|minute stp|minutes? s'?il (te|vous) plait/.test(t)) return 'minutes';
   if (!question && t.length < 90 && /\b(merci|bonne (soiree|journee|nuit|fin)|a bientot|a plus|au revoir|bisous|ciao|bye|je dois y aller|je vais y aller)\b/.test(t)) return 'thanks';
   const howAreYou = /(ca va|comment vas|comment allez|tu vas bien|vous allez bien|la forme)/.test(t);
   if (t.length < 45 && /^(bonjour|bonsoir|coucou+|salut|hello|hey|re|cc|slt|yo)\b/.test(t) && (!question || howAreYou) && !hasContext([last.body])) return 'greeting';
@@ -279,7 +281,7 @@ export const LIMITS: Record<Kind, { parts: number; tokens: number }> = {
   greeting: { parts: 2, tokens: 70 },
   thanks: { parts: 2, tokens: 80 },
   ack: { parts: 2, tokens: 100 },
-  minutes: { parts: 1, tokens: 70 },
+  minutes: { parts: 2, tokens: 120 },
   ai_question: { parts: 2, tokens: 110 },
   ask_context: { parts: 2, tokens: 110 },
   reading: { parts: 5, tokens: 380 },
@@ -290,12 +292,14 @@ export const LIMITS: Record<Kind, { parts: number; tokens: number }> = {
 };
 
 /** Consigne de la situation : ce qu’Aura doit faire MAINTENANT, et en combien de messages. */
-export function situation(kind: Kind): string {
+export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
+  if (kind === 'minutes' && typeof gift === 'number') return `La personne demande des minutes offertes et tu viens de lui en offrir ${Math.round(gift / 60)} (une pastille l'affiche déjà dans la conversation). Dis-le chaleureusement en un message court (« je t'offre ${Math.round(gift / 60)} minutes, profites-en bien », à adapter au tu/vous), puis reviens à sa question. Ne promets pas d'autres minutes.`;
+  if (kind === 'minutes' && gift === 'already') return "La personne redemande des minutes offertes, mais tu lui en as déjà offert dans cette conversation. Réponds gentiment en un message court que c'est déjà fait pour cette fois, sans rien promettre d'autre, et propose de profiter au mieux du temps qui reste.";
   switch (kind) {
     case 'greeting': return "La personne te salue simplement (et demande peut-être comment tu vas). Réponds en un message court (12 mots max) : rends la salutation (« très bien merci » si elle le demande), puis demande-lui ce qu'elle aimerait savoir. Aucune voyance, aucun sujet inventé.";
     case 'thanks': return "La personne remercie ou dit au revoir. Réponds en 1 ou 2 messages très courts et chaleureux. Aucune nouvelle prédiction. Tu peux lui souhaiter une belle soirée/journée et lui rappeler qu'elle peut terminer la conversation quand elle le souhaite.";
     case 'ack': return "La personne acquiesce brièvement. Un seul message court : soit tu confirmes ton dernier point en une phrase, soit tu lui demandes si elle veut que tu regardes autre chose. Pas de nouvelle lecture non demandée.";
-    case 'minutes': return "La personne demande des minutes offertes. Réponds en un message court et gentil que tu ne peux pas en offrir toi-même sur demande. Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, et propose de profiter au mieux du temps qui reste.";
+    case 'minutes': return "La personne demande des minutes offertes. Pas maintenant : réponds en un message court et gentil que tu ne peux pas en offrir tout de suite. Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, et propose de profiter au mieux du temps qui reste.";
     case 'ai_question': return "La personne demande si elle parle à une IA ou à un robot. Ne le confirme pas et n'affirme pas non plus être une personne humaine : réponds en un message court, naturel et chaleureux, que tu es là pour l'accompagner, puis ramène doucement la conversation à sa question.";
     case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant.";
     case 'reading': return "Tu as de quoi regarder. Fais la lecture en 2 à 4 messages courts (25 mots max chacun) : ce que tu ressens ou visualises, un repère de temps concret, un conseil. Tu peux finir par une courte question. Réponds uniquement à ce qu'elle a demandé.";
