@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, askedNameAlready, repeatRequest, NO_NAME_NOTE, turnParts, shapeInstruction, readingShape, pastOpeners, addReaction, laughInstruction, fitParts, explicitDistress, ensureHelpline, softenDates, oneMessage, chatWriting, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, askedNameAlready, repeatRequest, NO_NAME_NOTE, turnParts, shapeInstruction, readingShape, pastOpeners, addReaction, laughInstruction, fitParts, explicitDistress, softenDates, oneMessage, chatWriting, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -386,7 +386,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const approach = kind === 'reading' || kind === 'followup' ? (repeat ? 'simple' : sensitive ? null : pickApproach(history, style)) : null;
   // Peu de questions (Aura : 6,5 % de ses messages) : au plus une tous les 4 tours, jamais à la première lecture ; une question douce permise si elle va mal.
   const sad = sadnessInstruction(history);
-  const distress = explicitDistress(history); // elle dit clairement vouloir mourir : ni carte ni forme imposée, 3114 garanti
+  const distress = explicitDistress(history); // elle dit clairement vouloir mourir : ni carte ni forme imposée (le 3114 vient du modèle, jamais du code)
   const calm = !distress && !sensitive && !sad;
   const askOk = !!sad || distress || (kind !== 'reading' && questionAllowed(history));
   // Irrégulier comme Aura : nombre de messages tiré à chaque tour (1 la moitié du temps), entrée et ordre de la première lecture variés.
@@ -495,7 +495,6 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   if (kind === 'followup' && calm) parts = addReaction(parts, history, turnN); // parfois « D'accord je vois » seul avant le fond
   // Première lecture après avoir reçu prénom / date : « Super merci », puis la lecture (comme Aura).
   if (kind === 'reading' && calm && last && hasContext([last.body]) && Math.random() < 0.6) parts = [receivedLine(), ...parts];
-  if (distress) parts = ensureHelpline(parts, usesTu(history, profile)); // le 3114 à la fin, une seule fois (règle SUJETS DÉLICATS)
   return { body: parts.join('\n\n'), provider, distress: false, kind };
 }
 

@@ -865,11 +865,7 @@ export function lauraEmojis(parts: string[]): string[] {
   }).replace(/\s{2,}/g, ' ').trim()).filter(Boolean);
 }
 
-/* ── Détresse explicite : la règle SUJETS DÉLICATS de la persona dit de donner le 3114, à la fin, une seule fois.
-   Le modèle l'oublie parfois : le code l'ajoute alors simplement. Signaux explicites seulement (« en finir avec lui » n'en est pas un). */
+/* ── Détresse explicite : sert seulement en coulisse (ni carte ni forme imposée). Jamais de phrase ajoutée par le code :
+   le 3114 vient du modèle, avec ses mots (règle SUJETS DÉLICATS). Signaux explicites seulement (« en finir avec lui » n'en est pas un). */
 const HELPLINE_RE = /(envie de mourir|plus envie de vivre|(ne )?veux plus vivre|suicid[a-z]*|mettre fin a mes jours|me faire du mal|(envie de|vais|veux) me tuer|en finir avec (la vie|tout)|plus la force de vivre|marre de vivre|plus (aucune )?raison de vivre|(je vais|je veux|envie de) disparaitre(?! de (sa|ta|votre|leur|son) )|mieux sans moi)/;
 export const explicitDistress = (history: Msg[]) => HELPLINE_RE.test(flat(history.filter((m) => m.sender === 'client').slice(-3).map((m) => m.body).join(' ')));
-export function ensureHelpline(parts: string[], tu: boolean): string[] {
-  if (parts.some((x) => x.includes('3114'))) return parts;
-  return [...parts, tu ? "Tu peux aussi appeler le 3114, jour et nuit, quelqu'un t'écoutera" : "Vous pouvez aussi appeler le 3114, jour et nuit, quelqu'un vous écoutera"];
-}

@@ -165,11 +165,10 @@ assert.ok(Math.min(...delays) >= 3000 && Math.max(...delays) <= 18000 && Math.ma
 assert.ok(b.laughInstruction([C('mdr il est trop bête')]).includes('ris avec elle') && b.laughInstruction([C('il revient ?')]) === '');
 assert.deepEqual(b.lauraEmojis(['Courage 💛', 'je suis avec vous 🙏😌', 'trop bien 😂']), ['Courage', 'je suis avec vous 😌', 'trop bien']);
 assert.deepEqual(b.lauraEmojis(['Ptdrrr 😂😂😂']), ['Ptdrrr 😂😂😂']);
-// Détresse explicite : 3114 garanti à la fin, une seule fois ; « en finir avec lui » n'est pas un signal.
+// Détresse explicite : détectée en coulisse seulement ; « en finir avec lui » n'est pas un signal.
 assert.ok(b.explicitDistress([C("je veux plus vivre, j'ai envie de mourir")]) && b.explicitDistress([C('je vais disparaître et ce sera mieux pour tout le monde')]));
 assert.ok(!b.explicitDistress([C("j'ai envie d'en finir avec lui, il me tue")]) && !b.explicitDistress([C('je veux disparaître de sa vie')]));
-assert.ok(b.ensureHelpline(['Je suis avec vous'], false).at(-1).startsWith('Vous pouvez aussi appeler le 3114'));
-assert.deepEqual(b.ensureHelpline(['Appelez le 3114'], false), ['Appelez le 3114']);
+assert.equal(b.ensureHelpline, undefined); // jamais de 3114 ajouté par le code
 assert.equal(b.softenDates('Appelez le 112 ou le 15, tout de suite'), 'Appelez le 112 ou le 15, tout de suite');
 
 console.log('AI brain: oracle cards, no major arcana, no exact dates, tu only if the client says tu, straight apostrophes, message limits, allowed and banned words passed.');
