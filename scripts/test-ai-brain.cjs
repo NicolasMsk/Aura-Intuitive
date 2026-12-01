@@ -1,0 +1,128 @@
+/* Règles du « cerveau » de l'IA alignées sur la vraie Aura (bilan de 535 consultations, 18 300 messages).
+   Sans réseau : node scripts/test-ai-brain.cjs (après npm run build). Même logique que tests/test_brain.py de l'agent Voyance Tchat. */
+const assert = require('node:assert/strict');
+const b = require('../dist/ai-brain');
+const ai = require('../dist/ai');
+const { LAURA_FEW_SHOTS, LAURA_SYSTEM_PROMPT, DISTRESS_RE } = require('../dist/laura-persona');
+
+const C = (body) => ({ id: String(Math.random()), sender: 'client', body, created_at: '' });
+const L = (body) => ({ id: String(Math.random()), sender: 'laura', body, created_at: '' });
+const P = (o = {}) => ({ memory: '', visits: 0, hoursSinceLast: null, lastTopic: '', ...o });
+const runs = (n, f) => Array.from({ length: n }, f);
+
+// Oracle : jamais d'arcane majeur ; les saisons servent seulement à dater.
+for (let i = 0; i < 200; i++) {
+  const cards = b.drawCards(3);
+  assert.ok(cards.every((c) => b.ORACLE.includes(c) && !b.namesMajor(c)), cards.join());
+  assert.ok(!cards.some((c) => b.SEASON_CARDS.includes(c)));
+}
+assert.ok(runs(20, () => b.drawCards(26, Math.random, [L("J'ai la carte du désert")])).every((cs) => !cs.includes('le désert')), 'jamais deux fois la même carte');
+assert.equal(b.cardLabel('le désert'), 'la carte du désert');
+assert.equal(b.cardLabel("l'intrigue"), "la carte de l'intrigue");
+assert.equal(b.cardLabel('les festivités'), 'la carte des festivités');
+assert.deepEqual([...b.cardNames("J'ai la carte de la temporalité et le lien qui ressort")].sort(), ['lien', 'temporalite']);
+assert.ok(!b.namesACard('Le lien est bien présent, la loi du silence'), 'mots courants : pas des cartes sans « carte »');
+assert.ok(b.namesMajor('Le Chariot sort') && b.namesMajor("j'ai la carte de la lune") && !b.namesMajor('tout le monde le sait'));
+assert.ok(b.replyProblems(["J'ai l'Empereur qui sort"], [], 'carte').problems.some((x) => x.includes('arcane')));
+assert.ok(b.replyProblems(['La carte du désert montre un blocage'], [], 'carte').problems.some((x) => x.includes('montre')));
+assert.ok(!b.seasonMismatch("En temporalité j'ai la carte du printemps donc c'est courant avril"));
+assert.ok(b.seasonMismatch("J'ai la carte de l'hiver donc courant juillet"));
+for (let k = 1; k <= 4; k++) { const [card, month] = b.seasonCardFor(k); assert.ok(b.SEASON_MONTHS[card].includes(['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'].indexOf(month) + 1)); }
+assert.ok(b.timeInstruction([C('il revient quand ?')], () => 0.95).includes('carte de saison'));
+
+// Une carte dans environ une conversation sur deux, pas à chaque lecture ; approche « question » et style « curieuse » rares.
+const plain = [C('x'), L('Je le vois revenir vers vous très vite, sur la fin du mois'), C('et lui ?')];
+for (const style of Object.keys(b.STYLES)) {
+  const picks = runs(2000, () => b.pickApproach(plain, style));
+  const share = picks.filter((x) => b.CARD_APPROACHES.has(x)).length / picks.length;
+  assert.ok(share > 0.08 && share < 0.45, `${style} ${share}`);
+  assert.ok(picks.filter((x) => x === 'question').length / picks.length <= 0.07, style);
+}
+assert.ok(runs(50, () => b.pickApproach([C('x'), L("J'ai la carte du désert qui ressort"), C('et ?')], 'tarologue')).every((x) => x === 'simple'));
+const styles = runs(2000, (_, i) => b.conversationStyle(`p|${i}`));
+assert.ok(new Set(styles).size === 4 && styles.filter((s) => s === 'curieuse').length / styles.length <= 0.07);
+
+// Jamais de date au jour près.
+for (const t of ['vers le 12 décembre', 'mi-février', 'Il revient le 15', 'autour du 20']) {
+  assert.ok(b.hasExactDate(t), t);
+  assert.ok(!b.hasExactDate(b.softenDates(t)), b.softenDates(t));
+}
+for (const t of ['dans les 10 jours environ', 'courant décembre', 'Julien, né le 3 mai 1990', 'le 1er rendez-vous', 'sur la fin du mois']) assert.ok(!b.hasExactDate(t), t);
+assert.equal(b.softenDates('Vers le 12 décembre il écrit'), 'courant décembre il écrit');
+assert.ok(!b.hasExactDate("appelez le 3114 ou le 15 en cas d'urgence"), 'un numéro, pas une date');
+assert.ok(b.languageInstruction([C('Hi, will my boyfriend propose to me this year?')]).includes('anglais'));
+assert.equal(b.languageInstruction([C('Est-ce que Julien va revenir vers moi ?')]), '');
+assert.ok(!b.situation('minutes').includes('temps qui reste') || b.situation('minutes').includes('ne parle pas du temps qui reste'));
+assert.ok(b.timeInstruction([C('il revient quand ?')]).includes('JAMAIS de jour précis'));
+assert.ok(!/(^|[^a-z])mi-/.test(b.nowContext()), 'repères calculés sans « mi-mois »');
+
+// Tutoiement seulement si la cliente tutoie, jamais à cause du nombre de visites.
+const regular = P({ visits: 168 });
+assert.ok(b.relationRules(regular, false).includes('Vouvoie-la') && !b.relationRules(regular, false).includes('Tutoie-la.'));
+assert.equal(b.usesTu([C('Bonjour, il va revenir ?')], regular), false);
+assert.equal(b.usesTu([C('tu peux regarder pour lui ?')], P()), true);
+
+// Ouvertures d'Aura, et seulement elles (aucune prédiction possible dans un accueil).
+const evening = new Date('2026-12-01T18:30:00Z');
+assert.deepEqual(b.openingLines(P(), Math.random, evening), ['Bonsoir enchantée 😌', 'Comment puis-je vous aider ?']);
+assert.deepEqual(b.openingLines(P({ visits: 3, hoursSinceLast: 20 })), ['Re 😌']);
+assert.equal(b.openingLines(P({ visits: 12 }))[0], 'Coucouuu');
+assert.ok(['Des nouvelles ?', 'Alors quoi de neuf'].includes(b.openingLines(P({ visits: 12 }))[1]));
+assert.deepEqual(b.OPEN_QUESTIONS.vous, ['Comment puis-je vous aider ?', 'Oui dites-moi 😌', 'Comment ça va ?']);
+
+// Peu de questions : une au plus tous les 4 tours, jamais à la première lecture ; plus de question finale par défaut.
+assert.equal(b.questionAllowed([L('Comment puis-je vous aider ?'), C('x'), L('Il revient'), C('y')]), false);
+assert.equal(b.questionAllowed([L('Bonjour'), C('a'), L('Il revient'), C('b'), L('Oui'), C('c'), L("Pour moi c'est clair"), C('d')]), true);
+assert.ok(b.questionInstruction('reading', [C('x')]).includes('AUCUNE question'));
+assert.equal(b.endsWithQuestion, undefined);
+assert.equal(b.endingInstruction, undefined);
+
+// Limites de messages ; première lecture en un seul long message.
+assert.equal(b.LIMITS.reading.parts, 2);
+assert.ok(b.LIMITS.followup.parts <= 2);
+const reading = "Alors je vois un vrai retour vers vous, il pense à vous mais il est freiné par des craintes, il a peur de mal faire, de son côté rien n'est terminé, sur la fin du mois j'ai des communications à venir et un rapprochement";
+assert.deepEqual(b.oneMessage([reading]), [reading]);
+assert.deepEqual(b.oneMessage(['Alors je vois un retour. Il pense à vous.', 'Sur la fin du mois un visuel']), ['Alors je vois un retour, il pense à vous, sur la fin du mois un visuel']);
+assert.ok(b.chunkLong(reading).length > 1, 'les autres réponses restent découpées');
+
+// Écriture de chat : apostrophe droite, minuscule initiale ≈ 40 %, jamais sur un prénom ; corrections « *mot » rares.
+const outs = runs(600, () => ai.humanize(['C’est clair qu’il pense à vous', 'Il revient', 'Julien revient']));
+assert.ok(!outs.flat().some((x) => x.includes('’')));
+const low = outs.filter((o) => o.length === 3 && o[1] === 'il revient').length / outs.length;
+assert.ok(low > 0.25 && low < 0.6, String(low));
+assert.ok(!outs.flat().includes('julien revient'));
+assert.ok(outs.flat().filter((x) => x.startsWith('*')).length / outs.flat().length < 0.02);
+assert.ok(runs(300, () => b.chatWriting(["Ce n'est pas grave"])).flat().some((x) => x.includes("c'est pas")));
+
+// Mots : ses collocations permises, les formules vagues toujours interdites.
+assert.deepEqual(b.hedges("Il faut patienter un peu, énergie tierce, dynamique évitante, N'hésitez pas à me tenir au courant"), []);
+assert.deepEqual(b.hedges('Une énergie de blocage autour de lui'), []);
+assert.deepEqual(b.hedges('Une énergie forte'), []);
+assert.deepEqual(b.hedges('Une énergie forte', [L('Je sens une énergie lourde')]), ['energie']);
+const bad = b.hedges("Patience, c'est un tournant, n'hésitez pas à revenir, je reste disponible, un bel équilibre");
+for (const w of ['patience', 'tournant', "n'hesitez pas", 'je reste disponible', 'equilibre']) assert.ok(bad.includes(w), w);
+assert.equal(b.cleanStockPhrases('Merci pour votre confiance'), '');
+assert.equal(b.cleanStockPhrases('Merci pour votre confiance', true), 'Merci pour votre confiance');
+
+// Accusé de réception : « Super merci » environ une fois sur deux.
+const lines = runs(4000, () => b.receivedLine());
+const share = lines.filter((x) => x.startsWith('Super merci') && !x.includes('concentre')).length / lines.length;
+assert.ok(share > 0.42 && share < 0.58, String(share));
+for (const x of ['Allez je regarde ça 😌', 'Ok je regarde', "Allez c'est parti"]) assert.ok(lines.includes(x), x);
+
+// Détresse : le 3114 seulement sur un signal explicite ; tristesse ambiguë = question douce.
+for (const t of ['je sombre complètement', "je suis déprimée depuis qu'il est parti", "j'ai envie de pleurer"]) {
+  assert.ok(!DISTRESS_RE.test(t), t);
+  assert.ok(b.sadnessInstruction([C(t)]).includes('question douce'), t);
+}
+assert.ok(DISTRESS_RE.test("j'ai envie de mourir"));
+
+// Messages fixes et exemples : pas de 🙏 ni ✨, pas de « ma belle », pas de messagerie gratuite sur le site ; garde-fous présents.
+const fixed = JSON.stringify([ai.IDLE_VARIANTS, ai.GOODBYE_MESSAGES, ai.AI_TROUBLE_MESSAGE, LAURA_FEW_SHOTS, b.OPEN_QUESTIONS, b.RECEIVED_LINES]);
+assert.ok(!fixed.includes('🙏') && !fixed.includes('✨') && !fixed.includes('ma belle') && !fixed.includes('messagerie gratuite'));
+assert.ok(!LAURA_FEW_SHOTS.some((m) => m.role === 'assistant' && (b.namesMajor(m.content) || b.hasExactDate(m.content))));
+for (const w of ['GROSSESSE', 'RITUELS', 'MANIPULATION', 'DÉNIGREMENT', 'HOMME MARIÉ', 'PRÉDICTION CONTESTÉE']) assert.ok(LAURA_SYSTEM_PROMPT.includes(w), w);
+assert.ok(b.RULES.includes("Je n'ai pas la reprise de couple mais je n'ai pas la rupture de lien non plus"));
+assert.ok(!b.situation('thanks').includes('messagerie gratuite'));
+
+console.log('AI brain: oracle cards, no major arcana, no exact dates, tu only if the client says tu, straight apostrophes, message limits, allowed and banned words passed.');

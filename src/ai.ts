@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, namesACard as namesCard, FOREIGN_RE, stripForeignWords, mergeQuotes, endsWithQuestion, endingInstruction, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, softenDates, oneMessage, chatWriting, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -74,7 +74,7 @@ export async function generateSafe(history: Msg[], clientName: string, profile?:
 }
 
 /** Message envoyé si l'IA ne répond pas : l'échange se ferme pour ne pas décompter l'attente. */
-export const AI_TROUBLE_MESSAGE = "Oups, petit souci de connexion de mon côté 🙏\n\nJe ferme notre échange pour que votre temps ne soit pas décompté. Ouvrez une nouvelle conversation dans quelques instants ❤️";
+export const AI_TROUBLE_MESSAGE = "Oups, petit souci de connexion de mon côté 😌\n\nJe ferme notre échange pour que votre temps ne soit pas décompté. Ouvrez une nouvelle conversation dans quelques instants :)";
 
 /** Message spécial « cadeau » dans la conversation (affiché comme une pastille, ignoré par l'IA). */
 export const GIFT_RE = /^\[\[cadeau:(\d+)\]\]$/;
@@ -111,18 +111,18 @@ export const IDLE_CLOSE_MS = Number(process.env.AI_IDLE_CLOSE_MS) || 30 * 1000;
 /** Relances variées (tu / vous) : la liste sert aussi à reconnaître une relance déjà envoyée. */
 export const IDLE_VARIANTS = {
   vous: [
-    "Vous êtes toujours là ? 🙏 Je ne reçois plus vos messages…\n\nÉcrivez-moi pour continuer, sinon notre échange se fermera dans 30 secondes ❤️",
-    "Coucou, vous êtes là ? Je ne reçois plus rien de votre côté 🙏\n\nSi vous voulez continuer, écrivez-moi : sans réponse, la conversation se fermera dans 30 secondes ✨",
-    "Je vous attends 😊 Vous êtes encore avec moi ?\n\nSans message de votre part, l'échange se fermera dans 30 secondes",
-    "Petit silence de votre côté… tout va bien ? 🙏\n\nRépondez-moi pour qu'on continue, sinon je fermerai la conversation dans 30 secondes",
-    "Vous m'entendez toujours ? 😊 Je ne vois plus rien arriver\n\nDites-moi si on continue : sans réponse, la conversation se ferme dans 30 secondes ❤️",
+    "Vous êtes toujours là ? Je ne reçois plus vos messages…\n\nÉcrivez-moi pour continuer, sinon notre échange se fermera dans 30 secondes :)",
+    "Coucou, vous êtes là ? Je ne reçois plus rien de votre côté 😌\n\nSi vous voulez continuer, écrivez-moi : sans réponse, la conversation se fermera dans 30 secondes",
+    "Je vous attends 😌 Vous êtes encore avec moi ?\n\nSans message de votre part, l'échange se fermera dans 30 secondes",
+    "Petit silence de votre côté… tout va bien ?\n\nRépondez-moi pour qu'on continue, sinon je fermerai la conversation dans 30 secondes :)",
+    "Vous m'entendez toujours ? Je ne vois plus rien arriver\n\nDites-moi si on continue : sans réponse, la conversation se ferme dans 30 secondes 😌",
   ],
   tu: [
-    "Tu es toujours là ? 🙏 Je ne reçois plus tes messages…\n\nÉcris-moi pour continuer, sinon notre échange se fermera dans 30 secondes ❤️",
-    "Coucou, tu es là ? Je ne reçois plus rien de ton côté 🙏\n\nSi tu veux continuer, écris-moi : sans réponse, la conversation se fermera dans 30 secondes ✨",
-    "Je t'attends 😊 Tu es encore avec moi ?\n\nSans message de ta part, l'échange se fermera dans 30 secondes",
-    "Petit silence de ton côté… tout va bien ? 🙏\n\nRéponds-moi pour qu'on continue, sinon je fermerai la conversation dans 30 secondes",
-    "Tu m'entends toujours ? 😊 Je ne vois plus rien arriver\n\nDis-moi si on continue : sans réponse, la conversation se ferme dans 30 secondes ❤️",
+    "Tu es toujours là ? Je ne reçois plus tes messages…\n\nÉcris-moi pour continuer, sinon notre échange se fermera dans 30 secondes :)",
+    "Coucou, tu es là ? Je ne reçois plus rien de ton côté 😌\n\nSi tu veux continuer, écris-moi : sans réponse, la conversation se fermera dans 30 secondes",
+    "Je t'attends 😌 Tu es encore avec moi ?\n\nSans message de ta part, l'échange se fermera dans 30 secondes",
+    "Petit silence de ton côté… tout va bien ?\n\nRéponds-moi pour qu'on continue, sinon je fermerai la conversation dans 30 secondes :)",
+    "Tu m'entends toujours ? Je ne vois plus rien arriver\n\nDis-moi si on continue : sans réponse, la conversation se ferme dans 30 secondes 😌",
   ],
 };
 export const IDLE_MESSAGES = [...IDLE_VARIANTS.vous, ...IDLE_VARIANTS.tu];
@@ -144,19 +144,19 @@ export const GRACE_SECONDS = 60, GRACE_TRIGGER_S = 20, GOODBYE_AT_S = 25, GRACE_
 /** Au revoir de secours (d'habitude il est écrit selon la conversation, voir generateGoodbye). */
 export const GOODBYE_MESSAGES = {
   vous: [
-    "Notre temps touche à sa fin 🙏\n\nMerci pour cette belle conversation, je vous souhaite le meilleur. À très vite si vous voulez qu'on en reparle ❤️",
-    "On arrive au bout de notre échange 🙏\n\nJe vous souhaite le meilleur, et je serai là si vous voulez qu'on en reparle ✨",
-    "C'est déjà la fin de notre temps ensemble\n\nPrenez bien ce que je vous ai dit, je pense fort à vous ❤️",
-    "Le temps est passé vite ! 🙏\n\nJe vous laisse avec tout ça, et je serai ravie de vous retrouver ✨",
+    "Ça va toucher à sa fin la guidance, je vous remercie pour votre confiance\n\nN'hésitez pas à me tenir au courant :)",
+    "On arrive au bout de notre échange\n\nBelle soirée :* et tenez-moi au courant",
+    "C'est déjà la fin de notre temps\n\nGardez bien ce que je vous ai dit, gros bisous <3",
+    "Le temps est passé vite !\n\nCourage 😌 et n'hésitez pas à me tenir au courant",
   ],
   tu: [
-    "Notre temps touche à sa fin 🙏\n\nMerci pour cet échange, je t'embrasse fort. À très vite si tu veux qu'on en reparle ❤️",
-    "On arrive au bout de notre échange 🙏\n\nJe te souhaite le meilleur, je suis là si tu veux qu'on en reparle ✨",
-    "C'est déjà la fin de ton temps ❤️\n\nGarde bien ce que je t'ai dit, je pense fort à toi",
-    "Le temps est passé trop vite ! 🙏\n\nJe t'embrasse, et j'ai hâte d'avoir de tes nouvelles ✨",
+    "Ça va toucher à sa fin la guidance, je te remercie pour ta confiance\n\nTiens-moi au courant :)",
+    "On arrive au bout de notre échange\n\nBelle soirée :* et tiens-moi au jus",
+    "C'est déjà la fin de ton temps\n\nGarde bien ce que je t'ai dit, gros bisous <3",
+    "Le temps est passé trop vite !\n\nCourage 😌 et tiens-moi au courant",
   ],
 };
-const GOODBYE_RULE = "Le temps de la consultation se termine maintenant. Écris 1 ou 2 messages TRÈS courts (séparés par une ligne vide, 25 mots en tout au maximum) pour lui dire au revoir chaleureusement, en lien avec ce dont vous avez parlé (ce que tu as vu, le prénom de la personne concernée s'il figure dans l'échange), sans nouvelle prédiction. Simple et sincère, comme un SMS. N'invente AUCUN prénom. Pas de formule toute faite : jamais « notre temps touche à sa fin », « prenez soin de vous », « n'hésitez pas », « je reste à votre écoute », « merci pour ce partage », « énergie », « bienveillance ». Ne pousse jamais à racheter du temps, pas de salutation d'ouverture, pas de point final.";
+const GOODBYE_RULE = "Le temps de la consultation se termine maintenant. Écris 1 ou 2 messages TRÈS courts (séparés par une ligne vide, 25 mots en tout au maximum) pour lui dire au revoir chaleureusement, en lien avec ce dont vous avez parlé (le prénom de la personne concernée s'il figure dans l'échange), sans nouvelle prédiction. Simple et sincère, comme un SMS, avec ses formules à elle : « ça va toucher à sa fin la guidance, je vous remercie pour votre confiance », « N'hésitez pas à me tenir au courant :) », « Oki tenez-moi au jus », « Belle soirée :* », « Gros bisous <3 », « Courage 😌 ». N'invente AUCUN prénom. Jamais « notre temps touche à sa fin », « prenez soin de vous », « n'hésitez pas à revenir », « je reste à votre écoute », « merci pour ce partage », « énergie », « bienveillance », ni 🙏 ou ✨. Ne pousse jamais à racheter du temps, pas de salutation d'ouverture, pas de point final.";
 /** Au revoir de fin de crédit écrit selon la conversation (jamais la même phrase), avec une formule de secours variée. */
 export async function generateGoodbye(history: Msg[], tutoie: boolean): Promise<string> {
   const pool = tutoie ? GOODBYE_MESSAGES.tu : GOODBYE_MESSAGES.vous;
@@ -168,10 +168,11 @@ export async function generateGoodbye(history: Msg[], tutoie: boolean): Promise<
     const known = new Set((focus.match(/\b[A-ZÀ-Ý][a-zà-ÿ]+\b/g) ?? []).map((w) => w.toLowerCase()));
     for (let attempt = 0; attempt < 2; attempt++) {
       const raw = await callModel([{ role: 'system', content: `${LAURA_SYSTEM_PROMPT}\n\n${tutoie ? 'Tu la TUTOIES.' : 'Tu la VOUVOIES.'}\n\nFin de l'échange :\n${focus}\n\n${GOODBYE_RULE}` }], 90, 0.9);
-      const text = splitParts(raw).slice(0, 2).map((x) => stripPeriods(cleanStockPhrases(stripLeadingGreeting(x)))).filter(Boolean).join('\n\n');
+      const text = splitParts(raw).slice(0, 2).map((x) => stripPeriods(cleanStockPhrases(stripLeadingGreeting(x), true))).filter(Boolean).join('\n\n');
       const wrong = tutoie ? addressesWithVous(text) : addressesWithTu(text);
       const flatText = text.toLowerCase().replace(/[’‘]/g, "'").normalize('NFD').replace(/[̀-ͯ]/g, '');
-      const stock = /(touche a sa fin|prenez soin|prends soin|n'hesite|energie|bienveillance|a votre ecoute|a ton ecoute|merci pour ce partage)/.test(flatText);
+      // « N'hésitez pas à me tenir au courant » est d'elle ; « n'hésitez pas à revenir » ne l'est pas.
+      const stock = /(touche a sa fin|prenez soin|prends soin|n'hesite[zr]? pas(?! a me tenir au courant)|energie|bienveillance|a votre ecoute|a ton ecoute|merci pour ce partage|messagerie gratuite|🙏|✨)/u.test(flatText);
       const invented = (text.match(/(?<=[a-zà-ÿ,] )[A-ZÀ-Ý][a-zà-ÿ]+\b/g) ?? []).some((w) => !known.has(w.toLowerCase()));
       if (text && text.split(/\s+/).length <= 32 && !wrong && !stock && !invented) return text;
     }
@@ -213,15 +214,16 @@ export function nextPartDelayMs(previous: string, part: string, rnd = Math.rando
   return Math.min(PART_DELAY_MAX_MS, Math.max(PART_DELAY_MIN_MS, ms));
 }
 
-/** Petites fautes de frappe de temps en temps (lettres voisines, inversion, lettre oubliée), parfois corrigées ensuite. */
+/** Écriture de chat (apostrophe droite, minuscules, « parceque »… voir chatWriting) et petites fautes de frappe rares,
+ *  rarement corrigées (« *mot » : 0,7 % des messages d'Aura). */
 const NEAR: Record<string, string> = { a: 'zq', z: 'ae', e: 'zr', r: 'et', t: 'ry', y: 'tu', u: 'yi', i: 'uo', o: 'ip', p: 'ol', q: 'as', s: 'qd', d: 'sf', f: 'dg', g: 'fh', h: 'gj', j: 'hk', k: 'jl', l: 'km', m: 'l', w: 'x', x: 'wc', c: 'xv', v: 'cb', b: 'vn', n: 'bm' };
 export function humanize(parts: string[], rnd = Math.random): string[] {
   const out: string[] = [];
   let typos = 0;
-  for (const p of parts) {
+  for (const p of chatWriting(parts, rnd)) {
     const words = p.split(' ');
     const candidates = words.map((w, i) => (/^[a-zàâäéèêëîïôöùûüç]{5,}$/.test(w) ? i : -1)).filter((i) => i >= 0);
-    if (typos < 1 && candidates.length && rnd() < 0.07) {
+    if (typos < 1 && candidates.length && rnd() < 0.04) {
       const i = candidates[Math.floor(rnd() * candidates.length)]!;
       const w = words[i]!; const pos = 1 + Math.floor(rnd() * (w.length - 2)); const kind = rnd();
       let typo = w;
@@ -230,7 +232,7 @@ export function humanize(parts: string[], rnd = Math.random): string[] {
       else typo = w.slice(0, pos) + w.slice(pos + 1);
       if (typo !== w) {
         words[i] = typo; out.push(words.join(' ')); typos++;
-        if (rnd() < 0.75) out.push('*' + w); // comme Laura : la faute est presque toujours corrigée au message suivant
+        if (rnd() < 0.2) out.push('*' + w); // Aura ne corrige par « *mot » que dans 0,7 % de ses messages
         continue;
       }
     }
@@ -363,31 +365,25 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     return { body: mockReply(last!.body, turn), provider: 'mock', distress: false, kind: classify(history) };
   }
 
-  // Accueil : consigne isolée, sans exemples ni historique, pour qu'aucun sujet ne puisse être inventé.
-  if (greeting) {
-    // Coupure ou retour dans la demi-heure : on reprend directement (phrase choisie par le code, pas de « ravie de te retrouver »).
-    if (isRecent(profile, RECENT_RESUME_H)) return { body: resumeGreeting(profile), provider: 'resume', distress: false, kind: 'greeting' };
-    // Moins de 48 h : « Re » + une question qui change, sans « ravie de te retrouver » (contradictoire avec « Re »).
-    if (isRecent(profile, 48)) return { body: reGreeting(firstName, profile), provider: 'resume', distress: false, kind: 'greeting' };
-    const body = await callModel([{ role: 'system', content: greetingPrompt(firstName, profile) }], 100, 0.9);
-    const parts = splitParts(body).slice(0, 3);
-    // Une seule salutation : si le modèle propose deux variantes d'accueil, on garde la première.
-    const kept = parts.filter((x, i) => i === 0 || !/^\s*(bonjour|bonsoir|coucou+|hello|salut|re)\b/i.test(x));
-    return { body: kept.join('\n\n'), provider, distress: false, kind: 'greeting' };
-  }
+  // Accueil choisi par le code, les ouvertures d'Aura et seulement elles (« Bonjour enchantée 😌 », « Re 😌 », « Coucouuu ») :
+  // aucun sujet ni aucune prédiction ne peut s'y glisser.
+  if (greeting) return { body: fallbackGreeting(firstName, profile), provider: 'opening', distress: false, kind: 'greeting' };
 
   // Échange très récent (moins de 2 h) : c'est la suite de la même consultation, on ne redemande ni prénom ni date.
   const continuing = isRecent(profile, RECENT_CONTINUE_H) && !!profile.memory;
   const classified = classify(history);
-  const kind = continuing && (classified === 'ask_context' || classified === 'greeting') && history.some((m) => m.sender === 'client' && m.body.trim().length > 12) ? 'followup' : classified;
   const rel = relationOf(profile);
+  const kind = continuing && (classified === 'ask_context' || classified === 'greeting') && history.some((m) => m.sender === 'client' && m.body.trim().length > 12) ? 'followup'
+    : classified === 'ask_context' && rel !== 'new' && !!profile.memory ? 'reading' // personne connue : l'historique donne déjà prénoms et dates
+      : classified;
   // Style tiré une fois par conversation (graine : premier message du client), approche tirée à chaque réponse.
   const firstClient = history.find((m) => m.sender === 'client');
   const style = (profile.style as Style) || conversationStyle(`${firstClient?.id ?? ''}|${firstClient?.body ?? ''}`);
   const sensitive = isSensitive(history);
   const approach = kind === 'reading' || kind === 'followup' ? (sensitive ? null : pickApproach(history, style)) : null;
-  // Fluidité : environ une réponse sur trois finit par une question (comme la vraie Aura), pas un ping-pong question / réponse.
-  const askBack = kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? endsWithQuestion(history) : true;
+  // Peu de questions (Aura : 6,5 % de ses messages) : au plus une tous les 4 tours, jamais à la première lecture ; une question douce permise si elle va mal.
+  const sad = sadnessInstruction(history);
+  const askOk = !!sad || (kind !== 'reading' && questionAllowed(history));
   const system = [
     LAURA_SYSTEM_PROMPT,
     RULES,
@@ -406,9 +402,11 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
       : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? previousClaims(history) : '',
-    kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? endingInstruction(askBack) : '',
+    (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw') && !sad ? questionInstruction(kind, history) : '',
+    sad,
+    languageInstruction(history),
     lauraPhrasesInstruction(kind),
-    energyUsed(history) ? "Tu as déjà employé le mot « énergie » : ne l'emploie plus dans cette conversation." : '',
+    energyUsed(history) ? "Tu as déjà employé le mot « énergie » seul : ne l'emploie plus dans cette conversation (« énergie tierce » reste permis)." : '',
     empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
     recentOpeners(history).length ? `Débuts de tes derniers messages (ne les réutilise pas) : ${recentOpeners(history).map((o) => '« ' + o + ' »').join(', ')}.` : '',
     `RÉFÉRENCES DE TON ET DE LONGUEUR (situations fictives, à ne jamais citer ni réutiliser)\n${TONE_REFERENCES}`,
@@ -426,9 +424,10 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     messages[0]!.content += '\n\nIMPORTANT : nomme la ou les cartes sorties et ce qu\'elles montrent pour sa situation DANS CETTE RÉPONSE.';
     raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
   }
-  if (hasHedges(raw) && (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw')) {
+  const vague = hedges(raw, history);
+  if (vague.length && (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw')) {
     // Formules vagues (« patience », « équilibre », « un tournant ») : réponse redemandée avec une conclusion nette.
-    messages[0]!.content += "\n\nIMPORTANT : réécris sans « équilibre », « énergie », « dynamique », « patience », « tournant », « lâcher prise ». Conclus par une réponse nette (oui / non, une date, ce qui va se passer concrètement).";
+    messages[0]!.content += `\n\nIMPORTANT : réécris sans « ${vague.join(' », « ')} » (permis : « énergie tierce », « il faut patienter un peu », « dynamique évitante », « N'hésitez pas à me tenir au courant »). Conclus par une réponse nette (oui / non, un repère de temps, ce qui va se passer concrètement).`;
     raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
   }
   let saidPairs = new Set<string>();
@@ -447,7 +446,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
   }
   // Elle vouvoie : le modèle passe parfois au « tu » (références de ton) — réponse redemandée au vouvoiement (2 essais).
-  for (let i = 0; i < 2 && !clientTutoie(history) && !profile.tutoie && rel !== 'regular' && addressesWithTu(raw); i++) {
+  for (let i = 0; i < 2 && !usesTu(history, profile) && addressesWithTu(raw); i++) {
     if (!messages[0]!.content.includes('tu la VOUVOIES')) messages[0]!.content += '\n\nIMPORTANT : tu la VOUVOIES dans chaque message (vous, votre, vos), jamais « tu », « ton », « ta », « toi ».';
     raw = await callModel(messages, LIMITS[kind].tokens, i ? 0.5 : 0.75);
   }
@@ -460,8 +459,12 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     if (stripped.length) parts = stripped; // jamais de réponse vide (« Re :) » seul)
   }
   // Pas de phrases bateau (« merci pour ta confiance », « je me suis permise »), pas de « xD » dans une phrase sérieuse.
-  parts = stripLol(parts.map(cleanStockPhrases).filter(Boolean), last?.body ?? '').filter(Boolean);
-  parts = splitSemicolons(parts).flatMap((p) => chunkLong(p));
+  parts = stripLol(parts.map((p) => cleanStockPhrases(p, kind === 'thanks')).filter(Boolean), last?.body ?? '').filter(Boolean);
+  parts = splitSemicolons(parts).map(softenDates); // jamais de jour précis (« vers le 12 » → « sur le mois »)
+  // Première lecture : UN long message (35 à 75 mots), jamais découpé en petites bulles ; les autres réponses le sont.
+  // Les autres : une phrase par bulle (sans point, deux phrases collées se liraient d'un bloc), comme l'agent Voyance Tchat.
+  parts = kind === 'reading' ? oneMessage(mergeQuotes(parts))
+    : parts.flatMap((p) => p.split(/(?<![.\d])(?<!\b(?:M|Mme|Dr|St))\.\s+(?=[A-ZÀ-Ý])/).map((x) => x.trim()).filter(Boolean)).flatMap((p) => chunkLong(p));
   if (saidPairs.size) parts = dropRepeats(parts, saidPairs);
   // Bulle d'un seul mot (« Tiens », « Alors ») : rattachée à la suivante plutôt qu'envoyée seule.
   parts = parts.reduce((acc: string[], p) => {
@@ -475,11 +478,10 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const max = LIMITS[kind].parts;
   if (parts.length > max) parts = [...parts.slice(0, Math.max(1, max - 1)), parts[parts.length - 1]!];
   parts = mergeQuotes(parts);
-  // Première lecture après avoir reçu prénom / date : « Super merci, je me concentre un instant », puis la lecture (comme Aura).
-  const firstReading = kind === 'reading' && !history.some((m) => m.sender === 'laura' && namesCard(m.body));
-  if (firstReading && last && hasContext([last.body]) && Math.random() < 0.6) parts = [receivedLine(), ...parts];
-  // Réponse prévue « sans question » qui finit quand même par une question : on retire cette dernière bulle.
-  if (!askBack && parts.length > 1 && parts[parts.length - 1]!.trim().endsWith('?')) parts = parts.slice(0, -1);
+  // Question non prévue en fin de réponse : on retire cette dernière bulle.
+  if (!askOk && parts.length > 1 && parts[parts.length - 1]!.trim().endsWith('?')) parts = parts.slice(0, -1);
+  // Première lecture après avoir reçu prénom / date : « Super merci », puis la lecture (comme Aura).
+  if (kind === 'reading' && last && hasContext([last.body]) && Math.random() < 0.6) parts = [receivedLine(), ...parts];
   return { body: parts.join('\n\n'), provider, distress: false, kind };
 }
 
