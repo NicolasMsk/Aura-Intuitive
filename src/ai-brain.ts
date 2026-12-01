@@ -115,8 +115,11 @@ const OFFER_RE = /(tirage (du |de )?tarot|tirer (quelques |les |des )?cartes|on 
 const DRAWN_RE = /(je me suis permise|j'ai tir|fait un tirage|procede a un tirage|suite au tirage|d'apres le tirage|le tirage nous|les cartes (sont sorties|me montrent)|avec les cartes|cartes? (sortie|qui (res)?sort)|la carte (de |du |des |d')|le tirage (montre|indique|dit))/i;
 /** Arcanes majeurs (sans les cartes anxiogènes), tirés au hasard par le code. */
 export const ARCANES = ["l'Amoureux", 'la Roue de Fortune', "l'Étoile", 'le Soleil', 'la Lune', 'la Tempérance', 'le Monde', 'la Force', "l'Impératrice", "l'Empereur", 'le Chariot', 'la Justice', "l'Ermite", 'le Pendu', 'le Jugement', 'la Papesse', 'le Pape', 'le Bateleur', 'le Mat'];
-export function drawCards(n: number, rnd = Math.random): string[] {
-  const pool = [...ARCANES]; const out: string[] = [];
+export function drawCards(n: number, rnd = Math.random, history: Msg[] = []): string[] {
+  // Sans les cartes déjà sorties dans la conversation (jamais deux fois la même).
+  const said = cardNames(history.filter((m) => m.sender === 'laura').map((m) => m.body).join('\n'));
+  const fresh = ARCANES.filter((c) => !said.has(flat(c).replace(/^(l'|le |la )/, '')));
+  const pool = fresh.length >= n ? fresh : [...ARCANES]; const out: string[] = [];
   while (out.length < n && pool.length) out.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]!);
   return out;
 }
@@ -214,21 +217,21 @@ export function chunkLong(text: string, maxWords = 26): string[] {
 
 /** Formules vagues qui font « évasif » : la réponse est redemandée avec une conclusion nette. */
 // Son vocabulaire à elle reste permis : « une énergie de silence », « énergie tierce », « dynamique évitante », « lâcher prise ».
-export const HEDGE_RE = /(equilibre|energie(?! (de |d'|tierce|feminine|masculine))|dynamique(?! evitante)|patien|tournant|le temps au temps|ne forcez pas|ne force pas)/;
+export const HEDGE_RE = /(sans certitude|equilibre|energie(?! (de |d'|tierce|feminine|masculine))|dynamique(?! evitante)|patien|tournant|le temps au temps|ne forcez pas|ne force pas)/;
 export const hasHedges = (text: string) => HEDGE_RE.test(flat(text));
 
 /* ── Style de la conversation : même voix, façon de travailler différente d'une conversation à l'autre ── */
 const STYLE_HEAD = "STYLE DE CETTE CONVERSATION (garde-le jusqu'au bout, c'est ta façon de travailler aujourd'hui) : ";
 export type Style = 'franche' | 'tarologue' | 'intuitive' | 'curieuse';
 export const STYLES: Record<Style, string> = {
-  franche: STYLE_HEAD + "la franche. Tu annonces d'abord la réponse en une phrase nette (« Oui, il revient », « Non, pas avec lui »), puis la ou les cartes qui le montrent, puis une question sincère.",
-  tarologue: STYLE_HEAD + "la tarologue. Les cartes sont au centre : tu nommes chaque carte et dis en quelques mots ce qu'elle montre POUR SA SITUATION (jamais une définition de manuel), puis TA RÉPONSE NETTE qui en découle (« Donc oui, il revient », « Pour moi c'est non ») avec le repère de temps, puis une question sincère.",
-  intuitive: STYLE_HEAD + "l'intuitive. Tu commences par un ressenti ou une image concrète (une scène, un message qu'il écrit puis efface, une sensation), puis une carte le confirme, puis ta réponse, puis une question sincère.",
+  franche: STYLE_HEAD + "la franche. Tu annonces d'abord la réponse en une phrase nette (« Oui, il revient », « Non, pas avec lui »), puis la carte que tu as (« J'ai la carte de… »), puis une question sincère.",
+  tarologue: STYLE_HEAD + "la tarologue. Les cartes sont au centre : tu nommes chaque carte comme Aura (« J'ai la carte de… », « Dans mon tirage… ») et dis en quelques mots ce qu'elle veut dire POUR SA SITUATION (jamais une définition de manuel), puis TA RÉPONSE NETTE qui en découle (« Donc oui, il revient », « Pour moi c'est non ») avec le repère de temps, puis une question sincère.",
+  intuitive: STYLE_HEAD + "l'intuitive. Tu commences par un ressenti ou une image concrète (une scène, un message qu'il écrit puis efface, une sensation), puis la carte que tu as (« Et j'ai la carte de… »), puis ta réponse, puis une question sincère.",
   curieuse: STYLE_HEAD + "la curieuse. Tu t'intéresses beaucoup à la personne : tu réagis à ce qu'elle raconte et tu poses une ou deux vraies questions (comment ça s'est terminé, ce qu'il a dit, ce qu'elle ressent, ce qu'elle espère). Mais à chaque réponse tu donnes quand même ce que tu vois avec une carte, même nuancé (« plutôt oui, mais pas tout de suite »).",
 };
-export type Approach = 'carte' | 'tirage' | 'ressenti_carte' | 'question' | 'vision' | 'ressenti';
+export type Approach = 'carte' | 'tirage' | 'ressenti_carte' | 'question' | 'vision' | 'ressenti' | 'simple';
 /** Approches par style : une carte presque à chaque lecture ; « ressenti » (sans carte) reste rare. */
-export const APPROACH_WEIGHTS: Record<Style, Record<Approach, number>> = {
+export const APPROACH_WEIGHTS: Record<Style, Partial<Record<Approach, number>>> = {
   franche: { carte: 0.35, tirage: 0.15, ressenti_carte: 0.15, question: 0.2, vision: 0.08, ressenti: 0.07 },
   tarologue: { carte: 0.2, tirage: 0.5, ressenti_carte: 0.1, question: 0.12, vision: 0.05, ressenti: 0.03 },
   intuitive: { carte: 0.15, tirage: 0.1, ressenti_carte: 0.45, question: 0.12, vision: 0.1, ressenti: 0.08 },
@@ -260,6 +263,8 @@ export function pickApproach(history: Msg[], style: Style = 'franche', rnd = Mat
   if (new Set(prev.match(CARD_NAME_RE) ?? []).size >= 2 && style !== 'tarologue') banned.add('tirage'); // pas deux tirages d'affilée
   if (prev.includes('?') && /(depuis quand|c'est[- ]a[- ]dire|qu'est-ce qu|comment (ca|il|elle)|il (t'|vous )a dit quoi)/.test(prev)) banned.add('question');
   if (history.some((m) => m.sender === 'laura' && /(gravit|une rencontre|quelqu'un d'autre|un deplacement|une autre personne)/.test(flat(m.body)))) banned.add('vision');
+  // Une carte juste avant : cette fois on répond sans carte (Laura ne cite pas une carte à chaque message).
+  if (cardNames(lastReply(history)).size && rnd() < (style === 'tarologue' ? 0.35 : 0.6)) return 'simple';
   const choices = (Object.entries(APPROACH_WEIGHTS[style]) as [Approach, number][]).filter(([k]) => !banned.has(k));
   let r = rnd() * choices.reduce((a, [, w]) => a + w, 0);
   for (const [k, w] of choices) { r -= w; if (r <= 0) return k; }
@@ -293,10 +298,11 @@ export function approachInstruction(approach: Approach, cards: string[], history
   const text: Record<Approach, string> = {
     carte: `APPROCHE : glisse UNE carte (${c0}) à ta façon (« Tiens, j'ai ${c0} », « ${cap} qui tombe ! », « ${cap} qui sort, c'est clair »), et ce qu'elle dit de la personne de SA question, avec ta réponse.${ban}`,
     tirage: `APPROCHE : un vrai tirage, annoncé à ta façon et pas toujours pareil, avec 2 ou 3 cartes (${cards.join(', ')}), chacune en quelques mots pour SA situation, puis la réponse.${ban}`,
-    ressenti_carte: `APPROCHE : d'abord un ressenti ou une image concrète (un message qu'il écrit, une scène, une phrase qu'elle va entendre), puis ${c0} qui le confirme, puis ta réponse.${ban}`,
-    question: `APPROCHE : ta réponse avec une carte (${c0}), puis UNE question précise pour affiner (ce qu'il a dit exactement, comment ça s'est terminé, qui a écrit en dernier).${ban}`,
-    vision: `APPROCHE : ta réponse avec une carte (${c0}), puis UNE chose qu'elle n'a pas demandée mais que tu vois (une personne qui gravite autour, une rencontre, un déplacement, un message inattendu), sans contredire ce que tu as dit.${ban}`,
+    ressenti_carte: `APPROCHE : d'abord un ressenti ou une image concrète (un message qu'il écrit, une scène, une phrase qu'elle va entendre), puis la carte que tu as (${c0}, « j'ai la carte de… »), puis ta réponse.${ban}`,
+    question: `APPROCHE : ta réponse avec une carte (${c0}), puis UNE question douce et ouverte pour mieux la comprendre (comment elle se sent, ce qu'elle espère, où elle en est avec lui).${ban}`,
+    vision: `APPROCHE : ta réponse avec une carte (${c0}), puis UNE chose qu'elle n'a pas demandée mais que tu vois pour ELLE (un déplacement, un message inattendu, du nouveau au travail), jamais une autre personne autour de lui, sans contredire ce que tu as dit.${ban}`,
     ressenti: "APPROCHE : pas de carte cette fois. Réponds par un ressenti ou une vision précise : un détail concret (un message qu'il écrit, une scène, un lieu, une phrase qu'elle va entendre), avec ta réponse.",
+    simple: "APPROCHE : pas de carte cette fois (tu en as parlé juste avant). Réponds simplement, comme dans un vrai chat : ton avis net sur ce qu'elle vient de dire, ou un conseil concret, en peu de mots.",
   };
   return text[approach] + '\n' + timeInstruction(history);
 }
@@ -376,6 +382,52 @@ export function mergeQuotes(parts: string[]): string[] {
   return out;
 }
 
+/* ── Contrôles de la réponse : une carte « qui montre », deux cartes, une redite, un démenti ── */
+const CARD_NAMES = '(amoureux|roue de fortune|etoile|soleil|lune|temperance|monde|force|imperatrice|empereur|papesse|pape|bateleur|chariot|justice|ermite|pendu|jugement|mat)';
+const CARD_NAMED_RE = new RegExp(`(?:^|[^a-z])(?:l'|le |la )${CARD_NAMES}(?![a-z])`, 'g');
+const CARD_VERB_RE = new RegExp(`(?:^|[^a-z])(?:l'|le |la )${CARD_NAMES} (?:me |nous |vous |te )?(montre|confirme|conseille|indique|annonce|revele|suggere|evoque|parle)(?![a-z])`);
+const DENY_RE = /(?:^|[^a-z])je n'ai (?:pas|jamais) (?:parle|dit|evoque|mentionne|annonce|vu)(?: d'(?:une?|des?) | de | qu'| que )?(?:autres? |seule |vraie )?([a-z]{4,})?/;
+const STOP_WORDS = new Set(`je tu il elle on nous vous ils elles le la les un une des de du au aux et ou mais donc que qui ce ca cela se ne pas plus en y me te lui leur
+leurs mon ma mes ton ta tes son sa ses votre vos notre nos est es suis sont etre avoir ai as avez ont pour par avec sans sur dans tout tous toute tres bien oui non
+si comme moi toi vois sens ressens pense crois peut peux faire fait dire dit va vais vas aussi encore deja juste meme alors quand cette ces cet quelque
+chose rien jamais toujours ici sera serait etes etait fois`.split(/\s+/));
+const cardText = (text: string) => flat(text).replace(/tout le monde/g, '');
+export const cardNames = (text: string) => new Set([...cardText(text).matchAll(CARD_NAMED_RE)].map((m) => m[1]!));
+/** Paires de mots porteurs de sens qui se suivent (« espoir vain », « prochaines semaines », « garde calme »). */
+export function contentPairs(text: string): Set<string> {
+  const w = (flat(text).match(/[a-z0-9]+/g) ?? []).filter((x) => x.length >= 4 && !STOP_WORDS.has(x));
+  const out = new Set<string>();
+  for (let i = 1; i < w.length; i++) out.add(`${w[i - 1]} ${w[i]}`);
+  return out;
+}
+/** Ce qui ne va pas dans la réponse (consignes à redonner au modèle) et les paires déjà dites. */
+export function replyProblems(parts: string[], history: Msg[], approach: string): { problems: string[]; saidPairs: Set<string> } {
+  const text = parts.join('\n');
+  const said = history.filter((m) => m.sender === 'laura').map((m) => m.body);
+  const problems: string[] = [];
+  if (CARD_VERB_RE.test(cardText(text))) problems.push("Annonce la carte comme Aura (« J'ai la carte de… », « Dans mon tirage j'ai… », « J'ai … qui sort »), jamais « [carte] montre / confirme / conseille / indique ».");
+  if (approach !== 'tirage' && cardNames(text).size > 1) problems.push('Une seule carte dans cette réponse.');
+  const d = DENY_RE.exec(flat(text));
+  if (d?.[1] && said.some((b) => flat(b).includes(d[1]!.slice(0, 5)))) problems.push("Ne nie pas ce que tu as écrit plus haut : tu l'as bien dit. Assume-le et précise ce que tu voulais dire, en restant cohérente.");
+  const saidPairs = new Set(said.flatMap((b) => [...contentPairs(b)]));
+  const repeated = [...contentPairs(text)].filter((p) => saidPairs.has(p));
+  if (repeated.length) problems.push(`Tu te répètes (${repeated.slice(0, 4).map((r) => `« ${r} »`).join(', ')}) : dis autre chose, avec d'autres mots.`);
+  return { problems, saidPairs };
+}
+/** Dernier recours : on retire une bulle qui redit une expression déjà écrite (il en reste toujours au moins une). */
+export function dropRepeats(parts: string[], saidPairs: Set<string>): string[] {
+  const keep = parts.filter((x) => ![...contentPairs(x)].some((p) => saidPairs.has(p)));
+  return keep.length ? keep : parts.slice(0, 1);
+}
+/** Aura n'emploie pas de point-virgule : « A ; B » devient deux bulles (ou une virgule si un morceau est trop court). */
+export function splitSemicolons(parts: string[]): string[] {
+  return parts.flatMap((x) => {
+    const bits = x.split(/\s*;\s*/).map((b) => b.trim()).filter(Boolean);
+    if (bits.length > 1 && bits.every((b) => b.split(/\s+/).length >= 3)) return bits.map((b) => b[0]!.toUpperCase() + b.slice(1));
+    return [bits.length ? bits.join(', ') : x];
+  });
+}
+
 export function stripPeriods(text: string): string {
   return text
     .split('\n')
@@ -417,6 +469,8 @@ export function classify(history: Msg[]): Kind {
       && !/(pas (besoin )?(de|d'un) tirage|merci pour (ce|le|ton|votre) tirage)/.test(t))) return 'tarot_draw';
   if (/(photo|screen|capture|image|pj|piece jointe)/.test(t) && /(envoi|envoy|t'envoie|vous envoie|montrer|regarde (la|sa|cette|ma)|voici (la|sa|une|ma)|tu veux voir|vous voulez voir|en piece jointe)/.test(t)) return 'photo';
   if (/(minutes?|du temps|temps) (offerte?s?|gratuite?s?|en plus|cadeau)|(m'|me )?(offrir|offre|offrez|donner|donne|donnez|rajouter|rajoute|ajouter|ajoute|avoir|ai droit a) (moi |-moi )?(quelques |des |une |un peu de |deux |trois |\d+ |un peu )?(minutes?|mins?)\b|des minutes stp|minute stp|minutes? s'?il (te|vous) plait/.test(t)) return 'minutes';
+  // Elle remercie ET prend congé, même dans un long message : on dit au revoir, pas de nouvelle carte.
+  if (!question && /\bmerci\b/.test(t) && /\b(bisous|a bientot|au revoir|bonne (soiree|journee|nuit)|je (te|vous) tiens au courant|je (te|vous) redis)\b/.test(t)) return 'thanks';
   if (!question && t.length < 90 && /\b(merci|bonne (soiree|journee|nuit|fin)|a bientot|a plus|au revoir|bisous|ciao|bye|je dois y aller|je vais y aller)\b/.test(t)) return 'thanks';
   const howAreYou = /(ca va|comment vas|comment allez|tu vas bien|vous allez bien|la forme)/.test(t);
   if (t.length < 45 && /^(bonjour|bonsoir|coucou+|salut|hello|hey|re|cc|slt|yo)\b/.test(t) && (!question || howAreYou) && !hasContext([last.body])) return 'greeting';
@@ -526,14 +580,16 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - Humour : « xD », « mdr » seulement après une vraie blague ou si elle plaisante, jamais dans une phrase sérieuse.
 - TOUJOURS UNE RÉPONSE : la personne repart à chaque fois avec une vraie réponse (« Oui, il revient », « Non, pas avec elle », « Plutôt oui, mais pas tout de suite »), même nuancée, jamais « je ne peux pas dire ». Selon ton STYLE, elle vient en premier ou après la carte / le ressenti, mais elle est toujours là, avec le repère de temps demandé et un détail concret (comment, par quel moyen, qui fera le premier pas, le signe à guetter). Assume, rassure avec conviction.
 - INTERDITS (ça sonne évasif) : « dynamique », « équilibre », « laisser le temps au temps », « patienter », « ne forcez pas », « je reste disponible », « n'hésitez pas », expliquer une carte comme un manuel, les conseils de développement personnel.
-- Suis ton STYLE et l'APPROCHE indiquée, pas toujours le même déroulé. Les cartes reviennent presque à chaque lecture, nommées et rattachées à sa situation.
+- Suis ton STYLE et l'APPROCHE indiquée, pas toujours le même déroulé. Les cartes reviennent dans presque chaque conversation, mais pas à chaque message : UNE carte au plus par réponse (sauf tirage demandé), annoncée comme Aura (« J'ai la carte de l'Ermite… », « Dans mon tirage j'ai… », « J'ai la Lune qui sort »), jamais « [carte] montre / confirme / conseille / indique ». Jamais deux fois la même carte dans une conversation.
+- MESSAGES TRÈS COURTS : 6 à 10 mots en général (jamais plus de 15), une idée par message, pas de point-virgule.
+- NE TE RÉPÈTE PAS : chaque message apporte quelque chose de nouveau. Ne reprends jamais une expression que tu as déjà écrite plus haut (« votre espoir n'est pas vain », « dans les prochaines semaines », « garde ton calme »…), même reformulée de très près.
 - Intéresse-toi VRAIMENT à la personne : montre que tu comprends ce qu'elle vit (avec des mots simples et variés, pas une formule toute faite à chaque message), rebondis sur ce qu'elle raconte, fais-la parler.
 - EMPATHIE CHALEUREUSE : pas de « c'est dur ça », « je comprends votre inquiétude » (froid et répétitif). Rassure plutôt, avec douceur et conviction : « Je vous rassure tout de suite », « Respirez, je regarde avec vous ».
-- TIERCE PERSONNE : même quand tu vois quelqu'un qui gravite autour, rassure : dis ce que ça représente vraiment, ce qui joue en sa faveur à elle, et ce qu'elle peut faire. Jamais d'annonce brutale.
+- TIERCE PERSONNE : n'annonce JAMAIS de toi-même une autre personne dans la vie de celui ou celle dont elle parle (« une présence », « quelqu'un qui gravite autour de lui », « une autre femme »). Seulement si elle te le demande : alors tu tranches (« je ne vois pas d'énergie tierce » ou ce que tu vois), tu rassures (ce que ça représente vraiment, ce qui joue en sa faveur, ce qu'elle peut faire) et tu t'y tiens jusqu'au bout.
 - COHÉRENCE ABSOLUE : ce que tu as vu ne change pas parce qu'elle doute, insiste ou repose la question autrement. Un élément nouveau se nuance DANS LA MÊME LIGNE que tes annonces (« Je reste sur ce que je vous ai dit », puis tu précises). Jamais « oui » après « non », jamais une autre date pour le même événement. Ne parle jamais d'une personne, d'une trahison ou d'un événement qu'elle n'a pas évoqué.
 - LA BONNE PERSONNE : ta lecture porte sur la personne de SA question (si elle demande ce que ressent sa copine, tu parles de sa copine, pas de l'autre homme).
 - Si elle te remercie en passant (« merci pour les minutes »), réagis-y en quelques mots avant de continuer.
-- Si elle t'attribue quelque chose que tu n'as PAS dit (« vous dites qu'il y a une femme ? ») : dis-le simplement (« Je n'ai pas parlé d'une femme »), puis regarde quand même sa question avec une carte et donne ta réponse.
+- NE NIE JAMAIS CE QUE TU AS ÉCRIT : relis tes messages plus haut. Si elle reprend quelque chose que tu as dit, assume-le et précise ce que tu voulais dire (« Oui, c'est ce que j'ai senti, et je précise… »). Seulement si tu ne l'as VRAIMENT écrit nulle part, dis-le simplement, puis donne ta réponse à sa question.
 - ARGENT (placements, crypto, bourse, jeux d'argent, crédits) : tu peux donner ton ressenti, mais jamais de conseil financier (ni « investissez », ni « diversifiez », ni montant) ; rappelle en une phrase que pour placer son argent, il faut voir un conseiller.
 - ASTROLOGIE : seulement avec les signes donnés dans la consigne, jamais un signe deviné ; jamais tu ne demandes une date de naissance juste pour l'astrologie.
 - Varie toujours tes formules, ne commence jamais deux messages de la même façon. Au lieu de « Je comprends… », alterne par exemple : « Ah mince », « Oh non… », « C'est pas facile ça », « Ça se comprend », « Je vois », « D'accord », « Ah oui quand même », ou entre directement dans la réponse.
@@ -543,7 +599,7 @@ export const RULES = `RÈGLES DE RÉPONSE (prioritaires)
 - CONVERSATION FLUIDE, pas un ping-pong question / réponse : réagis à ce qu'elle dit, rebondis, partage ce que tu ressens. Chaque réponse lui apporte quelque chose : tu ne retiens jamais la réponse pour faire durer.
 - Ne mets jamais de point à la fin des phrases (comme Aura au téléphone) : tu peux finir par rien, « ! », « ? » ou un emoji.
 - L'échange est déjà en cours : ne salue pas (pas de « Bonjour », « Hello », « Coucou » ni le prénom en début de message), sauf si la personne vient elle-même de te saluer.
-- Varie ton vocabulaire : « je vois », « je ressens », « je visualise », « j'ai la sensation », « les cartes montrent ». Le mot « énergie » au plus une fois dans toute la conversation.
+- Varie ton vocabulaire : « je vois », « je ressens », « je visualise », « j'ai la sensation », « dans mon tirage ». Le mot « énergie » au plus une fois dans toute la conversation.
 - Réponds UNIQUEMENT à ce que la personne a écrit dans cette conversation. N'invente jamais un sujet, un prénom, une date ou une situation qu'elle n'a pas donnés.
 - Les références de ton plus bas sont des situations FICTIVES : n'en reprends jamais le contenu, les prénoms ni les sujets.
 - Écris comme dans un chat : messages séparés par une ligne vide, chacun d'une phrase ou deux, sans listes ni mise en forme.

@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, namesACard as namesCard, FOREIGN_RE, stripForeignWords, mergeQuotes, endsWithQuestion, endingInstruction, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, greetingPrompt, fallbackGreeting, clientTutoie, nowContext, tarotMove, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hasHedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, namesACard as namesCard, FOREIGN_RE, stripForeignWords, mergeQuotes, endsWithQuestion, endingInstruction, isRecent, resumeGreeting, reGreeting, RECENT_RESUME_H, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -221,7 +221,7 @@ export function humanize(parts: string[], rnd = Math.random): string[] {
   for (const p of parts) {
     const words = p.split(' ');
     const candidates = words.map((w, i) => (/^[a-zàâäéèêëîïôöùûüç]{5,}$/.test(w) ? i : -1)).filter((i) => i >= 0);
-    if (typos < 1 && candidates.length && rnd() < 0.12) {
+    if (typos < 1 && candidates.length && rnd() < 0.07) {
       const i = candidates[Math.floor(rnd() * candidates.length)]!;
       const w = words[i]!; const pos = 1 + Math.floor(rnd() * (w.length - 2)); const kind = rnd();
       let typo = w;
@@ -230,7 +230,7 @@ export function humanize(parts: string[], rnd = Math.random): string[] {
       else typo = w.slice(0, pos) + w.slice(pos + 1);
       if (typo !== w) {
         words[i] = typo; out.push(words.join(' ')); typos++;
-        if (rnd() < 0.4) out.push('*' + w);
+        if (rnd() < 0.75) out.push('*' + w); // comme Laura : la faute est presque toujours corrigée au message suivant
         continue;
       }
     }
@@ -400,9 +400,9 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
       : '',
     continuing ? `SUITE DIRECTE : vous vous êtes parlé il y a ${Math.max(1, Math.round((profile.hoursSinceLast ?? 0) * 60))} minutes. C'est la suite de la même consultation : reprends directement là où vous en étiez, sans salutation ni présentation, et ne redemande ni prénom ni date de naissance déjà donnés dans l'historique.` : '',
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind, gift)}`,
-    kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3).join(', ')}.${tarotPhraseRule(history)}` : '',
+    kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3, Math.random, history).join(', ')}.${tarotPhraseRule(history)}` : '',
     kind === 'reading' || kind === 'followup'
-      ? (approach ? approachInstruction(approach, drawCards(3), history) : tarotInstruction('drawn', drawCards(1), true, false, history))
+      ? (approach ? approachInstruction(approach, drawCards(3, Math.random, history), history) : tarotInstruction('drawn', drawCards(1, Math.random, history), true, false, history))
       : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? previousClaims(history) : '',
@@ -431,6 +431,16 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     messages[0]!.content += "\n\nIMPORTANT : réécris sans « équilibre », « énergie », « dynamique », « patience », « tournant », « lâcher prise ». Conclus par une réponse nette (oui / non, une date, ce qui va se passer concrètement).";
     raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
   }
+  let saidPairs = new Set<string>();
+  if (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw') {
+    // Carte « qui montre », deux cartes, redite, démenti de ce qu'Aura a dit : réponse redemandée une fois avec la consigne précise.
+    const check = replyProblems(splitParts(raw), history, kind === 'tarot_draw' ? 'tirage' : (approach ?? ''));
+    saidPairs = check.saidPairs;
+    if (check.problems.length) {
+      messages[0]!.content += `\n\nIMPORTANT : ${check.problems.join(' ')}`;
+      raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+    }
+  }
   if ((clientTutoie(history) || profile.tutoie) && addressesWithVous(raw)) {
     // Elle tutoie : le modèle repasse parfois au « vous » — réponse redemandée au tutoiement.
     messages[0]!.content += '\n\nIMPORTANT : tu la TUTOIES dans chaque message (tu, toi, ton, ta), jamais « vous », « votre », « vos ».';
@@ -451,7 +461,8 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   }
   // Pas de phrases bateau (« merci pour ta confiance », « je me suis permise »), pas de « xD » dans une phrase sérieuse.
   parts = stripLol(parts.map(cleanStockPhrases).filter(Boolean), last?.body ?? '').filter(Boolean);
-  parts = parts.flatMap((p) => chunkLong(p));
+  parts = splitSemicolons(parts).flatMap((p) => chunkLong(p));
+  if (saidPairs.size) parts = dropRepeats(parts, saidPairs);
   // Bulle d'un seul mot (« Tiens », « Alors ») : rattachée à la suivante plutôt qu'envoyée seule.
   parts = parts.reduce((acc: string[], p) => {
     const prev = acc[acc.length - 1];
