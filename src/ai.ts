@@ -100,7 +100,7 @@ export async function roomGifted(db: SupabaseClient, roomId: string): Promise<bo
   const { count } = await db.from('transactions').select('id', { count: 'exact', head: true }).eq('stripe_session_id', roomGiftKey(roomId));
   return (count ?? 0) > 0;
 }
-export const randomGiftSeconds = () => 60 * (1 + Math.floor(Math.random() * 4)); // 1 à 4 minutes
+export const randomGiftSeconds = () => 60 * (1 + Math.floor(Math.random() * 2)); // 1 ou 2 minutes, jamais plus
 
 /**
  * Client silencieux : après IDLE_NUDGE_MS sans message, Aura demande s'il est toujours là ;

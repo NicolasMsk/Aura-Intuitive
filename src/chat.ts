@@ -123,7 +123,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    const up=await db.from('chat_rooms').update({state:'ended',ended_at:new Date().toISOString()}).eq('id',id).neq('state','active');
    if(up.error){console.error('Fin de conversation (migration 20261129b ?):',up.error.message);res.json({...(await snapshot(id,'client')),ended_pending:true});return;}
   }
-  // Habitué(e) : Aura offre 1 à 4 minutes pour la prochaine fois, si rien n'a été offert pendant la conversation.
+  // Habitué(e) : Aura offre 1 ou 2 minutes pour la prochaine fois, si rien n'a été offert pendant la conversation.
   const after=check(await db.from('chat_rooms').select('used_seconds').eq('id',id).single());
   if(cur.user_id&&(after.used_seconds??0)>=180&&await isRegular(db,{id,name:cur.name,user_id:cur.user_id})){
    const s=randomGiftSeconds();if(await giftSeconds(db,cur.user_id,s,roomGiftKey(id)))gift=s;
