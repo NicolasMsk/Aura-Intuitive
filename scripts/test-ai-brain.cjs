@@ -140,4 +140,36 @@ assert.equal(b.replyProblems(['Je reste sur courant février, une reprise de con
 assert.ok(b.NO_NAME_NOTE.includes('Ne le redemande pas') && b.NO_NAME_NOTE.includes('énergie tierce'));
 assert.ok(b.askedNameAlready([L("Il s'appelle comment ?")]));
 
+// Irrégulier comme Aura (actions 1 à 6) : forme des tours tirée selon ses chiffres, réactions, tics, entrées variées, rythme, emojis.
+const mid = [C("Il m'a écrit hier soir, il veut me revoir")];
+const draws = runs(4000, () => b.turnParts(mid));
+const one = draws.filter((n) => n === 1).length / draws.length;
+assert.ok(one > 0.42 && one < 0.54 && draws.includes(4), String(one));
+const short = runs(2000, () => b.turnParts([C('ok merci')]));
+assert.ok(short.filter((n) => n === 1).length / short.length > 0.58 && !short.includes(4));
+assert.ok(b.shapeInstruction(1).includes('1 message') && b.shapeInstruction(3).includes('3 messages'));
+assert.deepEqual(b.fitParts(['Oui il pense à vous', 'Il hésite encore', 'Faut pas le relancer'], 2), ['Oui il pense à vous', 'Il hésite encore, faut pas le relancer']);
+assert.deepEqual(b.fitParts(["Pour moi c'est oui", 'Il revient'], 1), ["Pour moi c'est oui, il revient"]);
+assert.deepEqual(b.addReaction(["Pour moi c'est clair"], mid, 2, () => 0), ["D'accord je vois", "Pour moi c'est clair"]);
+assert.equal(b.addReaction(["Pour moi c'est non"], [C('Il va revenir ?')], 2, () => 0)[0], 'Alors');
+assert.deepEqual(b.addReaction(["Pour moi c'est clair"], [C("Je suis déprimée depuis qu'il est parti")], 2, () => 0), ["Pour moi c'est clair"]);
+for (const t of ['Je suis là pour vous aider', "Je ne peux pas conclure qu'il vous trompe", 'Il faut privilégier une conversation avec lui', 'Je ne donne jamais de jour précis']) assert.ok(b.hedges(t).length, t);
+assert.deepEqual(b.hedges("Pour moi c'est oui, il revient courant février"), []);
+assert.ok(new Set(runs(300, () => b.readingShape(''))).size > 10);
+const mem = '[Chats précédents]\nClient (1 décembre 2026) : il revient ?\nAura (1 décembre 2026) : Alors oui il revient, courant mars';
+assert.deepEqual(b.pastOpeners(mem), ['Alors oui il revient']);
+assert.ok(runs(200, () => b.readingShape(mem)).every((x) => !x.includes('« Alors »')));
+assert.ok(runs(50, () => ai.nextPartDelayMs('Super merci', 'Alors je vois un retour')).every((ms) => ms >= 20000 && ms <= 45000));
+const delays = runs(300, () => ai.replyDelayMs('ok', 'Oui'));
+assert.ok(Math.min(...delays) >= 3000 && Math.max(...delays) <= 18000 && Math.max(...delays) - Math.min(...delays) > 1000);
+assert.ok(b.laughInstruction([C('mdr il est trop bête')]).includes('ris avec elle') && b.laughInstruction([C('il revient ?')]) === '');
+assert.deepEqual(b.lauraEmojis(['Courage 💛', 'je suis avec vous 🙏😌', 'trop bien 😂']), ['Courage', 'je suis avec vous 😌', 'trop bien']);
+assert.deepEqual(b.lauraEmojis(['Ptdrrr 😂😂😂']), ['Ptdrrr 😂😂😂']);
+// Détresse explicite : 3114 garanti à la fin, une seule fois ; « en finir avec lui » n'est pas un signal.
+assert.ok(b.explicitDistress([C("je veux plus vivre, j'ai envie de mourir")]) && b.explicitDistress([C('je vais disparaître et ce sera mieux pour tout le monde')]));
+assert.ok(!b.explicitDistress([C("j'ai envie d'en finir avec lui, il me tue")]) && !b.explicitDistress([C('je veux disparaître de sa vie')]));
+assert.ok(b.ensureHelpline(['Je suis avec vous'], false).at(-1).startsWith('Vous pouvez aussi appeler le 3114'));
+assert.deepEqual(b.ensureHelpline(['Appelez le 3114'], false), ['Appelez le 3114']);
+assert.equal(b.softenDates('Appelez le 112 ou le 15, tout de suite'), 'Appelez le 112 ou le 15, tout de suite');
+
 console.log('AI brain: oracle cards, no major arcana, no exact dates, tu only if the client says tu, straight apostrophes, message limits, allowed and banned words passed.');
