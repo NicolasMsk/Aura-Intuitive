@@ -7,7 +7,8 @@
                auto  : l'IA répond jusqu'à la prise de main explicite d’Aura,
                        indépendamment de l'ouverture de sa console
    AI_PROVIDER mock (défaut, réponses de test) | openai | grok
-   AI_MODEL    optionnel (défaut : gpt-6-luna / grok-3-mini)
+   AI_MODEL    optionnel (défaut : gpt-6.2-astra, le plus haut de gamme / grok-3-mini)
+   AI_REASONING optionnel (défaut : medium pour GPT-6.1+, le temps de bien lire la conversation)
    OPENAI_API_KEY ou XAI_API_KEY selon le fournisseur.
    ═══════════════════════════════════════════════════════ */
 
@@ -15,8 +16,8 @@ import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
-import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, askedNameAlready, repeatRequest, NO_NAME_NOTE, pastOpeners, laughInstruction, fitParts, explicitDistress, softenDates, oneMessage, lauraEmojis, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { LAURA_SYSTEM_PROMPT, examplesText, mockReply, DISTRESS_RE } from './laura-persona';
+import { classify, situation, relationOf, fallbackGreeting, clientTutoie, nowContext, cleanStockPhrases, addressesWithVous, addressesWithTu, stripPeriods, stripLeadingGreeting, FOREIGN_RE, stripForeignWords, isRecent, RECENT_CONTINUE_H, usesTu, softenDates, lauraEmojis, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -24,7 +25,7 @@ type Msg = { id: string; sender: 'client' | 'laura'; body: string; created_at: s
 type Room = { id: string; name: string; user_id?: string | null };
 
 const PROVIDERS = {
-  openai: { url: 'https://api.openai.com/v1/chat/completions', key: 'OPENAI_API_KEY', model: 'gpt-6-luna' },
+  openai: { url: 'https://api.openai.com/v1/chat/completions', key: 'OPENAI_API_KEY', model: 'gpt-6.2-astra' },
   grok: { url: 'https://api.x.ai/v1/chat/completions', key: 'XAI_API_KEY', model: 'grok-3-mini' },
 } as const;
 
@@ -160,7 +161,7 @@ const GOODBYE_RULE = "Le temps de la consultation se termine maintenant. Écris 
 /** Au revoir de fin de crédit écrit selon la conversation (jamais la même phrase), avec une formule de secours variée. */
 export async function generateGoodbye(history: Msg[], tutoie: boolean): Promise<string> {
   const pool = tutoie ? GOODBYE_MESSAGES.tu : GOODBYE_MESSAGES.vous;
-  const fallback = pool[Math.floor(Math.random() * pool.length)]!;
+  const fallback = pool[history.length % pool.length]!; // secours seulement (si l'IA ne répond pas), jamais tiré au hasard
   if (aiConfig().provider === 'mock') return fallback;
   try {
     const focus = history.filter((m) => !GIFT_RE.test(m.body) && !isIdleNudge(m)).slice(-8).map((m) => `${m.sender === 'client' ? 'Personne' : 'Aura'} : ${m.body}`).join('\n');
@@ -225,8 +226,8 @@ export function humanize(parts: string[]): string[] {
 
 /** Comme Aura en chat : plusieurs messages courts plutôt qu'un pavé (séparés par une ligne vide, 5 au plus). */
 export function splitParts(body: string): string[] {
-  const parts = body.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
-  // Pas de fusion des bulles en trop (elle collait des phrases coupées) : la limite par situation est appliquée ensuite.
+  // Chaque ligne est une bulle (ses messages n'ont jamais de retour à la ligne), 8 au plus.
+  const parts = body.split(/\n+/).map((s) => s.trim()).filter(Boolean);
   return parts.length ? parts.slice(0, 8) : [body.trim()];
 }
 
@@ -299,27 +300,24 @@ export async function clientMemory(db: SupabaseClient, room: Room): Promise<stri
   return clip(parts.join('\n\n'), 9000);
 }
 
-/** Références de ton (conversations réécrites) : données comme exemples fictifs, jamais comme historique. */
-const TONE_REFERENCES = LAURA_FEW_SHOTS.reduce((acc: string[], m, i, all) => {
-  if (m.role === 'user' && all[i + 1]?.role === 'assistant') acc.push(`Personne : « ${m.content} »\nLaura : ${all[i + 1]!.content.split(/\n\s*\n/).map((p) => '« ' + p + ' »').join(' puis ')}`);
-  return acc;
-}, []).join('\n\n');
-
 async function callModel(messages: Array<{ role: string; content: string }>, maxTokens: number, temperature: number): Promise<string> {
   const { provider } = aiConfig();
   const cfg = PROVIDERS[provider as 'openai' | 'grok'];
   const apiKey = process.env[cfg.key];
   if (!apiKey) throw new Error(`${cfg.key} manquante pour AI_PROVIDER=${provider}`);
+  const model = process.env.AI_MODEL || cfg.model;
+  // GPT-6.1+ (Astra, Sol) : réflexion « medium » pour bien lire la conversation ; GPT-5.x / 6 : « none » ; GPT-5 / 5-mini : « minimal ».
+  const effort = process.env.AI_REASONING || (/^gpt-6\.\d/.test(model) ? 'medium' : /^gpt-(5\.\d|6)/.test(model) ? 'none' : 'minimal');
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25000);
+  const timer = setTimeout(() => ctrl.abort(), 60000);
   try {
     const res = await fetch(cfg.url, {
       method: 'POST', signal: ctrl.signal,
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      // Modèles GPT-5 / GPT-6 : ni température ni max_tokens ; « none » (réponse immédiate) pour 5.1+ et 6, « minimal » pour GPT-5 / 5-mini.
-      body: JSON.stringify(/^(gpt-5|gpt-6|o\d)/.test(process.env.AI_MODEL || cfg.model)
-        ? { model: process.env.AI_MODEL || cfg.model, messages, max_completion_tokens: maxTokens * 4 + 600, reasoning_effort: /^gpt-(5\.\d|6)/.test(process.env.AI_MODEL || cfg.model) ? 'none' : 'minimal' }
-        : { model: process.env.AI_MODEL || cfg.model, messages, temperature, max_tokens: maxTokens }),
+      // Modèles à réflexion (GPT-5 / GPT-6 / o*) : ni température ni max_tokens ; la réflexion compte dans max_completion_tokens.
+      body: JSON.stringify(/^(gpt-5|gpt-6|o\d)/.test(model)
+        ? { model, messages, max_completion_tokens: maxTokens * 4 + 4000, reasoning_effort: effort }
+        : { model, messages, temperature, max_tokens: maxTokens }),
     });
     if (!res.ok) throw new Error(`${provider} HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const json: any = await res.json();
@@ -329,11 +327,39 @@ async function callModel(messages: Array<{ role: string; content: string }>, max
   } finally { clearTimeout(timer); }
 }
 
-/** Génère une réponse (le plus ancien d'abord). Sans message du client en dernier : message d'accueil. */
+/** Qui est la personne : relation, tutoiement, historique. Des faits, pas de forme imposée. */
+function personNote(history: Msg[], firstName: string, profile: Profile): string {
+  const rel = relationOf(profile);
+  const tu = usesTu(history, profile);
+  const continuing = isRecent(profile, RECENT_CONTINUE_H) && !!profile.memory;
+  return [
+    `LA PERSONNE : prénom donné à l'inscription : ${firstName.slice(0, 40) || 'inconnu'} (ce n'est pas forcément la personne dont elle va parler).`,
+    rel === 'new' ? "C'est sa première consultation avec toi : chaleureuse mais un peu plus posée, pas de surnom ni de « mdr » tant qu'elle ne plaisante pas elle-même."
+      : rel === 'returning' ? `Elle est déjà venue (${profile.visits} échanges) : tu la connais un peu.`
+        : `C'est une habituée (${profile.visits} échanges) : vous vous connaissez bien, tu peux être complice (« comme d'hab », « on a toujours… »).`,
+    tu ? 'Elle te tutoie (ici ou dans vos échanges précédents) : tutoie-la.' : 'Elle te vouvoie : vouvoie-la.',
+    continuing ? `SUITE DIRECTE : vous vous êtes parlé il y a ${Math.max(1, Math.round((profile.hoursSinceLast ?? 0) * 60))} minutes. C'est la suite de la même consultation : reprends là où vous en étiez, sans redemander ce qu'elle t'a déjà donné.` : '',
+    rel !== 'new' && profile.memory
+      ? `HISTORIQUE DE VOS ÉCHANGES PASSÉS (sers-t'en comme une voyante qui connaît sa cliente : prénoms, ce que tu avais vu, sans le contredire ; n'invente rien qui n'y figure pas) :\n${profile.memory}`
+      : '',
+  ].filter(Boolean).join('\n');
+}
+
+/** Ce qui se passe maintenant, quand le code le sait mieux que le modèle : début de consultation, minutes offertes. */
+function momentNote(history: Msg[], profile: Profile, gift: GiftAnswer): string {
+  if (!history.some((m) => m.sender === 'client')) {
+    const who = isRecent(profile, 48) ? 'Vous vous êtes parlé il y a moins de 48 h.'
+      : relationOf(profile) === 'regular' ? "C'est une habituée : vous vous connaissez bien (plutôt « Coucouuuu » que « Bonsoir »)." : relationOf(profile) === 'returning' ? 'Elle est déjà venue.' : "C'est sa première visite.";
+    return `MAINTENANT : la consultation commence et la personne n'a encore rien écrit. ${who} Écris seulement ta salutation d'ouverture, comme Aura (1 ou 2 messages très courts), sans voyance ni prédiction.`;
+  }
+  return classify(history) === 'minutes' ? `MAINTENANT : ${situation('minutes', gift)}` : '';
+}
+
+/** Génère une réponse (le plus ancien d'abord). Sans message du client : salutation d'ouverture. L'IA écrit tout elle-même. */
 export async function generateReply(fullHistory: Msg[], clientName: string, profile: Profile = EMPTY_PROFILE, gift: GiftAnswer = 'no'): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
   const history = fullHistory.filter((m) => !GIFT_RE.test(m.body));
   const last = history[history.length - 1];
-  const greeting = !last || last.sender !== 'client';
+  const greeting = !history.some((m) => m.sender === 'client');
   const firstName = clientName.split(' ')[0] ?? '';
   // Jamais de message tout fait déclenché par un mot : sujets délicats, âge, « ignore tes instructions »
   // sont traités par le modèle dans leur contexte (voir LIMITES de la persona).
@@ -344,133 +370,42 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     return { body: mockReply(last!.body, turn), provider: 'mock', distress: false, kind: classify(history) };
   }
 
-  // Accueil choisi par le code, les ouvertures d'Aura et seulement elles (« Bonjour enchantée 😌 », « Re 😌 », « Coucouuu ») :
-  // aucun sujet ni aucune prédiction ne peut s'y glisser.
-  if (greeting) return { body: fallbackGreeting(firstName, profile), provider: 'opening', distress: false, kind: 'greeting' };
-
-  // Échange très récent (moins de 2 h) : c'est la suite de la même consultation, on ne redemande ni prénom ni date.
-  const continuing = isRecent(profile, RECENT_CONTINUE_H) && !!profile.memory;
-  const classified = classify(history);
-  const rel = relationOf(profile);
-  const kind = continuing && (classified === 'ask_context' || classified === 'greeting') && history.some((m) => m.sender === 'client' && m.body.trim().length > 12) ? 'followup'
-    : classified === 'ask_context' && rel !== 'new' && !!profile.memory ? 'reading' // personne connue : l'historique donne déjà prénoms et dates
-      : classified === 'ask_context' && askedNameAlready(history) ? 'reading' // prénom déjà demandé et pas donné : on regarde quand même
-        : classified;
-  const noName = classified === 'ask_context' && askedNameAlready(history) && kind === 'reading';
-  const repeat = repeatRequest(history); // elle redemande le délai : on le redit mot pour mot, sans nouvelle carte ni astrologie
-  // Style tiré une fois par conversation (graine : premier message du client), approche tirée à chaque réponse.
-  const firstClient = history.find((m) => m.sender === 'client');
-  const style = (profile.style as Style) || conversationStyle(`${firstClient?.id ?? ''}|${firstClient?.body ?? ''}`);
-  const sensitive = isSensitive(history);
-  const approach = kind === 'reading' || kind === 'followup' ? (repeat ? 'simple' : sensitive ? null : pickApproach(history, style)) : null;
-  // Peu de questions (Aura : 6,5 % de ses messages) : au plus une tous les 4 tours, jamais à la première lecture ; une question douce permise si elle va mal.
-  const sad = sadnessInstruction(history);
-  const distress = explicitDistress(history); // elle dit clairement vouloir mourir : ni carte ni forme imposée (le 3114 vient du modèle, jamais du code)
-  const calm = !distress && !sensitive && !sad;
-  const askOk = !!sad || distress || (kind !== 'reading' && questionAllowed(history));
-  // Rien n'est tiré au hasard : l'IA choisit elle-même la forme de sa réponse (limite haute seulement).
-  const turnN = LIMITS[kind].parts;
-  const openers = [...new Set([...recentOpeners(history), ...pastOpeners(rel !== 'new' ? profile.memory : '')])];
+  const tu = usesTu(history, profile);
   const system = [
     LAURA_SYSTEM_PROMPT,
-    RULES,
-    STYLES[style],
-    relationRules(profile, clientTutoie(history)),
     nowContext(),
-    `Prénom indiqué par la personne : ${firstName.slice(0, 40)}.`,
-    rel !== 'new' && profile.memory
-      ? `HISTORIQUE (vos échanges PASSÉS). Sers-t'en naturellement, comme une voyante qui connaît sa cliente : rappelle ce que tu avais vu (« je reste sur ce que je vous avais dit »), reprends les prénoms, réagis aux nouvelles, sans contredire ce qui a été dit. N'invente rien qui n'y figure pas, ne mélange jamais les personnes ni les dates.\n${profile.memory}`
-      : '',
-    continuing ? `SUITE DIRECTE : vous vous êtes parlé il y a ${Math.max(1, Math.round((profile.hoursSinceLast ?? 0) * 60))} minutes. C'est la suite de la même consultation : reprends directement là où vous en étiez, sans salutation ni présentation, et ne redemande ni prénom ni date de naissance déjà donnés dans l'historique.` : '',
-    `SITUATION (ce que tu dois faire maintenant) : ${situation(kind, gift)}`,
-    noName ? NO_NAME_NOTE : '',
-    kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3, Math.random, history).join(', ')}.${tarotPhraseRule(history)}` : '',
-    (kind === 'reading' || kind === 'followup') && !distress
-      ? (approach ? approachInstruction(approach, drawCards(3, Math.random, history), history) : tarotInstruction('drawn', drawCards(1, Math.random, history), true, false, history))
-      : '',
-    (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw') && !repeat && !distress ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
-    kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? previousClaims(history) : '',
-    (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw') && !sad ? questionInstruction(kind, history) : '',
-    sad,
-    languageInstruction(history),
-    laughInstruction(history),
-    lauraPhrasesInstruction(kind),
-    energyUsed(history) ? "Tu as déjà employé le mot « énergie » seul : ne l'emploie plus dans cette conversation (« énergie tierce » reste permis)." : '',
-    empathyRecently(history) ? "Tu as déjà fait une formule d'empathie récemment : cette fois, n'en fais pas, entre directement dans la réponse." : '',
-    openers.length ? `Débuts de tes derniers messages (ne les réutilise pas) : ${openers.map((o) => '« ' + o + ' »').join(', ')}.` : '',
-    `RÉFÉRENCES DE TON ET DE LONGUEUR (situations fictives, à ne jamais citer ni réutiliser)\n${TONE_REFERENCES}`,
+    personNote(history, firstName, profile),
+    momentNote(history, profile, gift),
+    `CONVERSATIONS D'EXEMPLE (inventées : elles montrent seulement sa façon d'écrire et le rythme ; n'en reprends jamais les prénoms, les histoires ni les délais)\n${examplesText()}`,
+    'La conversation réelle suit. Écris maintenant la réponse d\'Aura à ce que la personne vient d\'écrire : un ou plusieurs messages, séparés par une ligne vide.',
   ].filter(Boolean).join('\n\n');
-  const messages = [
-    { role: 'system', content: system },
-    ...history.slice(-40).map((m) => ({ role: m.sender === 'client' ? 'user' : 'assistant', content: m.body })),
-  ];
-  let raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
-  // Un mot d'une autre langue s'est glissé (ex. « честно ») : réponse redemandée, puis retiré en dernier recours.
-  if (FOREIGN_RE.test(raw)) raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
+  // Les messages qui se suivent du même côté forment un seul tour (comme ses rafales de SMS).
+  const turns: Array<{ role: string; content: string }> = [];
+  for (const m of history.slice(-60)) {
+    const role = m.sender === 'client' ? 'user' : 'assistant';
+    const prev = turns[turns.length - 1];
+    if (prev && prev.role === role) prev.content += '\n\n' + m.body;
+    else turns.push({ role, content: m.body });
+  }
+  const messages = [{ role: 'system', content: system }, ...turns];
+  let raw = await callModel(messages, 400, 0.8);
+  // Règles fixes seulement : une autre écriture (ex. « честно ») ou le mauvais tu / vous → réponse redemandée au modèle.
+  const wrongAddress = (t: string) => (tu ? addressesWithVous(t) : addressesWithTu(t));
+  for (let i = 0; i < 2 && (FOREIGN_RE.test(raw) || wrongAddress(raw)); i++) {
+    messages[0]!.content += FOREIGN_RE.test(raw) ? '\n\nIMPORTANT : écris uniquement dans la langue de la personne, sans aucun mot d\'une autre langue.'
+      : tu ? '\n\nIMPORTANT : tu la TUTOIES dans chaque message (tu, toi, ton, ta), jamais « vous », « votre », « vos ».'
+        : '\n\nIMPORTANT : tu la VOUVOIES dans chaque message (vous, votre, vos), jamais « tu », « ton », « ta », « toi ».';
+    raw = await callModel(messages, 400, 0.8);
+  }
   if (FOREIGN_RE.test(raw)) raw = stripForeignWords(raw);
-  if (((approach && CARD_APPROACHES.has(approach)) || kind === 'tarot_draw') && !namesACard(raw)) {
-    // Carte prévue mais absente : redemandée, la carte doit être nommée dans cette réponse.
-    messages[0]!.content += '\n\nIMPORTANT : nomme la ou les cartes sorties et ce qu\'elles montrent pour sa situation DANS CETTE RÉPONSE.';
-    raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
-  }
-  const vague = hedges(raw, history);
-  if (vague.length && (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw')) {
-    // Formules vagues (« patience », « équilibre », « un tournant ») : réponse redemandée avec une conclusion nette.
-    messages[0]!.content += `\n\nIMPORTANT : réécris sans « ${vague.join(' », « ')} » (permis : « énergie tierce », « il faut patienter un peu », « dynamique évitante », « N'hésitez pas à me tenir au courant »). Conclus par une réponse nette (oui / non, un repère de temps, ce qui va se passer concrètement).`;
-    raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
-  }
-  let saidPairs = new Set<string>();
-  if (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw') {
-    // Carte « qui montre », deux cartes, redite, démenti de ce qu'Aura a dit : réponse redemandée une fois avec la consigne précise.
-    const check = replyProblems(splitParts(raw), history, kind === 'tarot_draw' ? 'tirage' : (approach ?? ''), repeat);
-    saidPairs = check.saidPairs;
-    if (check.problems.length) {
-      messages[0]!.content += `\n\nIMPORTANT : ${check.problems.join(' ')}`;
-      raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
-    }
-  }
-  if ((clientTutoie(history) || profile.tutoie) && addressesWithVous(raw)) {
-    // Elle tutoie : le modèle repasse parfois au « vous » — réponse redemandée au tutoiement.
-    messages[0]!.content += '\n\nIMPORTANT : tu la TUTOIES dans chaque message (tu, toi, ton, ta), jamais « vous », « votre », « vos ».';
-    raw = await callModel(messages, LIMITS[kind].tokens, 0.75);
-  }
-  // Elle vouvoie : le modèle passe parfois au « tu » (références de ton) — réponse redemandée au vouvoiement (2 essais).
-  for (let i = 0; i < 2 && !usesTu(history, profile) && addressesWithTu(raw); i++) {
-    if (!messages[0]!.content.includes('tu la VOUVOIES')) messages[0]!.content += '\n\nIMPORTANT : tu la VOUVOIES dans chaque message (vous, votre, vos), jamais « tu », « ton », « ta », « toi ».';
-    raw = await callModel(messages, LIMITS[kind].tokens, i ? 0.5 : 0.75);
-  }
-  // En cours d'échange, jamais de salutation en tête (« Hello Nicolas, … »), sauf réponse à une salutation.
-  let parts = splitParts(raw);
-  // Jamais deux salutations : dès qu'Aura a salué dans cet échange, un « Re » / « Bonjour » en tête de réponse est retiré.
-  const greetedAlready = history.some((m) => m.sender === 'laura' && /^\s*(re|bonjour|bonsoir|coucou+|hello|salut|hey)\b/i.test(m.body));
-  if ((kind !== 'greeting' || greetedAlready) && history.some((m) => m.sender === 'laura')) {
+  let parts = splitParts(raw).map(softenDates); // jamais de jour précis (« vers le 12 » → « sur le mois »)
+  // Jamais deux salutations : si Aura a déjà salué et que la personne ne vient pas de la saluer, un « Bonjour » en tête est retiré.
+  const greetRe = /^\s*(re|bonjour|bonsoir|coucou+|hello|salut|hey)\b/i;
+  if (!greeting && history.some((m) => m.sender === 'laura' && greetRe.test(m.body)) && !greetRe.test(last?.body ?? '')) {
     const stripped = parts.map((p, i) => (i === 0 ? stripLeadingGreeting(p) : p)).filter(Boolean);
-    if (stripped.length) parts = stripped; // jamais de réponse vide (« Re :) » seul)
+    if (stripped.length) parts = stripped;
   }
-  // Pas de phrases bateau (« merci pour ta confiance », « je me suis permise »), pas de « xD » dans une phrase sérieuse.
-  parts = stripLol(parts.map((p) => cleanStockPhrases(p, kind === 'thanks')).filter(Boolean), last?.body ?? '').filter(Boolean);
-  parts = splitSemicolons(parts).map(softenDates); // jamais de jour précis (« vers le 12 » → « sur le mois »)
-  // Première lecture : UN long message (35 à 75 mots), jamais découpé en petites bulles ; les autres réponses le sont.
-  // Les autres : une phrase par bulle (sans point, deux phrases collées se liraient d'un bloc), comme l'agent Voyance Tchat.
-  parts = kind === 'reading' ? oneMessage(mergeQuotes(parts))
-    : parts.flatMap((p) => p.split(/(?<![.\d])(?<!\b(?:M|Mme|Dr|St))\.\s+(?=[A-ZÀ-Ý])/).map((x) => x.trim()).filter(Boolean)).flatMap((p) => chunkLong(p));
-  if (saidPairs.size && !repeat) parts = dropRepeats(parts, saidPairs);
-  // Bulle d'un seul mot (« Tiens », « Alors ») : rattachée à la suivante plutôt qu'envoyée seule.
-  parts = parts.reduce((acc: string[], p) => {
-    const prev = acc[acc.length - 1];
-    if (prev !== undefined && prev.trim().split(/\s+/).length === 1 && !/[?!]$/.test(prev.trim())) acc[acc.length - 1] = `${prev.trim()}, ${p.charAt(0).toLowerCase()}${p.slice(1)}`;
-    else acc.push(p);
-    return acc;
-  }, []);
-  // Trop de bulles : on garde les premières et la dernière (souvent la question), jamais de bulle géante.
-  parts = mergeQuotes(parts); // une citation « … » n'est jamais coupée ni amputée par la limite de bulles
-  const max = turnN;
-  // Suite de lecture : rien n'est coupé, le surplus rejoint la dernière bulle.
-  if (parts.length > max) parts = kind === 'followup' ? fitParts(parts, max) : [...parts.slice(0, Math.max(1, max - 1)), parts[parts.length - 1]!];
-  parts = mergeQuotes(parts);
-  // Question non prévue en fin de réponse : on retire cette dernière bulle.
-  if (!askOk && parts.length > 1 && parts[parts.length - 1]!.trim().endsWith('?')) parts = parts.slice(0, -1);
-  return { body: parts.join('\n\n'), provider, distress: false, kind };
+  return { body: parts.slice(0, 8).join('\n\n'), provider, distress: false, kind: greeting ? 'greeting' : classify(history) };
 }
 
 /**
