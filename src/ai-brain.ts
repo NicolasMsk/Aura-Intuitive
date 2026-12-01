@@ -287,7 +287,6 @@ export function chatWriting(parts: string[], rnd = Math.random): string[] {
       const hit = CHAT_SPELLINGS.find(([re]) => re.test(p));
       if (hit) { p = p.replace(hit[0], hit[1]); swapped = true; }
     }
-    if (!swapped && p.split(/\s+/).length <= 8 && !/[?!]\s*$/.test(p) && rnd() < 0.03) { p = p.trimEnd() + ' hein'; swapped = true; }
     const first = p.split(' ')[0] ?? '';
     if (/^\p{Lu}/u.test(first) && (LOWER_STARTS.has(first.toLowerCase()) || /^(j|c|d|l|qu)'/i.test(first)) && rnd() < 0.42) p = p[0]!.toLowerCase() + p.slice(1);
     return p;

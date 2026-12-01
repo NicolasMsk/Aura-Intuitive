@@ -170,5 +170,7 @@ assert.ok(b.explicitDistress([C("je veux plus vivre, j'ai envie de mourir")]) &&
 assert.ok(!b.explicitDistress([C("j'ai envie d'en finir avec lui, il me tue")]) && !b.explicitDistress([C('je veux disparaître de sa vie')]));
 assert.equal(b.ensureHelpline, undefined); // jamais de 3114 ajouté par le code
 assert.equal(b.softenDates('Appelez le 112 ou le 15, tout de suite'), 'Appelez le 112 ou le 15, tout de suite');
+// Jamais de « hein » ajouté au hasard (il tombait sur l'accueil : « Bonjour enchantée 😌 hein »).
+assert.ok(runs(3000, () => b.chatWriting(['Bonjour enchantée 😌', 'Il revient'], Math.random).join(' ')).every((x) => !/hein/.test(x)));
 
 console.log('AI brain: oracle cards, no major arcana, no exact dates, tu only if the client says tu, straight apostrophes, message limits, allowed and banned words passed.');
