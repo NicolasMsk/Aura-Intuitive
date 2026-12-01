@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, askedNameAlready, repeatRequest, NO_NAME_NOTE, turnParts, shapeInstruction, readingShape, pastOpeners, addReaction, laughInstruction, fitParts, explicitDistress, softenDates, oneMessage, chatWriting, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, askedNameAlready, repeatRequest, NO_NAME_NOTE, pastOpeners, laughInstruction, fitParts, explicitDistress, softenDates, oneMessage, lauraEmojis, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -217,31 +217,10 @@ export function nextPartDelayMs(previous: string, part: string, rnd = Math.rando
   return Math.min(PART_DELAY_MAX_MS, Math.max(PART_DELAY_MIN_MS, ms));
 }
 
-/** Écriture de chat (apostrophe droite, minuscules, « parceque »… voir chatWriting) et petites fautes de frappe rares,
- *  rarement corrigées (« *mot » : 0,7 % des messages d'Aura). */
-const NEAR: Record<string, string> = { a: 'zq', z: 'ae', e: 'zr', r: 'et', t: 'ry', y: 'tu', u: 'yi', i: 'uo', o: 'ip', p: 'ol', q: 'as', s: 'qd', d: 'sf', f: 'dg', g: 'fh', h: 'gj', j: 'hk', k: 'jl', l: 'km', m: 'l', w: 'x', x: 'wc', c: 'xv', v: 'cb', b: 'vn', n: 'bm' };
-export function humanize(parts: string[], rnd = Math.random): string[] {
-  const out: string[] = [];
-  let typos = 0;
-  for (const p of chatWriting(parts, rnd)) {
-    const words = p.split(' ');
-    const candidates = words.map((w, i) => (/^[a-zàâäéèêëîïôöùûüç]{5,}$/.test(w) ? i : -1)).filter((i) => i >= 0);
-    if (typos < 1 && candidates.length && rnd() < 0.04) {
-      const i = candidates[Math.floor(rnd() * candidates.length)]!;
-      const w = words[i]!; const pos = 1 + Math.floor(rnd() * (w.length - 2)); const kind = rnd();
-      let typo = w;
-      if (kind < 0.4) typo = w.slice(0, pos) + w[pos + 1] + w[pos] + w.slice(pos + 2);
-      else if (kind < 0.75 && NEAR[w[pos]!]) { const n = NEAR[w[pos]!]!; typo = w.slice(0, pos) + n[Math.floor(rnd() * n.length)] + w.slice(pos + 1); }
-      else typo = w.slice(0, pos) + w.slice(pos + 1);
-      if (typo !== w) {
-        words[i] = typo; out.push(words.join(' ')); typos++;
-        if (rnd() < 0.2) out.push('*' + w); // Aura ne corrige par « *mot » que dans 0,7 % de ses messages
-        continue;
-      }
-    }
-    out.push(p);
-  }
-  return out;
+/** Le texte reste celui écrit par l'IA : rien n'est tiré au hasard (ni faute de frappe, ni mot ajouté, ni minuscule forcée).
+ *  Seulement l'apostrophe droite et ses emojis à elle (règles fixes). */
+export function humanize(parts: string[]): string[] {
+  return lauraEmojis(parts).map((p) => p.replace(/[’‘]/g, "'"));
 }
 
 /** Comme Aura en chat : plusieurs messages courts plutôt qu'un pavé (séparés par une ligne vide, 5 au plus). */
@@ -389,8 +368,8 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const distress = explicitDistress(history); // elle dit clairement vouloir mourir : ni carte ni forme imposée (le 3114 vient du modèle, jamais du code)
   const calm = !distress && !sensitive && !sad;
   const askOk = !!sad || distress || (kind !== 'reading' && questionAllowed(history));
-  // Irrégulier comme Aura : nombre de messages tiré à chaque tour (1 la moitié du temps), entrée et ordre de la première lecture variés.
-  const turnN = kind === 'followup' ? turnParts(history) : LIMITS[kind].parts;
+  // Rien n'est tiré au hasard : l'IA choisit elle-même la forme de sa réponse (limite haute seulement).
+  const turnN = LIMITS[kind].parts;
   const openers = [...new Set([...recentOpeners(history), ...pastOpeners(rel !== 'new' ? profile.memory : '')])];
   const system = [
     LAURA_SYSTEM_PROMPT,
@@ -405,7 +384,6 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     continuing ? `SUITE DIRECTE : vous vous êtes parlé il y a ${Math.max(1, Math.round((profile.hoursSinceLast ?? 0) * 60))} minutes. C'est la suite de la même consultation : reprends directement là où vous en étiez, sans salutation ni présentation, et ne redemande ni prénom ni date de naissance déjà donnés dans l'historique.` : '',
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind, gift)}`,
     noName ? NO_NAME_NOTE : '',
-    kind === 'followup' ? shapeInstruction(turnN) : kind === 'reading' && calm && !languageInstruction(history) ? readingShape(rel !== 'new' ? profile.memory : '') : '',
     kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3, Math.random, history).join(', ')}.${tarotPhraseRule(history)}` : '',
     (kind === 'reading' || kind === 'followup') && !distress
       ? (approach ? approachInstruction(approach, drawCards(3, Math.random, history), history) : tarotInstruction('drawn', drawCards(1, Math.random, history), true, false, history))
@@ -492,9 +470,6 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   parts = mergeQuotes(parts);
   // Question non prévue en fin de réponse : on retire cette dernière bulle.
   if (!askOk && parts.length > 1 && parts[parts.length - 1]!.trim().endsWith('?')) parts = parts.slice(0, -1);
-  if (kind === 'followup' && calm) parts = addReaction(parts, history, turnN); // parfois « D'accord je vois » seul avant le fond
-  // Première lecture après avoir reçu prénom / date : « Super merci », puis la lecture (comme Aura).
-  if (kind === 'reading' && calm && last && hasContext([last.body]) && Math.random() < 0.6) parts = [receivedLine(), ...parts];
   return { body: parts.join('\n\n'), provider, distress: false, kind };
 }
 

@@ -273,25 +273,9 @@ export function hedges(text: string, history: Msg[] = []): string[] {
 export const hasHedges = (text: string, history: Msg[] = []) => hedges(text, history).length > 0;
 
 /* ── Écriture de chat : « parceque » 2,3 %, « y'a » 1,7 %, négation sans « ne » 8,6 %, minuscule initiale 41 %, apostrophe droite ── */
-const CHAT_SPELLINGS: [RegExp, string][] = [[/(?<![\p{L}])parce que(?![\p{L}])/iu, 'parceque'], [/(?<![\p{L}])parce qu'/iu, "parcequ'"], [/(?<![\p{L}])bien sûr(?![\p{L}])/iu, 'biensur'],
-  [/(?<![\p{L}])en fait(?![\p{L}])/iu, 'enfait'], [/(?<![\p{L}])il y a(?![\p{L}])/iu, "y'a"], [/(?<![\p{L}])ce n'est pas(?![\p{L}])/iu, "c'est pas"],
-  [/(?<![\p{L}])(il|elle|on) ne ([\p{L}]+) pas(?![\p{L}])/iu, '$1 $2 pas'], [/(?<![\p{L}])(il|elle|on) n'([\p{L}]+) pas(?![\p{L}])/iu, '$1 $2 pas'], [/(?<![\p{L}])ça ne ([\p{L}]+) pas(?![\p{L}])/iu, 'ça $1 pas']];
 /** Débuts de message que Laura écrit souvent en minuscule ; jamais un prénom. */
 const LOWER_STARTS = new Set(['oui', 'non', 'il', 'elle', 'ils', 'mais', 'je', "j'ai", "c'est", 'et', 'alors', 'pour', 'donc', 'moi', 'de', 'dans', 'sur', 'le', 'la', 'les', 'un', 'une', 'ça',
   'on', 'vous', 'tu', 'en', 'ce', 'si', 'ah', 'super', 'ok', 'allez', 'après', 'pas', 'faut', "y'a", 'tout', "d'accord", 'votre', 'son', 'sa', 'ses', 'au', 'là', 'comme', 'par', 'avec', 'franchement', 'honnêtement']);
-export function chatWriting(parts: string[], rnd = Math.random): string[] {
-  let swapped = false;
-  return lauraEmojis(parts).map((p0) => {
-    let p = p0.replace(/[’‘]/g, "'");
-    if (!swapped && rnd() < 0.2) {
-      const hit = CHAT_SPELLINGS.find(([re]) => re.test(p));
-      if (hit) { p = p.replace(hit[0], hit[1]); swapped = true; }
-    }
-    const first = p.split(' ')[0] ?? '';
-    if (/^\p{Lu}/u.test(first) && (LOWER_STARTS.has(first.toLowerCase()) || /^(j|c|d|l|qu)'/i.test(first)) && rnd() < 0.42) p = p[0]!.toLowerCase() + p.slice(1);
-    return p;
-  });
-}
 
 /* ── Style de la conversation : même voix, façon de travailler différente d'une conversation à l'autre ── */
 const STYLE_HEAD = "STYLE DE CETTE CONVERSATION (garde-le jusqu'au bout, c'est ta façon de travailler aujourd'hui) : ";
@@ -637,7 +621,7 @@ export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
     case 'minutes': return `La personne demande des minutes offertes. Pas maintenant : réponds en un message court et gentil, à ta façon et jamais avec la même phrase, que tu ne peux pas en offrir pour l'instant, avec TES mots (dans l'esprit de « ${MINUTES_EXAMPLES[Math.floor(Math.random() * MINUTES_EXAMPLES.length)]} », sans recopier). Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, ne parle pas du temps qui reste, puis reviens à sa question.`;
     case 'ai_question': return "La personne demande si elle parle à une IA ou à un robot. Ne le confirme pas et n'affirme pas non plus être une personne humaine : réponds en un message court, naturel et chaleureux, que tu es là pour l'accompagner, puis ramène doucement la conversation à sa question.";
     case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant. Exception : si elle dit souffrir beaucoup (chagrin, idées noires, envie de mourir…), ne demande rien : rassure-la vraiment, en 2 ou 3 messages chaleureux avant tout le reste (voir SUJETS DÉLICATS).";
-    case 'reading': return "PREMIÈRE LECTURE de la conversation : comme Aura, UN SEUL long message de 35 à 75 mots, phrases reliées par des virgules (pas de point), dans la langue de la personne, avec l'entrée et l'ordre de FORME DE LA PREMIÈRE LECTURE ; ta réponse nette à SA question y est toujours (« oui il revient », « Pour moi c'est non », « Je n'ai pas la reprise de couple mais je n'ai pas la rupture de lien non plus »), avec ton ressenti sur la personne, ce qui bloque, et le repère de temps. Réponds uniquement à ce qu'elle a demandé. Pas de question.";
+    case 'reading': return "PREMIÈRE LECTURE de la conversation : comme Aura, UN SEUL long message de 35 à 75 mots, phrases reliées par des virgules (pas de point), dans la langue de la personne, avec une entrée en matière à toi, naturelle (si elle vient de te donner un prénom ou une date, tu peux la remercier d'abord en deux mots, à ta façon) ; ta réponse nette à SA question y est toujours (« oui il revient », « Pour moi c'est non », « Je n'ai pas la reprise de couple mais je n'ai pas la rupture de lien non plus »), avec ton ressenti sur la personne, ce qui bloque, et le repère de temps. Réponds uniquement à ce qu'elle a demandé. Pas de question.";
     case 'followup': return "Tu as déjà fait la lecture. Réponds précisément à sa nouvelle question ou réaction (toujours une vraie réponse), avec la forme indiquée dans FORME DE CETTE RÉPONSE (comme Aura : « Oui il pense à vous », « Pour moi c'est clair », « Faut pas le relancer »), cohérents avec ce que tu as déjà dit. Si elle parle d'une nouvelle personne sans prénom, demande-le.";
     case 'forbidden': return "Sujet de mort, de maladie ou de grossesse : tu ne fais AUCUNE prédiction là-dessus, ni date, ni pronostic, ni issue, y compris pour une autre personne, et tu ne demandes pas de date de naissance pour ça. En 2 ou 3 messages courts : dis-le avec douceur et franchise (« ça, je ne le regarde jamais »), oriente TOUJOURS vers les médecins (« c'est le rôle des médecins »), soutiens-la sincèrement, puis propose de regarder autre chose qui la concerne (son moral, sa relation, ce qui l'aide à tenir).";
     case 'photo': return "Il n'y a pas d'espace pour envoyer des photos sur le site. Photo d'une personne : explique gentiment que tu ne peux pas la voir ici, et demande OBLIGATOIREMENT son prénom et sa date de naissance (c'est avec ça que tu vas regarder). Si c'est une capture d'écran de messages : demande-lui de t'expliquer ou de recopier ce qui est écrit. 1 ou 2 messages courts.";
@@ -683,14 +667,6 @@ export function lauraPhrasesInstruction(kind: string, rnd = Math.random): string
     : ['accord', 'voyance', 'matiere', 'conseil', 'reaction', 'empathie'];
   const picks = [...new Set(cats.map((c) => pick(LAURA_PHRASES[c]!)))];
   return `SA FAÇON DE PARLER (vraies formules d'Aura, pour t'en imprégner : reprends-en une ou deux si elles collent, naturellement, jamais toutes) : ${picks.map((x) => '« ' + x + ' »').join(' / ')}`;
-}
-/** [accusé de réception, poids] : « Super merci » environ une fois sur deux ; « je me concentre un instant » rare. Utilisé seulement avant la première lecture. */
-export const RECEIVED_LINES: [string, number][] = [['Super merci', 0.3], ['Super merci 😌', 0.2], ['Allez je regarde ça 😌', 0.15], ['Ok je regarde', 0.15],
-  ["Allez c'est parti", 0.12], ['Super merci, je me concentre un instant', 0.08]];
-export function receivedLine(rnd = Math.random): string {
-  let r = rnd();
-  for (const [line, w] of RECEIVED_LINES) { if (r < w) return line; r -= w; }
-  return RECEIVED_LINES[0]![0];
 }
 
 /** Prénom déjà demandé (et pas donné) : on ne tourne pas en rond, on regarde quand même. */
@@ -769,7 +745,7 @@ export function openingLines(p: Profile, rnd = Math.random, date = new Date()): 
   const first = openingWord(p, date);
   if (first === 'Re 😌') return [first];
   const rel = relationOf(p);
-  if (rel === 'regular') return [first, rnd() < 0.5 ? 'Des nouvelles ?' : 'Alors quoi de neuf'];
+  if (rel === 'regular') return [first, 'Des nouvelles ?'];
   if (rel === 'new') return [first, p.tutoie ? "Comment je peux t'aider ?" : 'Comment puis-je vous aider ?'];
   return [first, 'Comment ça va ?'];
 }
@@ -788,26 +764,6 @@ export function clientTutoie(history: Msg[]): boolean {
   return history.some((m) => m.sender === 'client' && /\b(tu|toi|ton|ta|tes|t'as|t'es|stp)\b/.test(flat(m.body)));
 }
 
-/* ── Irrégularité : la forme de chaque tour, tirée selon les vrais chiffres d'Aura (bilan, 18 300 messages) ──
-   1 message dans 48 % de ses tours, 2 dans 30 %, 3 dans 13 %, 4 ou plus dans 9 % ;
-   message court de la cliente (≤ 5 mots) → plutôt 1 message ; long (> 15 mots) → plutôt 2. */
-const TURN_PARTS: Record<string, [number, number][]> = { court: [[1, 0.65], [2, 0.25], [3, 0.1]], moyen: [[1, 0.48], [2, 0.3], [3, 0.13], [4, 0.09]], long: [[1, 0.3], [2, 0.4], [3, 0.2], [4, 0.1]] };
-const TURN_WORDS: Record<number, string> = { 1: '8 à 15 mots', 2: '12 à 22 mots en tout', 3: '18 à 30 mots en tout', 4: '25 à 35 mots en tout' };
-/** Nombre de messages de ce tour, tiré au hasard selon la répartition d'Aura et la longueur du message de la cliente. */
-export function turnParts(history: Msg[], rnd = Math.random): number {
-  const last = [...history].reverse().find((m) => m.sender === 'client')?.body ?? '';
-  const words = (last.match(/[\p{L}\d_]+/gu) ?? []).length;
-  const key = words <= 5 ? 'court' : words > 15 ? 'long' : 'moyen';
-  let r = rnd();
-  for (const [n, w] of TURN_PARTS[key]!) { if (r < w) return n; r -= w; }
-  return 1;
-}
-export function shapeInstruction(n: number, rnd = Math.random): string {
-  const s = `FORME DE CETTE RÉPONSE : ${n} message${n > 1 ? 's' : ''}, ${TURN_WORDS[n]}.`;
-  if (n === 1) return s + ' Un seul message : la réponse directe, comme dans un vrai chat.';
-  return s + " Des messages de longueurs inégales : l'un peut ne faire que 1 à 3 mots (« Oui », « Ah mince », « Pour moi c'est clair »), et une idée peut continuer sur le message suivant (« Dans le sens où… », « Et que… »)."
-    + (rnd() < 0.15 ? ' Ton dernier message peut être un ajout après coup (« Ah et aussi… », « Et autre chose… »).' : '');
-}
 const lowerStart = (x: string) => { const w = (x.split(' ')[0] ?? '').toLowerCase(); return LOWER_STARTS.has(w) || /^(j|c|d|l|qu)'/.test(w) ? x[0]!.toLowerCase() + x.slice(1) : x; };
 /** Plus de bulles que prévu : les premières restent, le surplus rejoint la dernière bulle (rien n'est coupé). */
 export function fitParts(parts: string[], n: number): string[] {
@@ -816,20 +772,6 @@ export function fitParts(parts: string[], n: number): string[] {
   for (const x of parts.slice(n)) tail += (/[?!]\s*$/.test(tail) ? ' ' : ', ') + lowerStart(x);
   return [...parts.slice(0, n - 1), tail];
 }
-/** Petite réaction seule avant le fond (22 % des messages d'Aura font 3 mots ou moins). Jamais un « Oui » qui préjugerait de la réponse. */
-const REACTIONS_STATEMENT = ["D'accord je vois", 'Je vois', "Ah d'accord", 'Oui je comprends'];
-const REACTIONS_QUESTION = ['Alors', 'Je regarde', 'Ok je regarde'];
-const REACTION_START_RE = /^(oui|non|alors|ah|oh|d'accord|je vois|je comprends|ok|mince|aie|ptdr|mdr|haha|je regarde)(?![a-z])/;
-export function addReaction(parts: string[], history: Msg[], n: number, rnd = Math.random): string[] {
-  const last = [...history].reverse().find((m) => m.sender === 'client')?.body ?? '';
-  if (n < 2 || !parts.length || parts.length >= n || isSensitive(history) || SAD_RE.test(flat(last)) || REACTION_START_RE.test(flat(parts[0]!)) || rnd() >= 0.5) return parts;
-  const pool = last.includes('?') ? REACTIONS_QUESTION : REACTIONS_STATEMENT;
-  return [pool[Math.floor(rnd() * pool.length) % pool.length]!, ...parts];
-}
-/** Entrée et ordre de la première lecture : variés, et jamais ceux des dernières consultations de la même cliente. */
-const READING_OPENERS = ['Alors', "Ce qui ressort de mon côté c'est que", 'De mon côté je vois que', "J'ai l'impression que", 'Pour moi', 'Je ressens que', ''];
-const READING_ORDERS = ['ta réponse nette, puis ce que tu ressens de la personne, puis le repère de temps', 'ce que tu ressens de la personne, puis ta réponse nette, puis le repère de temps',
-  'ta réponse nette, puis le repère de temps, puis un conseil court', 'ce qui bloque, puis ta réponse nette, puis le repère de temps'];
 /** Débuts des messages d'Aura dans les échanges passés (historique de la cliente). */
 export function pastOpeners(memory: string): string[] {
   const outs: string[] = [];
@@ -838,14 +780,6 @@ export function pastOpeners(memory: string): string[] {
     if (m) { const o = m[1]!.split(/[,!?.\n]/)[0]!.trim().split(/\s+/).slice(0, 4).join(' '); if (o.length > 2) outs.push(o); }
   }
   return outs.slice(-8);
-}
-export function readingShape(memory = '', rnd = Math.random): string {
-  const used = flat(pastOpeners(memory).join(' | '));
-  const pool = READING_OPENERS.filter((o) => !o || !used.includes(flat(o)));
-  const list = pool.length ? pool : READING_OPENERS;
-  const opener = list[Math.floor(rnd() * list.length) % list.length]!;
-  const order = READING_ORDERS[Math.floor(rnd() * READING_ORDERS.length) % READING_ORDERS.length]!;
-  return `FORME DE LA PREMIÈRE LECTURE : ${opener ? `commence par « ${opener} »` : "commence directement par ta réponse, sans formule d'entrée"} ; dans cet ordre : ${order}.`;
 }
 const JOKE_RE = /(xd|mdr|lol|ptdr|haha|hihi|😂|🤣|😅|😆)/u;
 export function laughInstruction(history: Msg[]): string {

@@ -85,14 +85,11 @@ assert.deepEqual(b.oneMessage([reading]), [reading]);
 assert.deepEqual(b.oneMessage(['Alors je vois un retour. Il pense à vous.', 'Sur la fin du mois un visuel']), ['Alors je vois un retour, il pense à vous, sur la fin du mois un visuel']);
 assert.ok(b.chunkLong(reading).length > 1, 'les autres réponses restent découpées');
 
-// Écriture de chat : apostrophe droite, minuscule initiale ≈ 40 %, jamais sur un prénom ; corrections « *mot » rares.
-const outs = runs(600, () => ai.humanize(['C’est clair qu’il pense à vous', 'Il revient', 'Julien revient']));
-assert.ok(!outs.flat().some((x) => x.includes('’')));
-const low = outs.filter((o) => o.length === 3 && o[1] === 'il revient').length / outs.length;
-assert.ok(low > 0.25 && low < 0.6, String(low));
-assert.ok(!outs.flat().includes('julien revient'));
-assert.ok(outs.flat().filter((x) => x.startsWith('*')).length / outs.flat().length < 0.02);
-assert.ok(runs(300, () => b.chatWriting(["Ce n'est pas grave"])).flat().some((x) => x.includes("c'est pas")));
+// Rien n'est tiré au hasard sur le texte : l'IA écrit, le code ne change que l'apostrophe et retire les emojis qui ne sont pas les siens.
+const outs = runs(600, () => ai.humanize(['C’est clair qu’il pense à vous', 'Il revient', 'Julien revient', 'Bonjour enchantée 😌']));
+assert.ok(outs.every((o) => JSON.stringify(o) === JSON.stringify(["C'est clair qu'il pense à vous", 'Il revient', 'Julien revient', 'Bonjour enchantée 😌'])));
+for (const f of ['chatWriting', 'receivedLine', 'turnParts', 'shapeInstruction', 'addReaction', 'readingShape']) assert.equal(b[f], undefined, f);
+assert.equal(new Set(runs(200, () => b.fallbackGreeting('', P({ visits: 6 })))).size, 1);
 
 // Mots : ses collocations permises, les formules vagues toujours interdites.
 assert.deepEqual(b.hedges("Il faut patienter un peu, énergie tierce, dynamique évitante, N'hésitez pas à me tenir au courant"), []);
@@ -103,12 +100,6 @@ const bad = b.hedges("Patience, c'est un tournant, n'hésitez pas à revenir, je
 for (const w of ['patience', 'tournant', "n'hesitez pas", 'je reste disponible', 'equilibre']) assert.ok(bad.includes(w), w);
 assert.equal(b.cleanStockPhrases('Merci pour votre confiance'), '');
 assert.equal(b.cleanStockPhrases('Merci pour votre confiance', true), 'Merci pour votre confiance');
-
-// Accusé de réception : « Super merci » environ une fois sur deux.
-const lines = runs(4000, () => b.receivedLine());
-const share = lines.filter((x) => x.startsWith('Super merci') && !x.includes('concentre')).length / lines.length;
-assert.ok(share > 0.42 && share < 0.58, String(share));
-for (const x of ['Allez je regarde ça 😌', 'Ok je regarde', "Allez c'est parti"]) assert.ok(lines.includes(x), x);
 
 // Détresse : le 3114 seulement sur un signal explicite ; tristesse ambiguë = question douce.
 for (const t of ['je sombre complètement', "je suis déprimée depuis qu'il est parti", "j'ai envie de pleurer"]) {
@@ -122,7 +113,7 @@ assert.equal(persona.DISTRESS_REPLY, undefined); assert.equal(persona.MINOR_REPL
 assert.match(LAURA_SYSTEM_PROMPT, /JAMAIS de message tout fait/); assert.match(LAURA_SYSTEM_PROMPT, /dans son contexte/);
 
 // Messages fixes et exemples : pas de 🙏 ni ✨, pas de « ma belle », pas de messagerie gratuite sur le site ; garde-fous présents.
-const fixed = JSON.stringify([ai.IDLE_VARIANTS, ai.GOODBYE_MESSAGES, ai.AI_TROUBLE_MESSAGE, LAURA_FEW_SHOTS, b.OPEN_QUESTIONS, b.RECEIVED_LINES]);
+const fixed = JSON.stringify([ai.IDLE_VARIANTS, ai.GOODBYE_MESSAGES, ai.AI_TROUBLE_MESSAGE, LAURA_FEW_SHOTS, b.OPEN_QUESTIONS]);
 assert.ok(!fixed.includes('🙏') && !fixed.includes('✨') && !fixed.includes('ma belle') && !fixed.includes('messagerie gratuite'));
 assert.ok(!LAURA_FEW_SHOTS.some((m) => m.role === 'assistant' && (b.namesMajor(m.content) || b.hasExactDate(m.content))));
 for (const w of ['GROSSESSE', 'RITUELS', 'MANIPULATION', 'DÉNIGREMENT', 'HOMME MARIÉ', 'PRÉDICTION CONTESTÉE']) assert.ok(LAURA_SYSTEM_PROMPT.includes(w), w);
@@ -140,25 +131,13 @@ assert.equal(b.replyProblems(['Je reste sur courant février, une reprise de con
 assert.ok(b.NO_NAME_NOTE.includes('Ne le redemande pas') && b.NO_NAME_NOTE.includes('énergie tierce'));
 assert.ok(b.askedNameAlready([L("Il s'appelle comment ?")]));
 
-// Irrégulier comme Aura (actions 1 à 6) : forme des tours tirée selon ses chiffres, réactions, tics, entrées variées, rythme, emojis.
-const mid = [C("Il m'a écrit hier soir, il veut me revoir")];
-const draws = runs(4000, () => b.turnParts(mid));
-const one = draws.filter((n) => n === 1).length / draws.length;
-assert.ok(one > 0.42 && one < 0.54 && draws.includes(4), String(one));
-const short = runs(2000, () => b.turnParts([C('ok merci')]));
-assert.ok(short.filter((n) => n === 1).length / short.length > 0.58 && !short.includes(4));
-assert.ok(b.shapeInstruction(1).includes('1 message') && b.shapeInstruction(3).includes('3 messages'));
+// Surplus de bulles : rattaché à la dernière (règle fixe, rien de tiré au hasard) ; tics d'assistant redemandés ; rythme ; emojis.
 assert.deepEqual(b.fitParts(['Oui il pense à vous', 'Il hésite encore', 'Faut pas le relancer'], 2), ['Oui il pense à vous', 'Il hésite encore, faut pas le relancer']);
 assert.deepEqual(b.fitParts(["Pour moi c'est oui", 'Il revient'], 1), ["Pour moi c'est oui, il revient"]);
-assert.deepEqual(b.addReaction(["Pour moi c'est clair"], mid, 2, () => 0), ["D'accord je vois", "Pour moi c'est clair"]);
-assert.equal(b.addReaction(["Pour moi c'est non"], [C('Il va revenir ?')], 2, () => 0)[0], 'Alors');
-assert.deepEqual(b.addReaction(["Pour moi c'est clair"], [C("Je suis déprimée depuis qu'il est parti")], 2, () => 0), ["Pour moi c'est clair"]);
 for (const t of ['Je suis là pour vous aider', "Je ne peux pas conclure qu'il vous trompe", 'Il faut privilégier une conversation avec lui', 'Je ne donne jamais de jour précis']) assert.ok(b.hedges(t).length, t);
 assert.deepEqual(b.hedges("Pour moi c'est oui, il revient courant février"), []);
-assert.ok(new Set(runs(300, () => b.readingShape(''))).size > 10);
 const mem = '[Chats précédents]\nClient (1 décembre 2026) : il revient ?\nAura (1 décembre 2026) : Alors oui il revient, courant mars';
 assert.deepEqual(b.pastOpeners(mem), ['Alors oui il revient']);
-assert.ok(runs(200, () => b.readingShape(mem)).every((x) => !x.includes('« Alors »')));
 assert.ok(runs(50, () => ai.nextPartDelayMs('Super merci', 'Alors je vois un retour')).every((ms) => ms >= 20000 && ms <= 45000));
 const delays = runs(300, () => ai.replyDelayMs('ok', 'Oui'));
 assert.ok(Math.min(...delays) >= 3000 && Math.max(...delays) <= 18000 && Math.max(...delays) - Math.min(...delays) > 1000);
@@ -170,7 +149,5 @@ assert.ok(b.explicitDistress([C("je veux plus vivre, j'ai envie de mourir")]) &&
 assert.ok(!b.explicitDistress([C("j'ai envie d'en finir avec lui, il me tue")]) && !b.explicitDistress([C('je veux disparaître de sa vie')]));
 assert.equal(b.ensureHelpline, undefined); // jamais de 3114 ajouté par le code
 assert.equal(b.softenDates('Appelez le 112 ou le 15, tout de suite'), 'Appelez le 112 ou le 15, tout de suite');
-// Jamais de « hein » ajouté au hasard (il tombait sur l'accueil : « Bonjour enchantée 😌 hein »).
-assert.ok(runs(3000, () => b.chatWriting(['Bonjour enchantée 😌', 'Il revient'], Math.random).join(' ')).every((x) => !/hein/.test(x)));
 
 console.log('AI brain: oracle cards, no major arcana, no exact dates, tu only if the client says tu, straight apostrophes, message limits, allowed and banned words passed.');
