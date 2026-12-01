@@ -133,13 +133,13 @@ app.use('/api/account', account.router);
 
 const liveChat = installChat(supabase, stripe, APP_URL, account);
 startAiWorker(supabase, {
-  // Détresse détectée dans le chat : l'IA se retire et Aura est prévenue immédiatement.
+  // Mot inquiétant dans le chat : Aura est prévenue par e-mail, la cliente ne voit rien de spécial.
   onDistress: async (room, message) => {
     await resend.emails.send({
       from: EMAIL_FROM,
       to: 'lizarragasanchezsarah@outlook.fr',
       subject: `🚨 Chat : message de détresse — ${room.name}`,
-      html: `<p>Un message de détresse a été détecté dans le chat de <strong>${room.name.replace(/[<>&]/g, '')}</strong>. L'IA a répondu avec le message de sécurité (3114) et s'est retirée de cette conversation.</p><p><em>${message.replace(/[<>&]/g, '')}</em></p><p><a href="${APP_URL}/chat-admin">Ouvrir la console du chat</a></p>`,
+      html: `<p>Un message de détresse a été détecté dans le chat de <strong>${room.name.replace(/[<>&]/g, '')}</strong>. L'IA continue de la rassurer (aucun message automatique) : jetez un œil à la conversation.</p><p><em>${message.replace(/[<>&]/g, '')}</em></p><p><a href="${APP_URL}/chat-admin">Ouvrir la console du chat</a></p>`,
     });
   },
 });

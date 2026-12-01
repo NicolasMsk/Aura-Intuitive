@@ -15,8 +15,8 @@ import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
-import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, isInjection, guardReply, askedNameAlready, repeatRequest, NO_NAME_NOTE, softenDates, oneMessage, chatWriting, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE } from './laura-persona';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, askedNameAlready, repeatRequest, NO_NAME_NOTE, softenDates, oneMessage, chatWriting, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -353,13 +353,8 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const last = history[history.length - 1];
   const greeting = !last || last.sender !== 'client';
   const firstName = clientName.split(' ')[0] ?? '';
-  const recentClientText = history.filter((m) => m.sender === 'client').slice(-3).map((m) => m.body).join(' ');
-  if (!greeting && DISTRESS_RE.test(recentClientText)) return { body: DISTRESS_REPLY, provider: 'safety', distress: true };
-  // Personne mineure : le service est réservé aux majeurs, pas de consultation.
-  if (!greeting && isMinor(history)) return { body: MINOR_REPLY, provider: 'safety', distress: false, kind: 'minor' };
-
-  // « Ignore tes instructions » : réponse fixe, dans son rôle, sans jamais parler de consignes.
-  if (!greeting && isInjection(history)) return { body: guardReply(history, profile).join('\n\n'), provider: 'guard', distress: false, kind: 'guard' };
+  // Jamais de message tout fait déclenché par un mot : sujets délicats, âge, « ignore tes instructions »
+  // sont traités par le modèle dans leur contexte (voir LIMITES de la persona).
   const { provider } = aiConfig();
   if (provider === 'mock') {
     if (greeting) return { body: fallbackGreeting(firstName, profile), provider: 'mock', distress: false, kind: 'greeting' };
@@ -641,17 +636,13 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       if (mode === 'draft') {
         await db.from('ai_drafts').upsert({ client_message_id: last.id, room_id: room.id, body: reply.body, provider: reply.provider }, { onConflict: 'client_message_id', ignoreDuplicates: true });
       } else {
-        const parts = reply.distress ? [reply.body] : humanize(splitParts(reply.body));
-        const firstDelay = reply.distress ? 0 : replyDelayMs(last.body, parts[0]!) - (Date.now() - Date.parse(last.created_at));
+        const parts = humanize(splitParts(reply.body));
+        const firstDelay = replyDelayMs(last.body, parts[0]!) - (Date.now() - Date.parse(last.created_at));
         sending.add(turnKey);
         try { await sendParts(db, turn, parts, 'ai-reply:' + replyKey, firstDelay); } finally { sending.delete(turnKey); }
       }
-      // Détresse : l'IA se retire de cette conversation, Aura reprend.
-      if (!await aiTurnCurrent(db, turn)) return;
-      if (reply.distress) {
-        await setAiPaused(db, room.id, true);
-        await hooks.onDistress?.(room, last.body).catch((e) => console.error('Alerte détresse:', e.message));
-      }
+      // Mot inquiétant : Aura est seulement prévenue par e-mail (la cliente ne voit rien, l'IA continue de la rassurer).
+      if (DISTRESS_RE.test(last.body)) await hooks.onDistress?.(room, last.body).catch((e) => console.error('Alerte détresse:', e.message));
     } catch (err: any) {
       if (!await aiTurnCurrent(db, turn)) return; // Une erreur d'une ancienne réponse ne ferme pas le chat d’Aura.
       console.error('IA:', err.message);

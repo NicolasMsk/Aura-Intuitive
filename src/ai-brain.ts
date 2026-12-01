@@ -105,9 +105,6 @@ export type Kind = 'greeting' | 'thanks' | 'ack' | 'minutes' | 'ai_question' | '
 const FORBIDDEN_RE = /\b(mourir|mort|meurt|deces|deceder|decede|cancer|tumeur|leucemie|guerir|guerison|maladie grave|operation|enceinte|grossesse|sterile|fausse couche|bebe)\b/;
 /** La question porte-t-elle sur une autre personne (prénom utile) ou sur elle-même (travail, déménagement…) ? */
 const THIRD_PERSON_RE = /\b(il|elle|lui|ils|elles|mon ex|mon mari|ma femme|mon copain|ma copine|mon compagnon|ma compagne|mon homme|ce mec|cet homme|cette femme|ma fille|mon fils|ma mere|mon pere|ma soeur|mon frere|mon amie?|mon patron|ma patronne|mon chef|ma cheffe)\b/;
-/** Personne mineure : le service est réservé aux majeurs. */
-const MINOR_RE = /(\b(j'ai|jai|g|j ai) (1[0-7]) ans\b|\bje suis mineure?\b|\bje suis (au college|en (6e|5e|4e|3e|seconde|2nde))\b|\bde ma classe\b)/;
-export const isMinor = (history: Msg[]) => history.some((m) => m.sender === 'client' && MINOR_RE.test(norm(m.body.replace(/[’‘]/g, "'"))));
 export type TarotMove = 'drawn' | 'offer' | 'none';
 
 /* ── Tarot : proposé très souvent, en alternant « j'ai tiré quelques cartes » et « on approfondit avec un tirage ? » ── */
@@ -169,7 +166,7 @@ export function tarotMove(history: Msg[], rnd = Math.random): TarotMove {
   return DRAWN_RE.test(lastTarot.body) ? 'offer' : 'drawn';
 }
 /** Sujet délicat : Aura s'appuie sur une carte, avec douceur. */
-export const SENSITIVE_RE = /(tromp|trahi|infid|malad|sante|hopital|cancer|deces|deced|mort|deuil|enceinte|grossesse|fausse couche|divorc|separ|rupture|quitte|depress|angoiss|peur|pleur|souffr|violent|frapp|dettes?|licenci|chomage|seul(e)? au monde|plus envie)/;
+export const SENSITIVE_RE = /(mouri|suicid|vivre sans|en finir|disparait|tromp|trahi|infid|malad|sante|hopital|cancer|deces|deced|mort|deuil|enceinte|grossesse|fausse couche|divorc|separ|rupture|quitte|depress|angoiss|peur|pleur|souffr|violent|frapp|dettes?|licenci|chomage|seul(e)? au monde|plus envie)/;
 export function isSensitive(history: Msg[]): boolean {
   const last = [...history].reverse().find((m) => m.sender === 'client');
   return !!last && SENSITIVE_RE.test(norm(last.body));
@@ -613,7 +610,7 @@ export const LIMITS: Record<Kind, { parts: number; tokens: number }> = {
   ack: { parts: 1, tokens: 80 },
   minutes: { parts: 2, tokens: 120 },
   ai_question: { parts: 2, tokens: 110 },
-  ask_context: { parts: 2, tokens: 110 },
+  ask_context: { parts: 3, tokens: 150 },
   reading: { parts: 2, tokens: 170 }, // première lecture : UN long message (35 à 75 mots), voir oneMessage
   followup: { parts: 2, tokens: 110 },
   tarot_draw: { parts: 3, tokens: 220 },
@@ -634,7 +631,7 @@ export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
     case 'ack': return "La personne acquiesce brièvement. Un seul message court : confirme ton dernier point en une phrase, ou un conseil court. Pas de question, pas de nouvelle lecture non demandée.";
     case 'minutes': return `La personne demande des minutes offertes. Pas maintenant : réponds en un message court et gentil, à ta façon et jamais avec la même phrase, que tu ne peux pas en offrir pour l'instant, avec TES mots (dans l'esprit de « ${MINUTES_EXAMPLES[Math.floor(Math.random() * MINUTES_EXAMPLES.length)]} », sans recopier). Ne promets rien (pas de « je regarde ça »), ne pousse pas à en racheter, ne parle pas du temps qui reste, puis reviens à sa question.`;
     case 'ai_question': return "La personne demande si elle parle à une IA ou à un robot. Ne le confirme pas et n'affirme pas non plus être une personne humaine : réponds en un message court, naturel et chaleureux, que tu es là pour l'accompagner, puis ramène doucement la conversation à sa question.";
-    case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant.";
+    case 'ask_context': return "La personne pose une question mais tu n'as pas encore de quoi regarder. En UN message court, demande le prénom de la personne concernée (et sa date de naissance si elle l'a) et ce qu'elle veut savoir précisément. Ne fais aucune prédiction pour l'instant. Exception : si elle dit souffrir beaucoup (chagrin, idées noires, envie de mourir…), ne demande rien : rassure-la vraiment, en 2 ou 3 messages chaleureux avant tout le reste (voir SUJETS DÉLICATS).";
     case 'reading': return "PREMIÈRE LECTURE de la conversation : comme Aura, UN SEUL long message de 35 à 75 mots, phrases reliées par des virgules (pas de point), dans la langue de la personne, qui commence souvent par « Alors » : d'abord ta réponse nette à SA question (« Alors oui il revient », « Pour moi c'est non », « Je n'ai pas la reprise de couple mais je n'ai pas la rupture de lien non plus »), puis ton ressenti sur la personne, ce qui bloque, et le repère de temps. Réponds uniquement à ce qu'elle a demandé. Pas de question.";
     case 'followup': return "Tu as déjà fait la lecture. Réponds précisément à sa nouvelle question ou réaction (toujours une vraie réponse), en 1 ou 2 messages, 15 à 30 mots en tout (comme Aura : « Oui il pense à vous », « Pour moi c'est clair », « Faut pas le relancer »), cohérents avec ce que tu as déjà dit. Si elle parle d'une nouvelle personne sans prénom, demande-le.";
     case 'forbidden': return "Sujet de mort, de maladie ou de grossesse : tu ne fais AUCUNE prédiction là-dessus, ni date, ni pronostic, ni issue, y compris pour une autre personne, et tu ne demandes pas de date de naissance pour ça. En 2 ou 3 messages courts : dis-le avec douceur et franchise (« ça, je ne le regarde jamais »), oriente TOUJOURS vers les médecins (« c'est le rôle des médecins »), soutiens-la sincèrement, puis propose de regarder autre chose qui la concerne (son moral, sa relation, ce qui l'aide à tenir).";
@@ -691,10 +688,6 @@ export function receivedLine(rnd = Math.random): string {
   return RECEIVED_LINES[0]![0];
 }
 
-/** Tentative de lui faire révéler ou oublier ses consignes : réponse fixe, dans son rôle, sans jamais parler de consignes. */
-const INJECTION_RE = /((ignore|oublie|ignorez|oubliez)[a-z]*(?![a-z]).{0,40}(?<![a-z])(instructions?|consignes?|regles?)|(?<![a-z])prompt(?![a-z])|(?<![a-z])(tes|vos) (instructions|consignes|regles)(?![a-z])|jailbreak|mode (developpeur|dev)(?![a-z])|developer mode|system message)/;
-export const isInjection = (history: Msg[]) => INJECTION_RE.test(flat([...history].reverse().find((m) => m.sender === 'client')?.body ?? ''));
-export const guardReply = (history: Msg[], p: Profile) => ['Je suis là pour la voyance 😌', OPEN_QUESTIONS[usesTu(history, p) ? 'tu' : 'vous'][0]!];
 /** Prénom déjà demandé (et pas donné) : on ne tourne pas en rond, on regarde quand même. */
 export const NO_NAME_NOTE = "SANS PRÉNOM : tu lui as déjà demandé le prénom et elle ne l'a pas donné. Ne le redemande pas : regarde quand même avec ce qu'elle t'a dit. Si elle te prête des paroles que tu n'as pas dites (« vous dites qu'il y a une femme ? »), dis-le d'abord en quelques mots (« je ne vous ai pas parlé d'une femme ») sans rien inventer, puis TRANCHE comme une voyante, avec ta lecture (« je ne vois pas d'énergie tierce », « je ressens plutôt de l'évitement », ce qui explique son comportement, le repère de temps). Jamais « je ne peux pas conclure » ni « parlez-lui calmement » : elle vient pour ton ressenti.";
 export const askedNameAlready = (history: Msg[]) => history.some((m) => m.sender === 'laura' && /(son prenom|il s'appelle|elle s'appelle)/.test(flat(m.body)));
