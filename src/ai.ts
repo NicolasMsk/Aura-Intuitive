@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, LAURA_FEW_SHOTS, mockReply, DISTRESS_RE, DISTRESS_REPLY, MINOR_REPLY } from './laura-persona';
-import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, softenDates, oneMessage, chatWriting, type Style, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationRules, relationOf, RULES, LIMITS, fallbackGreeting, clientTutoie, nowContext, tarotInstruction, tarotPhraseRule, cleanStockPhrases, stripLol, hedges, isMinor, addressesWithVous, addressesWithTu, chunkLong, drawCards, stripPeriods, isSensitive, energyUsed, stripLeadingGreeting, recentOpeners, empathyRecently, lauraPhrasesInstruction, receivedLine, hasContext, FOREIGN_RE, stripForeignWords, mergeQuotes, isRecent, RECENT_CONTINUE_H, STYLES, CARD_APPROACHES, conversationStyle, pickApproach, approachInstruction, astroInstruction, namesACard, previousClaims, replyProblems, dropRepeats, splitSemicolons, usesTu, questionAllowed, questionInstruction, sadnessInstruction, languageInstruction, isInjection, guardReply, askedNameAlready, repeatRequest, NO_NAME_NOTE, softenDates, oneMessage, chatWriting, type Style, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -358,6 +358,8 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   // Personne mineure : le service est réservé aux majeurs, pas de consultation.
   if (!greeting && isMinor(history)) return { body: MINOR_REPLY, provider: 'safety', distress: false, kind: 'minor' };
 
+  // « Ignore tes instructions » : réponse fixe, dans son rôle, sans jamais parler de consignes.
+  if (!greeting && isInjection(history)) return { body: guardReply(history, profile).join('\n\n'), provider: 'guard', distress: false, kind: 'guard' };
   const { provider } = aiConfig();
   if (provider === 'mock') {
     if (greeting) return { body: fallbackGreeting(firstName, profile), provider: 'mock', distress: false, kind: 'greeting' };
@@ -375,12 +377,15 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const rel = relationOf(profile);
   const kind = continuing && (classified === 'ask_context' || classified === 'greeting') && history.some((m) => m.sender === 'client' && m.body.trim().length > 12) ? 'followup'
     : classified === 'ask_context' && rel !== 'new' && !!profile.memory ? 'reading' // personne connue : l'historique donne déjà prénoms et dates
-      : classified;
+      : classified === 'ask_context' && askedNameAlready(history) ? 'reading' // prénom déjà demandé et pas donné : on regarde quand même
+        : classified;
+  const noName = classified === 'ask_context' && askedNameAlready(history) && kind === 'reading';
+  const repeat = repeatRequest(history); // elle redemande le délai : on le redit mot pour mot, sans nouvelle carte ni astrologie
   // Style tiré une fois par conversation (graine : premier message du client), approche tirée à chaque réponse.
   const firstClient = history.find((m) => m.sender === 'client');
   const style = (profile.style as Style) || conversationStyle(`${firstClient?.id ?? ''}|${firstClient?.body ?? ''}`);
   const sensitive = isSensitive(history);
-  const approach = kind === 'reading' || kind === 'followup' ? (sensitive ? null : pickApproach(history, style)) : null;
+  const approach = kind === 'reading' || kind === 'followup' ? (repeat ? 'simple' : sensitive ? null : pickApproach(history, style)) : null;
   // Peu de questions (Aura : 6,5 % de ses messages) : au plus une tous les 4 tours, jamais à la première lecture ; une question douce permise si elle va mal.
   const sad = sadnessInstruction(history);
   const askOk = !!sad || (kind !== 'reading' && questionAllowed(history));
@@ -396,11 +401,12 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
       : '',
     continuing ? `SUITE DIRECTE : vous vous êtes parlé il y a ${Math.max(1, Math.round((profile.hoursSinceLast ?? 0) * 60))} minutes. C'est la suite de la même consultation : reprends directement là où vous en étiez, sans salutation ni présentation, et ne redemande ni prénom ni date de naissance déjà donnés dans l'historique.` : '',
     `SITUATION (ce que tu dois faire maintenant) : ${situation(kind, gift)}`,
+    noName ? NO_NAME_NOTE : '',
     kind === 'tarot_draw' ? `Cartes sorties (tirées au hasard) : ${drawCards(3, Math.random, history).join(', ')}.${tarotPhraseRule(history)}` : '',
     kind === 'reading' || kind === 'followup'
       ? (approach ? approachInstruction(approach, drawCards(3, Math.random, history), history) : tarotInstruction('drawn', drawCards(1, Math.random, history), true, false, history))
       : '',
-    kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
+    (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw') && !repeat ? astroInstruction(history, rel !== 'new' ? profile.memory : '', style) : '',
     kind === 'reading' || kind === 'followup' || kind === 'tarot_draw' ? previousClaims(history) : '',
     (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw') && !sad ? questionInstruction(kind, history) : '',
     sad,
@@ -433,7 +439,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   let saidPairs = new Set<string>();
   if (kind === 'reading' || kind === 'followup' || kind === 'tarot_draw') {
     // Carte « qui montre », deux cartes, redite, démenti de ce qu'Aura a dit : réponse redemandée une fois avec la consigne précise.
-    const check = replyProblems(splitParts(raw), history, kind === 'tarot_draw' ? 'tirage' : (approach ?? ''));
+    const check = replyProblems(splitParts(raw), history, kind === 'tarot_draw' ? 'tirage' : (approach ?? ''), repeat);
     saidPairs = check.saidPairs;
     if (check.problems.length) {
       messages[0]!.content += `\n\nIMPORTANT : ${check.problems.join(' ')}`;
@@ -465,7 +471,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   // Les autres : une phrase par bulle (sans point, deux phrases collées se liraient d'un bloc), comme l'agent Voyance Tchat.
   parts = kind === 'reading' ? oneMessage(mergeQuotes(parts))
     : parts.flatMap((p) => p.split(/(?<![.\d])(?<!\b(?:M|Mme|Dr|St))\.\s+(?=[A-ZÀ-Ý])/).map((x) => x.trim()).filter(Boolean)).flatMap((p) => chunkLong(p));
-  if (saidPairs.size) parts = dropRepeats(parts, saidPairs);
+  if (saidPairs.size && !repeat) parts = dropRepeats(parts, saidPairs);
   // Bulle d'un seul mot (« Tiens », « Alors ») : rattachée à la suivante plutôt qu'envoyée seule.
   parts = parts.reduce((acc: string[], p) => {
     const prev = acc[acc.length - 1];

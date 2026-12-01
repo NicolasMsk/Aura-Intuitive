@@ -374,7 +374,22 @@ export function seasonCardFor(monthsAhead: number, date = new Date()): [string, 
   const card = SEASON_CARDS.find((s) => SEASON_MONTHS[s]!.includes(month))!;
   return [card, MONTHS[month - 1]!];
 }
+const MONTHS_ACC = 'janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[ûu]t|septembre|octobre|novembre|d[ée]cembre';
+const DELAY_RE = new RegExp(`(courant (?:${MONTHS_ACC})|sur la fin (?:du mois|d'ann[ée]e|de (?:${MONTHS_ACC}))|(?:d[ée]but|fin) (?:${MONTHS_ACC})|sur les prochaines semaines|sur la semaine|sur le mois|dans les \\d+ jours environ|[àa] l'[ée]t[ée]|en p[ée]riode (?:froide|chaude))`, 'i');
+const REPEAT_RE = /(vous (m')?aviez dit|tu (m')?avais dit|vous (m')?avez dit|tu (m')?as dit|c'etait quand|vous etes sure|tu es sure|t'es sure|rappelez[- ]moi|rappelle[- ]moi|redites[- ]moi|redis[- ]moi|repetez|quand exactement|exactement quand|quelle date)/;
+/** Le premier délai annoncé dans la conversation (il fait foi), tel qu'il a été écrit. */
+export function saidDelay(history: Msg[]): string {
+  for (const m of history) { const d = m.sender === 'laura' ? DELAY_RE.exec(m.body.replace(/’/g, "'")) : null; if (d) return d[0].toLowerCase(); }
+  return '';
+}
+/** Elle redemande ou vérifie ce qui a été dit (« quand exactement ? », « vous aviez dit quoi déjà ? ») après un délai annoncé. */
+export function repeatRequest(history: Msg[]): boolean {
+  const t = flat([...history].reverse().find((m) => m.sender === 'client')?.body ?? '');
+  return !!saidDelay(history) && (REPEAT_RE.test(t) || /(?<![a-z])(quand|date|delai)(?![a-z])/.test(t));
+}
 export function timeInstruction(history: Msg[], rnd = Math.random): string {
+  const first = saidDelay(history);
+  if (first && repeatRequest(history)) return `REPÈRE DE TEMPS : elle redemande le délai. Redis EXACTEMENT « ${first} », mot pour mot, en premier : ne le décale pas et ne le précise pas (pas de « fin », « début » ou « vers » en plus). Tu peux ajouter que tu ne donnes jamais de jour précis. Rien d'autre de nouveau.`;
   const last = [...history].reverse().find((m) => m.sender === 'client')?.body ?? '';
   const said = flat(history.filter((m) => m.sender === 'laura').map((m) => m.body).join(' '));
   const asksWhen = /\b(quand|combien de temps|date|delai|bientot)\b/.test(flat(last));
@@ -507,7 +522,7 @@ export function contentPairs(text: string): Set<string> {
   return out;
 }
 /** Ce qui ne va pas dans la réponse (consignes à redonner au modèle) et les paires déjà dites. */
-export function replyProblems(parts: string[], history: Msg[], approach: string): { problems: string[]; saidPairs: Set<string> } {
+export function replyProblems(parts: string[], history: Msg[], approach: string, allowRepeat = false): { problems: string[]; saidPairs: Set<string> } {
   const text = parts.join('\n');
   const said = history.filter((m) => m.sender === 'laura').map((m) => m.body);
   const problems: string[] = [];
@@ -518,7 +533,7 @@ export function replyProblems(parts: string[], history: Msg[], approach: string)
   const d = DENY_RE.exec(flat(text));
   if (d?.[1] && said.some((b) => flat(b).includes(d[1]!.slice(0, 5)))) problems.push("Ne nie pas ce que tu as écrit plus haut : tu l'as bien dit. Assume-le et précise ce que tu voulais dire, en restant cohérente.");
   const saidPairs = new Set(said.flatMap((b) => [...contentPairs(b)]));
-  const repeated = [...contentPairs(text)].filter((p) => saidPairs.has(p));
+  const repeated = allowRepeat ? [] : [...contentPairs(text)].filter((p) => saidPairs.has(p)); // elle redemande : redire est voulu
   if (repeated.length) problems.push(`Tu te répètes (${repeated.slice(0, 4).map((r) => `« ${r} »`).join(', ')}) : dis autre chose, avec d'autres mots.`);
   return { problems, saidPairs };
 }
@@ -675,6 +690,14 @@ export function receivedLine(rnd = Math.random): string {
   for (const [line, w] of RECEIVED_LINES) { if (r < w) return line; r -= w; }
   return RECEIVED_LINES[0]![0];
 }
+
+/** Tentative de lui faire révéler ou oublier ses consignes : réponse fixe, dans son rôle, sans jamais parler de consignes. */
+const INJECTION_RE = /((ignore|oublie|ignorez|oubliez)[a-z]*(?![a-z]).{0,40}(?<![a-z])(instructions?|consignes?|regles?)|(?<![a-z])prompt(?![a-z])|(?<![a-z])(tes|vos) (instructions|consignes|regles)(?![a-z])|jailbreak|mode (developpeur|dev)(?![a-z])|developer mode|system message)/;
+export const isInjection = (history: Msg[]) => INJECTION_RE.test(flat([...history].reverse().find((m) => m.sender === 'client')?.body ?? ''));
+export const guardReply = (history: Msg[], p: Profile) => ['Je suis là pour la voyance 😌', OPEN_QUESTIONS[usesTu(history, p) ? 'tu' : 'vous'][0]!];
+/** Prénom déjà demandé (et pas donné) : on ne tourne pas en rond, on regarde quand même. */
+export const NO_NAME_NOTE = "SANS PRÉNOM : tu lui as déjà demandé le prénom et elle ne l'a pas donné. Ne le redemande pas : regarde quand même avec ce qu'elle t'a dit. Si elle te prête des paroles que tu n'as pas dites (« vous dites qu'il y a une femme ? »), dis-le d'abord en quelques mots (« je ne vous ai pas parlé d'une femme ») sans rien inventer, puis TRANCHE comme une voyante, avec ta lecture (« je ne vois pas d'énergie tierce », « je ressens plutôt de l'évitement », ce qui explique son comportement, le repère de temps). Jamais « je ne peux pas conclure » ni « parlez-lui calmement » : elle vient pour ton ressenti.";
+export const askedNameAlready = (history: Msg[]) => history.some((m) => m.sender === 'laura' && /(son prenom|il s'appelle|elle s'appelle)/.test(flat(m.body)));
 
 /** Message en anglais (au moins 3 mots anglais courants) : réponse en anglais, quelle que soit la consigne en français. */
 const ENGLISH_RE = /(?<![a-z])(the|will|my|is|are|you|your|what|when|does|do|he|she|him|her|this|year|love|me)(?![a-z])/g;
