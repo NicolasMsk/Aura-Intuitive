@@ -96,7 +96,7 @@ export function answerNoticeEmail(name: string, service: string, url: string): s
 export function withAccountInvite(html: string, hasAccount: boolean, appUrl: string): string {
   const text = hasAccount
     ? `Cette guidance est aussi enregistrée dans <a href="${appUrl}/compte" style="color:#7b2d3f;font-weight:600">votre espace client</a>, avec l'historique de vos échanges. Une nouvelle question ? Votre prochaine Consultation Ressenti est à 5 €.`
-    : `Gardez vos guidances au même endroit : <a href="${appUrl}/compte?inscription" style="color:#7b2d3f;font-weight:600">créez votre espace client</a> en 30 secondes pour retrouver vos réponses et suivre vos consultations.`;
+    : 'Les nouvelles inscriptions sont actuellement fermées. L’espace client est réservé aux comptes existants.';
   const block = `<div style="max-width:560px;margin:24px auto 0;padding:18px 22px;border:1px solid #e8c99b;border-radius:14px;font-family:Inter,Arial,sans-serif;font-size:14px;line-height:1.55;color:#2b1a20;background:#fffaf5">${text}</div>`;
   const i = html.lastIndexOf('</body>');
   return i >= 0 ? html.slice(0, i) + block + html.slice(i) : html + block;
@@ -219,30 +219,10 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   });
 
   /* ── Inscription ── */
-  router.post('/register', limiter(10, 60), wrap(async (req, res) => {
-    const email = String(req.body.email ?? '').trim().toLowerCase();
-    const name = String(req.body.name ?? '').trim();
-    const password = String(req.body.password ?? '');
-    if (!EMAIL_RE.test(email) || email.length > 254) { res.status(400).json({ error: 'Adresse e-mail invalide.' }); return; }
-    if (!name || name.length > 80) { res.status(400).json({ error: 'Indiquez votre prénom (80 caractères maximum).' }); return; }
-    if (password.length < 8 || password.length > 200) { res.status(400).json({ error: 'Le mot de passe doit contenir au moins 8 caractères.' }); return; }
-    if (req.body.cgv !== true) { res.status(400).json({ error: 'Cochez la case pour accepter les conditions générales de vente.' }); return; }
-
-    const { data, error } = await db.from('users').insert({ email, name, password_hash: await hashPassword(password), marketing_opt_in: req.body.marketing_opt_in === true }).select(USER_COLS).single();
-    if (error) {
-      if (error.code === '23505') { res.status(409).json({ error: 'Un compte existe déjà avec cette adresse. Connectez-vous ou réinitialisez votre mot de passe.' }); return; }
-      throw new Error(error.message);
-    }
-    const user = data as AccountUser;
-    setSession(res, user);
-    await sendMail(user.email, 'Bienvenue sur Aura Intuitive ✦', emailLayout(`Bienvenue ${user.name}`,
-      `<p>Votre compte client est créé. Vous pouvez désormais :</p>
-       <ul><li>acheter des minutes de chat avec Aura et suivre votre solde ;</li>
-       <li>commander une consultation par e-mail (Oui / Non ou Ressenti) ;</li>
-       <li>retrouver l'historique de vos consultations et de vos paiements.</li></ul>`,
-      { label: 'Accéder à mon espace', url: `${appUrl}/compte` }));
-    res.json({ user: publicUser(user) });
-  }));
+  // Fermeture des inscriptions pour tous les visiteurs, y compris les appels directs à l’API.
+  router.post('/register', (_req, res) => {
+    res.status(403).json({ error: 'Les nouvelles inscriptions sont actuellement fermées.' });
+  });
 
   /* ── Connexion / déconnexion ── */
   router.post('/login', limiter(10), wrap(async (req, res) => {
