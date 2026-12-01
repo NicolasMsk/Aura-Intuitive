@@ -7,7 +7,7 @@
                auto  : l'IA répond jusqu'à la prise de main explicite d’Aura,
                        indépendamment de l'ouverture de sa console
    AI_PROVIDER mock (défaut, réponses de test) | openai | grok
-   AI_MODEL    optionnel (défaut : gpt-6.2-astra, le plus haut de gamme / grok-3-mini)
+   AI_MODEL    optionnel (défaut : gpt-6.2-sol, très proche d'Astra pour 4 à 8 fois moins cher / grok-3-mini)
    AI_REASONING optionnel (défaut : medium pour GPT-6.1+, le temps de bien lire la conversation)
    OPENAI_API_KEY ou XAI_API_KEY selon le fournisseur.
    ═══════════════════════════════════════════════════════ */
@@ -25,7 +25,7 @@ type Msg = { id: string; sender: 'client' | 'laura'; body: string; created_at: s
 type Room = { id: string; name: string; user_id?: string | null };
 
 const PROVIDERS = {
-  openai: { url: 'https://api.openai.com/v1/chat/completions', key: 'OPENAI_API_KEY', model: 'gpt-6.2-astra' },
+  openai: { url: 'https://api.openai.com/v1/chat/completions', key: 'OPENAI_API_KEY', model: 'gpt-6.2-sol' },
   grok: { url: 'https://api.x.ai/v1/chat/completions', key: 'XAI_API_KEY', model: 'grok-3-mini' },
 } as const;
 
@@ -373,10 +373,11 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const tu = usesTu(history, profile);
   const system = [
     LAURA_SYSTEM_PROMPT,
+    `CONVERSATIONS D'EXEMPLE (inventées : elles montrent seulement sa façon d'écrire et le rythme ; n'en reprends jamais les prénoms, les histoires ni les délais)\n${examplesText()}`,
+    // Ce qui change (heure, personne, moment) vient après la partie fixe : la partie fixe reste en cache d'une réponse à l'autre (moins cher).
     nowContext(),
     personNote(history, firstName, profile),
     momentNote(history, profile, gift),
-    `CONVERSATIONS D'EXEMPLE (inventées : elles montrent seulement sa façon d'écrire et le rythme ; n'en reprends jamais les prénoms, les histoires ni les délais)\n${examplesText()}`,
     'La conversation réelle suit. Écris maintenant la réponse d\'Aura à ce que la personne vient d\'écrire : un ou plusieurs messages, séparés par une ligne vide.',
   ].filter(Boolean).join('\n\n');
   // Les messages qui se suivent du même côté forment un seul tour (comme ses rafales de SMS).
