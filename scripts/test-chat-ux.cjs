@@ -18,7 +18,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element(m[1])]));
   for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
   const body = new Element(); body.dataset.chatAdmin = String(admin);
-  const documentHandlers = {}, windowHandlers = {}, calls = [], parentMessages = [];
+  const documentHandlers = {}, windowHandlers = {}, calls = [], parentMessages = [], timers = [];
   const room = { id: '11111111-1111-4111-8111-111111111111', name: '<b>Camille</b>', state: active ? 'active' : 'waiting', ai_paused: false, remaining_seconds: active ? (credit || 300) : credit, segment_seconds: 0, created_at: '2026-11-27T10:00:00Z' };
   let history = ai ? [{ id: 'c1', sender: 'client', body: 'Il va revenir ?', created_at: '2026-11-27T10:00:30Z' }, { id: 'l1', sender: 'laura', body: 'Coucou ma belle', created_at: '2026-11-27T10:00:40Z', ai: true }] : [], messageNumber = 0;
   const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })), idle_left: room.state === 'active' ? idleLeft : null, ...(admin && ai ? { ai_mode: aiDraft ? 'draft' : 'auto', ai_draft: aiDraft } : {}) });
@@ -52,12 +52,12 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
     sessionStorage: { values: new Map(), setItem(k,v) { this.values.set(k,v); }, getItem(k) { return this.values.get(k); } },
     URLSearchParams, URL, AbortSignal, Date, Map, Set, JSON, String, Math, Number, Blob,
     crypto: { randomUUID: () => '22222222-2222-4222-8222-222222222222' },
-    setInterval() {}, setTimeout() {}, clearTimeout() {}, matchMedia: () => ({ matches: true })
+    setInterval() {}, setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, matchMedia: () => ({ matches: true })
   };
   vm.createContext(context); vm.runInContext(source, context);
   const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
   await flush();
-  return { elements, context, calls, room, flush, parentMessages, windowHandlers };
+  return { elements, context, calls, room, flush, parentMessages, windowHandlers, timers };
 }
 async function run() {
   for (const admin of [false, true]) {
@@ -163,7 +163,13 @@ async function run() {
   assert.equal(covered.elements.readyCard.hidden, false, 'Ready card is shown before the start');
   assert.match(covered.elements.readyTitle.textContent, /prête/);
   assert.match(covered.elements.readyNote.textContent, /10 min/);
+  const before = covered.timers.length;
   covered.elements.begin.onclick(); await covered.flush();
+  assert.match(covered.elements.countdownText.textContent, /Aura accepte votre demande/, 'Client first waits for Aura to accept');
+  assert.ok(!covered.calls.some(c => c.url.endsWith('/begin')), 'Nothing starts (nor is billed) while Aura accepts');
+  const accept = covered.timers.slice(before).find(t => t.ms >= 5000 && t.ms <= 10000);
+  assert.ok(accept, 'Acceptance takes 5 to 10 seconds');
+  accept.fn(); await covered.flush();
   assert.ok(covered.calls.some(c => c.url.endsWith('/begin') && c.options?.method === 'POST'), 'Begin calls the server');
   const waitingLaura = await fixture({ aiLive: false, credit: 600 });
   assert.equal(waitingLaura.elements.begin.hidden, true, 'No start button when Laura is on her console');

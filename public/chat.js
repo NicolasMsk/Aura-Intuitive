@@ -307,7 +307,16 @@
     }, $('buy'));
   }
   const pause = ms => new Promise(r => setTimeout(r, ms));
-  const STEPS = ['Installez-vous confortablement…', 'Respirez profondément.', 'Pensez à ce que vous voulez savoir.', 'Aura se connecte à votre énergie.', 'C’est presque à vous…'];
+  // Aura accepte la demande : 5 à 10 s d'attente avant le décompte (rien n'est décompté).
+  async function accepting() {
+    const box = $('countdown');
+    box.hidden = false; box.classList.remove('tick', 'go'); box.classList.add('wait');
+    $('countdownNum').textContent = '…';
+    $('countdownText').textContent = 'Patientez quelques secondes, Aura accepte votre demande de chat…';
+    await pause(5000 + Math.floor(Math.random() * 5001));
+    box.classList.remove('wait');
+  }
+  const STEPS = ['Aura a accepté ✦ Installez-vous confortablement…', 'Respirez profondément.', 'Pensez à ce que vous voulez savoir.', 'Aura se connecte à votre énergie.', 'C’est presque à vous…'];
   async function countdown() {
     const box = $('countdown');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -325,10 +334,11 @@
     await pause(1600);
     box.hidden = true; box.classList.remove('go');
   }
-  // Décompte (aucun temps décompté), puis « C'est parti » affiché pendant que l'échange démarre.
+  // Acceptation d'Aura puis décompte (aucun temps décompté), puis « C'est parti » affiché pendant que l'échange démarre.
   async function startExchange(room) {
     starting = true;
     try {
+      await accepting();
       await countdown();
       const shown = go();
       try { await api(base + '/' + room + '/begin', {}); }

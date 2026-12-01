@@ -105,10 +105,14 @@
 .countdown-text{margin:0;color:var(--text);font:1.15rem/1.4 Georgia,serif;min-height:3em}
 .countdown.go .countdown-num{font-size:clamp(3rem,16vw,4.5rem);color:var(--gold)}
 .countdown.go .ring-arc{stroke-dashoffset:0;animation:none}
+.countdown.wait .ring-arc{stroke-dasharray:90 250;transform-box:fill-box;transform-origin:center;animation:cd-spin 1.4s linear infinite}
+.countdown.wait .countdown-num{font-size:clamp(3rem,16vw,4.5rem);color:var(--gold);animation:cd-breathe 1.6s ease-in-out infinite}
+@keyframes cd-spin{to{transform:rotate(360deg)}}
+@keyframes cd-breathe{50%{opacity:.4}}
 @keyframes cd-arc{from{stroke-dashoffset:0}to{stroke-dashoffset:339.3}}
 @keyframes cd-pop{0%{transform:scale(1.35);opacity:0}25%{transform:scale(1);opacity:1}85%{opacity:1}100%{opacity:.25}}
 @keyframes cd-in{from{opacity:0}to{opacity:1}}
-@media(prefers-reduced-motion:reduce){.countdown,.countdown.tick .ring-arc,.countdown.tick .countdown-num{animation:none}}
+@media(prefers-reduced-motion:reduce){.countdown,.countdown.tick .ring-arc,.countdown.tick .countdown-num,.countdown.wait .ring-arc,.countdown.wait .countdown-num{animation:none}}
 
 /* Terminer : bouton rouge, toujours visible dans l'en-tête de la conversation */
 .header-actions{display:flex;align-items:center;gap:10px;flex:none}
