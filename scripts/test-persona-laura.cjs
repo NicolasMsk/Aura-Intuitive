@@ -21,7 +21,17 @@ async function run() {
     delete process.env.LAURA_CONTROL_URL;
     let r = await fetch(base);
     assert.equal(r.status, 503);
-    assert.match((await r.json()).error, /LAURA_CONTROL_URL/);
+    assert.match((await r.json()).error, /n'existe pas/);
+    process.env.LAURA_CONTROL_URL = 'sslip.io/court';
+    r = await fetch(base);
+    assert.equal(r.status, 503);
+    assert.match((await r.json()).error, /mal écrite/);
+    // Copier-coller imparfait accepté (guillemets, nom recopié, barre finale) : la route part bien vers le serveur (ici injoignable → 502)
+    for (const v of ['"https://exemple.invalid/' + 'y'.repeat(24) + '"', 'LAURA_CONTROL_URL=https://exemple.invalid/' + 'y'.repeat(24), ' https://exemple.invalid/' + 'y'.repeat(24) + '/ ']) {
+      process.env.LAURA_CONTROL_URL = v;
+      r = await fetch(base);
+      assert.equal(r.status, 502, v);
+    }
 
     process.env.LAURA_CONTROL_URL = 'https://exemple.invalid/' + 'x'.repeat(24);
     for (const [method, path] of [['POST', '/pause'], ['POST', '/resume'], ['GET', '/state'], ['GET', '/versions/../../state'], ['DELETE', '']]) {

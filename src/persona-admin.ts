@@ -15,9 +15,13 @@ const fail = (res: Response, status: number, e: any, prefix = '') => res.status(
  * (jamais pause / reprise). L'adresse, secrète, est dans LAURA_CONTROL_URL (https://…/<lien secret>) et jamais dans le code ni les erreurs.
  */
 async function relayLaura(req: Request, res: Response): Promise<void> {
-  const base = String(process.env.LAURA_CONTROL_URL ?? '').trim().replace(/\/+$/, '');
-  if (!/^https:\/\/[^/]+\/[^/]{20,}$/.test(base)) {
-    res.status(503).json({ error: "Laura n'est pas branchée : ajoute la variable LAURA_CONTROL_URL (lien de sa page de contrôle) dans Railway." });
+  // Tolère un copier-coller imparfait : guillemets, « LAURA_CONTROL_URL= » recopié avec la valeur, espaces, barre finale.
+  const raw = process.env.LAURA_CONTROL_URL;
+  const base = String(raw ?? '').trim().replace(/^LAURA_CONTROL_URL\s*=\s*/i, '').replace(/^["']|["']$/g, '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[^/\s]+\/[^/\s]{20,}$/.test(base)) {
+    res.status(503).json({ error: raw === undefined || !raw.trim()
+      ? "Laura n'est pas branchée : la variable LAURA_CONTROL_URL n'existe pas dans Railway (sa valeur est à la fin du fichier .env)."
+      : "Laura n'est pas branchée : la variable LAURA_CONTROL_URL de Railway est mal écrite. Il faut exactement https://51-158-179-101.sslip.io/ suivi du lien secret (voir la fin du fichier .env)." });
     return;
   }
   const path = req.path === '/' ? '' : req.path;

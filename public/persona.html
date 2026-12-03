@@ -303,7 +303,13 @@
   $('sendBtn').onclick = send;
   $('tInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
 
-  load(true).catch((e) => { $('activeStatus').textContent = e.message; });
+  // Échec du chargement (ex. Laura pas branchée) : le dire en grand, pas seulement dans l'en-tête.
+  load(true).catch((e) => {
+    $('activeStatus').textContent = 'Chargement impossible';
+    say($('saveMsg'), e.message, 'err');
+    $('persona').placeholder = e.message;
+    ['saveBtn', 'draftBtn', 'startBtn', 'sendBtn'].forEach((id) => ($(id).disabled = true));
+  });
 })();
 </script>
 </body>
