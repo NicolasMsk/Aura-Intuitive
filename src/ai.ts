@@ -7,8 +7,9 @@
                auto  : l'IA répond jusqu'à la prise de main explicite d’Aura,
                        indépendamment de l'ouverture de sa console
    AI_PROVIDER mock (défaut, réponses de test) | openai | grok
-   AI_MODEL    optionnel (défaut : gpt-6.2-sol, très proche d'Astra pour 4 à 8 fois moins cher / grok-3-mini)
-   AI_REASONING optionnel (défaut : medium pour GPT-6.1+, le temps de bien lire la conversation)
+   AI_MODEL    optionnel (défaut : gpt-6.2-sol / grok-4.7)
+   AI_REASONING optionnel (défaut : medium pour GPT-6.1+, low pour Grok)
+   AI_TEMPERATURE optionnel (défaut : 1 pour Grok, plafond effectif xAI)
    OPENAI_API_KEY ou XAI_API_KEY selon le fournisseur.
    ═══════════════════════════════════════════════════════ */
 
@@ -27,12 +28,17 @@ type Room = { id: string; name: string; user_id?: string | null };
 
 const PROVIDERS = {
   openai: { url: 'https://api.openai.com/v1/chat/completions', key: 'OPENAI_API_KEY', model: 'gpt-6.2-sol' },
-  grok: { url: 'https://api.x.ai/v1/chat/completions', key: 'XAI_API_KEY', model: 'grok-3-mini' },
+  grok: { url: 'https://api.x.ai/v1/chat/completions', key: 'XAI_API_KEY', model: 'grok-4.7' },
 } as const;
 
+// « Grok », « grok  » ou "grok" (guillemets collés dans Railway) valent « grok » : sinon Aura passait en réponses de test sans rien dire.
+const envWord = (v: string | undefined) => String(v ?? '').trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
+
 export function aiConfig() {
-  const mode = (['off', 'draft', 'auto'].includes(process.env.AI_MODE ?? '') ? process.env.AI_MODE : 'off') as AiMode;
-  const provider = (['openai', 'grok'].includes(process.env.AI_PROVIDER ?? '') ? process.env.AI_PROVIDER : 'mock') as 'mock' | 'openai' | 'grok';
+  const m = envWord(process.env.AI_MODE);
+  const mode = (['off', 'draft', 'auto'].includes(m) ? m : 'off') as AiMode;
+  const p = envWord(process.env.AI_PROVIDER).replace(/^xai$/, 'grok');
+  const provider = (['openai', 'grok'].includes(p) ? p : 'mock') as 'mock' | 'openai' | 'grok';
   return { mode, provider };
 }
 
@@ -308,7 +314,9 @@ async function callModel(messages: Array<{ role: string; content: string }>, max
   if (!apiKey) throw new Error(`${cfg.key} manquante pour AI_PROVIDER=${provider}`);
   const model = process.env.AI_MODEL || cfg.model;
   // GPT-6.1+ (Astra, Sol) : réflexion « medium » pour bien lire la conversation ; GPT-5.x / 6 : « none » ; GPT-5 / 5-mini : « minimal ».
-  const effort = process.env.AI_REASONING || (/^gpt-6\.\d/.test(model) ? 'medium' : /^gpt-(5\.\d|6)/.test(model) ? 'none' : 'minimal');
+  const effort = process.env.AI_REASONING || (provider === 'grok' ? 'low' : /^gpt-6\.\d/.test(model) ? 'medium' : /^gpt-(5\.\d|6)/.test(model) ? 'none' : 'minimal');
+  const requestedTemperature = Number(process.env.AI_TEMPERATURE ?? (provider === 'grok' ? 1 : temperature));
+  const samplingTemperature = Math.max(0, Math.min(provider === 'grok' ? 1 : 2, Number.isFinite(requestedTemperature) ? requestedTemperature : temperature));
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60000);
   try {
@@ -316,9 +324,11 @@ async function callModel(messages: Array<{ role: string; content: string }>, max
       method: 'POST', signal: ctrl.signal,
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       // Modèles à réflexion (GPT-5 / GPT-6 / o*) : ni température ni max_tokens ; la réflexion compte dans max_completion_tokens.
-      body: JSON.stringify(/^(gpt-5|gpt-6|o\d)/.test(model)
+      body: JSON.stringify(provider === 'grok'
+        ? { model, messages, temperature: samplingTemperature, top_p: 0.95, max_tokens: maxTokens * 4 + 4000, reasoning_effort: effort }
+        : /^(gpt-5|gpt-6|o\d)/.test(model)
         ? { model, messages, max_completion_tokens: maxTokens * 4 + 4000, reasoning_effort: effort }
-        : { model, messages, temperature, max_tokens: maxTokens }),
+        : { model, messages, temperature: samplingTemperature, max_tokens: maxTokens }),
     });
     if (!res.ok) throw new Error(`${provider} HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const json: any = await res.json();

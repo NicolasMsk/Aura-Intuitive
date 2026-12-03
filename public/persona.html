@@ -21,6 +21,10 @@
   @media (max-width: 1000px) { main { grid-template-columns:1fr; } }
   section.card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:1rem 1.1rem; min-width:0; }
   h2 { font:600 1rem Inter, sans-serif; margin:0 0 .6rem; color:var(--gold-light, #e8c99b); }
+  .bots { display:flex; border:1px solid var(--line); border-radius:999px; padding:2px; }
+  .bots a { color:var(--muted); text-decoration:none; padding:.3rem .85rem; border-radius:999px; font-size:.85rem; white-space:nowrap; }
+  @media (max-width: 640px) { header.top { flex-wrap:wrap; gap:.5rem .8rem; padding:.7rem 1rem; } header.top .status { order:3; flex-basis:100%; } }
+  .bots a[aria-current="page"] { background:var(--gold); color:#1a0d13; font-weight:600; }
   .tabs { display:flex; gap:.4rem; margin-bottom:.8rem; flex-wrap:wrap; }
   .tabs button { background:transparent; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:.35rem .9rem; cursor:pointer; font:inherit; font-size:.85rem; }
   .tabs button[aria-selected="true"] { background:var(--wine); color:#fff; border-color:var(--wine); }
@@ -62,7 +66,11 @@
 </head>
 <body>
 <header class="top">
-  <h1>Persona d'Aura</h1>
+  <h1>Persona <span data-de>d'Aura</span></h1>
+  <nav class="bots" aria-label="Choisir le bot">
+    <a href="/persona" data-bot="aura">Aura (site)</a>
+    <a href="/persona?bot=laura" data-bot="laura">Laura (Voyance Tchat)</a>
+  </nav>
   <span class="status" id="activeStatus">Chargement…</span>
   <a href="/admin">Retour à l'admin</a>
 </header>
@@ -85,7 +93,7 @@
     </div>
 
     <div data-panel="examples" class="hidden">
-      <p class="help">Une ligne par message envoyé. « Personne : » pour la cliente, « Aura : » pour Aura (plusieurs lignes « Aura : » à la suite = plusieurs messages d'affilée). Une ligne « === titre === » au début de chaque conversation.</p>
+      <p class="help">Une ligne par message envoyé. « Personne : » pour la cliente, « <span data-name>Aura</span> : » pour <span data-name>Aura</span> (plusieurs lignes « <span data-name>Aura</span> : » à la suite = plusieurs messages d'affilée). Une ligne « === titre === » au début de chaque conversation.</p>
       <textarea class="editor" id="examples" spellcheck="false" aria-label="Conversations d'exemple"></textarea>
       <div class="row"><span class="count" id="examplesCount"></span></div>
     </div>
@@ -110,7 +118,7 @@
     <h2 id="testTitle">Tester une conversation</h2>
     <p class="help">Utilise le texte de l'éditeur tel qu'il est, même non enregistré. Rien n'est envoyé à une vraie cliente ni enregistré.</p>
     <div class="grid2">
-      <label class="f">Prénom à l'inscription<input type="text" id="tFirstName" value="Sophie"></label>
+      <label class="f"><span id="tWhoLabel">Prénom à l'inscription</span><input type="text" id="tFirstName" value="Sophie"></label>
       <label class="f">Cliente
         <select id="tVisits">
           <option value="0">Nouvelle (1re visite)</option>
@@ -128,14 +136,14 @@
           <option value="720">Il y a 1 mois</option>
         </select>
       </label>
-      <div><label class="check"><input type="checkbox" id="tTutoie"> Elle tutoie Aura</label></div>
+      <div><label class="check"><input type="checkbox" id="tTutoie"> Elle tutoie <span data-name>Aura</span></label></div>
     </div>
     <details>
       <summary>Historique de vos échanges passés (facultatif)</summary>
       <textarea id="tMemory" rows="5" placeholder="Ex. : Client (12/11) : Il va revenir Julien ?&#10;Aura (12/11) : Oui je le vois revenir vers vous d'ici 3 semaines"></textarea>
     </details>
     <div class="row">
-      <button class="btn" id="startBtn" type="button">Commencer (Aura accueille)</button>
+      <button class="btn" id="startBtn" type="button">Commencer (<span data-name>Aura</span> accueille)</button>
       <button class="btn ghost" id="retryBtn" type="button">Refaire la dernière réponse</button>
       <button class="btn ghost" id="clearBtn" type="button">Recommencer</button>
     </div>
@@ -151,7 +159,18 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const state = { active: null, defaults: null, versions: [], history: [], busy: false };
+  // ── Bot choisi : Aura (le site) ou Laura (le bot Voyance Tchat, dont les versions sont sur son serveur)
+  const BOT = new URLSearchParams(location.search).get('bot') === 'laura' ? 'laura' : 'aura';
+  const B = BOT === 'laura'
+    ? { name: 'Laura', de: 'de Laura', api: '/api/admin/persona/laura', who: 'Pseudo de la cliente', whoValue: 'sophie.l' }
+    : { name: 'Aura', de: "d'Aura", api: '/api/admin/persona', who: "Prénom à l'inscription", whoValue: 'Sophie' };
+  document.title = `Persona ${B.de} · Admin`;
+  document.querySelectorAll('[data-name]').forEach((n) => (n.textContent = B.name));
+  document.querySelectorAll('[data-de]').forEach((n) => (n.textContent = B.de));
+  document.querySelectorAll('[data-bot]').forEach((a) => { if (a.dataset.bot === BOT) a.setAttribute('aria-current', 'page'); });
+  $('tWhoLabel').textContent = B.who; $('tFirstName').value = B.whoValue;
+  $('tMemory').placeholder = `Ex. : Client (12/11) : Il va revenir Julien ?\n${B.name} (12/11) : Oui je le vois revenir vers vous d'ici 3 semaines`;
+  const state ={ active: null, defaults: null, versions: [], history: [], busy: false };
   const fmt = (iso) => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '';
 
   async function api(path, opts = {}) {
@@ -175,7 +194,7 @@
     $('personaCount').textContent = `${$('persona').value.length.toLocaleString('fr-FR')} caractères`;
     const ex = $('examples').value;
     const convs = (ex.match(/^===.*===\s*$/gm) || []).length;
-    const lines = (ex.match(/^(Personne|Aura) :/gm) || []).length;
+    const lines = (ex.match(new RegExp(`^(Personne|${B.name}) :`, 'gm')) || []).length;
     $('examplesCount').textContent = `${convs} conversation${convs > 1 ? 's' : ''}, ${lines} messages, ${ex.length.toLocaleString('fr-FR')} caractères`;
     $('dirty').classList.toggle('hidden', !isDirty());
   }
@@ -189,7 +208,7 @@
   }
   function renderVersions() {
     const tb = $('versions'); tb.textContent = '';
-    if (!state.versions.length) { const tr = tb.insertRow(); const td = tr.insertCell(); td.textContent = 'Aucune version enregistrée pour l\'instant : Aura utilise la version du code.'; td.className = 'help'; return; }
+    if (!state.versions.length) { const tr = tb.insertRow(); const td = tr.insertCell(); td.textContent = `Aucune version enregistrée pour l'instant : ${B.name} utilise la version du code.`; td.className = 'help'; return; }
     for (const v of state.versions) {
       const tr = tb.insertRow();
       const d = tr.insertCell(); d.textContent = fmt(v.savedAt);
@@ -199,7 +218,7 @@
       const open = document.createElement('button'); open.className = 'btn ghost'; open.type = 'button'; open.textContent = 'Ouvrir';
       open.onclick = async () => {
         if (isDirty() && !confirm('Tes modifications non enregistrées seront remplacées. Continuer ?')) return;
-        try { fill(await api(`/api/admin/persona/versions/${encodeURIComponent(v.id)}`)); say($('saveMsg'), `Version du ${fmt(v.savedAt)} ouverte dans l'éditeur (pas encore en service).`, 'ok'); }
+        try { fill(await api(`${B.api}/versions/${encodeURIComponent(v.id)}`)); say($('saveMsg'), `Version du ${fmt(v.savedAt)} ouverte dans l'éditeur (pas encore en service).`, 'ok'); }
         catch (e) { say($('saveMsg'), e.message, 'err'); }
       };
       act.appendChild(open);
@@ -207,7 +226,7 @@
         const on = document.createElement('button'); on.className = 'btn'; on.type = 'button'; on.textContent = 'Activer'; on.style.marginLeft = '.4rem';
         on.onclick = async () => {
           if (!confirm(`Mettre en service la version du ${fmt(v.savedAt)} pour les vraies conversations ?`)) return;
-          try { await api(`/api/admin/persona/activate/${encodeURIComponent(v.id)}`, { method: 'POST' }); await load(true); say($('saveMsg'), 'Version mise en service.', 'ok'); }
+          try { await api(`${B.api}/activate/${encodeURIComponent(v.id)}`, { method: 'POST' }); await load(true); say($('saveMsg'), 'Version mise en service.', 'ok'); }
           catch (e) { say($('saveMsg'), e.message, 'err'); }
         };
         act.appendChild(on);
@@ -215,7 +234,7 @@
     }
   }
   async function load(fillEditor) {
-    const d = await api('/api/admin/persona');
+    const d = await api(B.api);
     state.active = d.active; state.defaults = d.defaults; state.versions = d.versions || [];
     if (fillEditor) fill(d.active);
     renderStatus(); renderVersions(); refreshCounts();
@@ -225,19 +244,19 @@
     const btns = [$('saveBtn'), $('draftBtn')]; btns.forEach((b) => (b.disabled = true));
     say($('saveMsg'), 'Enregistrement…');
     try {
-      await api('/api/admin/persona', { method: 'POST', body: JSON.stringify({ persona: $('persona').value, examples: $('examples').value, note: $('note').value, activate }) });
+      await api(B.api, { method: 'POST', body: JSON.stringify({ persona: $('persona').value, examples: $('examples').value, note: $('note').value, activate }) });
       $('note').value = '';
       await load(false); // la version en service revient du serveur (celle qu'on vient d'activer, le cas échéant)
-      say($('saveMsg'), activate ? 'Enregistré et en service : la prochaine réponse d\'Aura l\'utilise.' : 'Enregistré dans les versions (pas en service).', 'ok');
+      say($('saveMsg'), activate ? `Enregistré et en service : la prochaine réponse ${B.de} l'utilise.` : 'Enregistré dans les versions (pas en service).', 'ok');
     } catch (e) { say($('saveMsg'), e.message, 'err'); }
     finally { btns.forEach((b) => (b.disabled = false)); }
   }
-  $('saveBtn').onclick = () => { if (confirm('Mettre ce texte en service pour les vraies conversations d\'Aura ?')) save(true); };
+  $('saveBtn').onclick = () => { if (confirm(`Mettre ce texte en service pour les vraies conversations ${B.de} ?`)) save(true); };
   $('draftBtn').onclick = () => save(false);
   $('revertBtn').onclick = () => { if (!isDirty() || confirm('Revenir au texte en service et perdre tes modifications ?')) { fill(state.active); say($('saveMsg'), ''); } };
   $('resetBtn').onclick = async () => {
     if (!confirm('Remettre en service la version du code ? Tes versions restent dans l\'historique.')) return;
-    try { await api('/api/admin/persona/reset', { method: 'POST' }); await load(true); say($('saveMsg'), 'Version du code remise en service.', 'ok'); }
+    try { await api(B.api + '/reset', { method: 'POST' }); await load(true); say($('saveMsg'), 'Version du code remise en service.', 'ok'); }
     catch (e) { say($('saveMsg'), e.message, 'err'); }
   };
 
@@ -255,12 +274,12 @@
     }
     box.scrollTop = box.scrollHeight;
   }
-  function setBusy(b) { state.busy = b; ['startBtn', 'retryBtn', 'sendBtn'].forEach((id) => ($(id).disabled = b)); say($('testMsg'), b ? 'Aura écrit…' : ''); }
+  function setBusy(b) { state.busy = b; ['startBtn', 'retryBtn', 'sendBtn'].forEach((id) => ($(id).disabled = b)); say($('testMsg'), b ? `${B.name} écrit…` : ''); }
 
   async function ask() {
     setBusy(true);
     try {
-      const d = await api('/api/admin/persona/test', { method: 'POST', body: JSON.stringify({
+      const d = await api(B.api + '/test', { method: 'POST', body: JSON.stringify({
         persona: $('persona').value, examples: $('examples').value, firstName: $('tFirstName').value,
         history: state.history.map(({ sender, body }) => ({ sender, body })),
         profile: { visits: Number($('tVisits').value), hoursSinceLast: $('tHours').value === '' ? null : Number($('tHours').value), tutoie: $('tTutoie').checked, memory: $('tMemory').value },

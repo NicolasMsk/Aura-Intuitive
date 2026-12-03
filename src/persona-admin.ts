@@ -9,10 +9,44 @@ import { activePersona, listVersions, loadVersion, saveVersion, activateVersion,
 
 const fail = (res: Response, status: number, e: any, prefix = '') => res.status(status).json({ error: `${prefix}${String(e?.message ?? e).slice(0, 200)}` });
 
+/**
+ * Onglet Laura (bot Voyance Tchat) : mêmes routes, relayées vers la page de contrôle de son serveur. Ses versions restent là-bas
+ * et le test tourne avec son vrai code (pseudo, visites, historique de la plateforme, Grok). Seules les routes persona passent
+ * (jamais pause / reprise). L'adresse, secrète, est dans LAURA_CONTROL_URL (https://…/<lien secret>) et jamais dans le code ni les erreurs.
+ */
+async function relayLaura(req: Request, res: Response): Promise<void> {
+  const base = String(process.env.LAURA_CONTROL_URL ?? '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[^/]+\/[^/]{20,}$/.test(base)) {
+    res.status(503).json({ error: "Laura n'est pas branchée : ajoute la variable LAURA_CONTROL_URL (lien de sa page de contrôle) dans Railway." });
+    return;
+  }
+  const path = req.path === '/' ? '' : req.path;
+  const allowed = req.method === 'GET' ? /^(\/versions\/[\w-]{1,60})?$/.test(path)
+    : req.method === 'POST' ? /^(\/activate\/[\w-]{1,60}|\/reset|\/test)?$/.test(path) : false;
+  if (!allowed) { res.status(404).json({ error: 'Introuvable.' }); return; }
+  try {
+    const post = req.method === 'POST';
+    const r = await fetch(`${base}/api/persona${path}`, {
+      method: req.method,
+      headers: post ? { 'Content-Type': 'application/json' } : undefined,
+      body: post ? JSON.stringify(req.body ?? {}) : undefined,
+      signal: AbortSignal.timeout(path === '/test' ? 90_000 : 20_000),
+    });
+    const text = await r.text();
+    let data: unknown;
+    try { data = JSON.parse(text); }
+    catch { data = { error: `Le serveur de Laura a répondu ${r.status}${r.status === 404 ? ' (lien LAURA_CONTROL_URL faux ?)' : ''}.` }; }
+    res.status(r.status).json(data);
+  } catch (e: any) {
+    fail(res, 502, e?.name === 'TimeoutError' ? 'délai dépassé' : 'connexion impossible', 'Serveur de Laura injoignable : ');
+  }
+}
+
 export function personaRouter(requireAdmin: RequestHandler): Router {
   const r = Router();
   r.use(express.json({ limit: '1mb' })); // déjà lu par server.ts (avant son lecteur général à 100 Ko) ; ici pour les tests du module seul
   r.use(requireAdmin);
+  r.use('/laura', (req, res) => { void relayLaura(req, res); });
 
   r.get('/', async (_req: Request, res: Response) => {
     try { res.json({ active: await activePersona(), versions: await listVersions(), defaults: DEFAULT_PERSONA }); }

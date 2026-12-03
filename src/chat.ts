@@ -197,6 +197,8 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.get('/admin/ai-health',wrap(async(req,res)=>{
   const cfg=aiConfig();
   const out:any={mode:cfg.mode,provider:cfg.provider,model:process.env.AI_MODEL||null,key_present:cfg.provider==='openai'?!!process.env.OPENAI_API_KEY:cfg.provider==='grok'?!!process.env.XAI_API_KEY:null,...aiHealth};
+  // En mode test : montrer la valeur reçue (pas un secret) pour voir tout de suite une faute de frappe dans Railway.
+  if(cfg.provider==='mock') out.provider_setting=process.env.AI_PROVIDER===undefined?'(absente)':JSON.stringify(process.env.AI_PROVIDER);
   if(req.query.probe==='1'){
    const t=Date.now();
    const now=new Date().toISOString();
