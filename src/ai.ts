@@ -17,7 +17,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { LAURA_SYSTEM_PROMPT, examplesText, mockReply, DISTRESS_RE } from './laura-persona';
-import { classify, situation, relationOf, fallbackGreeting, clientTutoie, nowContext, cleanStockPhrases, addressesWithVous, addressesWithTu, stripPeriods, stripLeadingGreeting, FOREIGN_RE, stripForeignWords, isRecent, RECENT_CONTINUE_H, usesTu, softenDates, lauraEmojis, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationOf, fallbackGreeting, clientTutoie, nowContext, cleanStockPhrases, addressesWithVous, addressesWithTu, stripPeriods, stripLeadingGreeting, FOREIGN_RE, stripForeignWords, isRecent, RECENT_CONTINUE_H, RE_H, usesTu, softenDates, lauraEmojis, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -348,8 +348,10 @@ function personNote(history: Msg[], firstName: string, profile: Profile): string
 /** Ce qui se passe maintenant, quand le code le sait mieux que le modèle : début de consultation, minutes offertes. */
 function momentNote(history: Msg[], profile: Profile, gift: GiftAnswer): string {
   if (!history.some((m) => m.sender === 'client')) {
-    const who = isRecent(profile, 48) ? 'Vous vous êtes parlé il y a moins de 48 h.'
-      : relationOf(profile) === 'regular' ? "C'est une habituée : vous vous connaissez bien (plutôt « Coucouuuu » que « Bonsoir »)." : relationOf(profile) === 'returning' ? 'Elle est déjà venue.' : "C'est sa première visite.";
+    const rel = relationOf(profile);
+    const who = isRecent(profile, RE_H) ? `Vous vous êtes parlé il y a moins de ${RE_H} h.`
+      : rel === 'regular' ? `C'est une habituée : vous vous connaissez bien (plutôt « Coucouuuu » que « Bonsoir »). Votre dernier échange date de plus de ${RE_H} h : pas de « Re ».`
+        : rel === 'returning' ? `Elle est déjà venue, il y a plus de ${RE_H} h : pas de « Re ».` : "C'est sa première visite.";
     return `MAINTENANT : la consultation commence et la personne n'a encore rien écrit. ${who} Écris seulement ta salutation d'ouverture, comme Aura (1 ou 2 messages très courts), sans voyance ni prédiction.`;
   }
   return classify(history) === 'minutes' ? `MAINTENANT : ${situation('minutes', gift)}` : '';

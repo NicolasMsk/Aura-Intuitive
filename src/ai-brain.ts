@@ -230,9 +230,11 @@ export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
 /** Tutoiement seulement si la cliente tutoie (maintenant ou lors d'échanges précédents), jamais à cause du nombre de visites. */
 export const usesTu = (history: Msg[], p: Profile) => clientTutoie(history) || !!p.tutoie;
 
-/** Première salutation, comme Aura : « Re 😌 » (moins de 48 h), « Coucouuu » (habituée), « Bonjour enchantée 😌 » (nouvelle), sinon « Bonjour 😌 ». */
+/** « Re » seulement si le dernier échange date de moins de 8 h (pas simplement parce qu'il y a un historique). */
+export const RE_H = 8;
+/** Première salutation, comme Aura : « Re 😌 » (moins de 8 h), « Coucouuu » (habituée), « Bonjour enchantée 😌 » (nouvelle), sinon « Bonjour 😌 ». */
 export function openingWord(p: Profile, date = new Date()): string {
-  if (p.hoursSinceLast !== null && p.hoursSinceLast < 48) return 'Re 😌';
+  if (isRecent(p, RE_H)) return 'Re 😌';
   const rel = relationOf(p);
   if (rel === 'regular') return 'Coucouuu';
   return rel === 'new' ? `${salutation(date)} enchantée 😌` : `${salutation(date)} 😌`;

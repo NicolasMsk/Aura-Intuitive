@@ -59,7 +59,13 @@ assert.equal(b.usesTu([C('tu peux regarder pour lui ?')], P()), true);
 // Accueil de secours (si l'IA ne répond pas) : les ouvertures d'Aura, fixes.
 const evening = new Date('2026-12-01T18:30:00Z');
 assert.deepEqual(b.openingLines(P(), evening), ['Bonsoir enchantée 😌', 'Comment puis-je vous aider ?']);
-assert.deepEqual(b.openingLines(P({ visits: 3, hoursSinceLast: 20 })), ['Re 😌']);
+// « Re » seulement si le dernier échange date de moins de 8 h, pas parce qu'il y a un historique
+assert.equal(b.RE_H, 8);
+assert.deepEqual(b.openingLines(P({ visits: 3, hoursSinceLast: 7.9 }), evening), ['Re 😌']);
+assert.deepEqual(b.openingLines(P({ visits: 3, hoursSinceLast: 8.5 }), evening), ['Bonsoir 😌', 'Comment ça va ?']);
+assert.deepEqual(b.openingLines(P({ visits: 3, hoursSinceLast: 20 }), evening), ['Bonsoir 😌', 'Comment ça va ?']);
+assert.deepEqual(b.openingLines(P({ visits: 12, hoursSinceLast: 26 }), evening), ['Coucouuu', 'Des nouvelles ?']);
+assert.match(LAURA_SYSTEM_PROMPT, /« Re 😌 » seulement si vous vous êtes parlé il y a moins de 8 heures/);
 assert.deepEqual(b.openingLines(P({ visits: 12 })), ['Coucouuu', 'Des nouvelles ?']);
 
 // Emojis : seulement les siens ; mot inquiétant : alerte e-mail seulement.
