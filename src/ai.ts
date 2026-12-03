@@ -16,7 +16,8 @@ import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
-import { LAURA_SYSTEM_PROMPT, examplesText, mockReply, DISTRESS_RE } from './laura-persona';
+import { mockReply, DISTRESS_RE } from './laura-persona';
+import { activePersona } from './persona-store';
 import { classify, situation, relationOf, fallbackGreeting, clientTutoie, nowContext, cleanStockPhrases, addressesWithVous, addressesWithTu, stripPeriods, stripLeadingGreeting, FOREIGN_RE, stripForeignWords, isRecent, RECENT_CONTINUE_H, RE_H, usesTu, softenDates, lauraEmojis, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
@@ -168,7 +169,7 @@ export async function generateGoodbye(history: Msg[], tutoie: boolean): Promise<
     // Prénoms présents dans l'échange : un autre prénom en majuscule serait inventé.
     const known = new Set((focus.match(/\b[A-ZÀ-Ý][a-zà-ÿ]+\b/g) ?? []).map((w) => w.toLowerCase()));
     for (let attempt = 0; attempt < 2; attempt++) {
-      const raw = await callModel([{ role: 'system', content: `${LAURA_SYSTEM_PROMPT}\n\n${tutoie ? 'Tu la TUTOIES.' : 'Tu la VOUVOIES.'}\n\nFin de l'échange :\n${focus}\n\n${GOODBYE_RULE}` }], 90, 0.9);
+      const raw = await callModel([{ role: 'system', content: `${(await activePersona()).persona}\n\n${tutoie ? 'Tu la TUTOIES.' : 'Tu la VOUVOIES.'}\n\nFin de l'échange :\n${focus}\n\n${GOODBYE_RULE}` }], 90, 0.9);
       const text = splitParts(raw).slice(0, 2).map((x) => stripPeriods(cleanStockPhrases(stripLeadingGreeting(x), true))).filter(Boolean).join('\n\n');
       const wrong = tutoie ? addressesWithVous(text) : addressesWithTu(text);
       const flatText = text.toLowerCase().replace(/[’‘]/g, "'").normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -358,7 +359,7 @@ function momentNote(history: Msg[], profile: Profile, gift: GiftAnswer): string 
 }
 
 /** Génère une réponse (le plus ancien d'abord). Sans message du client : salutation d'ouverture. L'IA écrit tout elle-même. */
-export async function generateReply(fullHistory: Msg[], clientName: string, profile: Profile = EMPTY_PROFILE, gift: GiftAnswer = 'no'): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
+export async function generateReply(fullHistory: Msg[], clientName: string, profile: Profile = EMPTY_PROFILE, gift: GiftAnswer = 'no', override?: { persona: string; examples: string }): Promise<{ body: string; provider: string; distress: boolean; kind?: string }> {
   const history = fullHistory.filter((m) => !GIFT_RE.test(m.body));
   const last = history[history.length - 1];
   const greeting = !history.some((m) => m.sender === 'client');
@@ -373,9 +374,11 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   }
 
   const tu = usesTu(history, profile);
+  // Persona et exemples : ceux enregistrés dans l'admin (/persona), sinon la version du code ; « override » sert aux tests de /persona.
+  const persona = override ?? await activePersona();
   const system = [
-    LAURA_SYSTEM_PROMPT,
-    `CONVERSATIONS D'EXEMPLE (inventées : elles montrent seulement sa façon d'écrire et le rythme ; n'en reprends jamais les prénoms, les histoires ni les délais)\n${examplesText()}`,
+    persona.persona,
+    persona.examples.trim() ? `CONVERSATIONS D'EXEMPLE (une ligne par message envoyé ; elles montrent sa façon d'écrire et le rythme, n'en reprends jamais les prénoms, les histoires ni les délais)\n${persona.examples.trim()}` : '',
     // Ce qui change (heure, personne, moment) vient après la partie fixe : la partie fixe reste en cache d'une réponse à l'autre (moins cher).
     nowContext(),
     personNote(history, firstName, profile),

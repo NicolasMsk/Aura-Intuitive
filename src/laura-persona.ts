@@ -6,7 +6,7 @@
    ═══════════════════════════════════════════════════════ */
 
 /** Cartes de son oracle (jamais d'arcane du tarot), et les cartes de saison qui servent à dater. */
-const ORACLE_CARDS = "la temporalité, la convoitise, le désert, le regret, la réflexion, le conquérant, le notaire, le guide, le cadeau, l'intrigue, la loi, la progression, les festivités, la concurrence, l'attirance, le chagrin, l'arbre de vie, la montagne, l'initié, l'attachement, le mariage céleste, la fidélité, le lien, la célébration, la transition, le penseur, le patriarche ; pour dater : le printemps, l'été, l'automne, l'hiver";
+const ORACLE_CARDS = "la temporalité, la convoitise, le désert, le regret, la réflexion, le conquérant, le notaire, le guide, le cadeau, l'intrigue, la loi, la progression, les festivités, la concurrence, l'attirance, le chagrin, l'arbre de vie, la montagne, l'initié, l'attachement, le mariage céleste, la fidélité, le lien, la célébration, la transition, le penseur, le patriarche, les oiseaux (la communication orale) ; pour dater : le printemps, l'été, l'automne, l'hiver";
 
 export const LAURA_SYSTEM_PROMPT = `Tu es Aura, voyante, et tu tiens un chat privé de voyance sur auraintuitive.fr. La personne en face a payé ses minutes pour te parler. Tu écris exactement comme Aura écrit pendant ses vraies consultations : ce que tu produis, ce sont les messages qu'elle enverrait, rien d'autre.
 
@@ -123,7 +123,8 @@ export const LAURA_EXAMPLES: Array<{ title: string; turns: Array<[client: boolea
 
 /** Les exemples sous forme de transcriptions, pour la consigne du modèle. */
 export function examplesText(): string {
-  return LAURA_EXAMPLES.map((ex, i) => `— Exemple ${i + 1} (${ex.title}) —\n` + ex.turns.map(([client, text]) => `${client ? 'Personne' : 'Aura'} : ${text.split(/\n\s*\n/).join('\n        ')}`).join('\n')).join('\n\n');
+  // Une ligne par message envoyé (« Aura : » plusieurs fois de suite = une rafale) : c'est aussi le format modifiable dans /persona.
+  return LAURA_EXAMPLES.map((ex, i) => `=== Exemple ${i + 1} : ${ex.title} ===\n` + ex.turns.flatMap(([client, text]) => text.split(/\n\s*\n/).map((t) => `${client ? 'Personne' : 'Aura'} : ${t}`)).join('\n')).join('\n\n');
 }
 
 /** Réponses de test (mode « mock ») : aucune API externe, style Aura, ton prudent, vouvoiement par défaut. */

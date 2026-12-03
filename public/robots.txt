@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /admin
+Disallow: /persona
 Disallow: /api/
 Disallow: /form
 

@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Persona d'Aura · Admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
+<style>
+  :root { --wine:#7b2d3f; --wine-light:#9e4a5e; --gold:#d4a76a; --bg:#0e060a; --panel:#1a0d13; --panel-2:#22111a; --text:#e8d5c4; --muted:rgba(232,213,196,.6); --line:rgba(212,167,106,.18); --ok:#7fb88a; --err:#e07a7a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 Inter, system-ui, sans-serif; }
+  header.top { display:flex; align-items:center; gap:1rem; padding:.9rem 1.4rem; border-bottom:1px solid var(--line); position:sticky; top:0; background:rgba(14,6,10,.95); z-index:5; }
+  header.top h1 { font:600 1.25rem 'Playfair Display', serif; margin:0; color:var(--gold); }
+  header.top .status { color:var(--muted); font-size:.85rem; flex:1; }
+  header.top a { color:var(--muted); font-size:.85rem; }
+  main { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(360px,.85fr); gap:1.2rem; padding:1.2rem 1.4rem 2rem; }
+  @media (max-width: 1000px) { main { grid-template-columns:1fr; } }
+  section.card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:1rem 1.1rem; min-width:0; }
+  h2 { font:600 1rem Inter, sans-serif; margin:0 0 .6rem; color:var(--gold-light, #e8c99b); }
+  .tabs { display:flex; gap:.4rem; margin-bottom:.8rem; flex-wrap:wrap; }
+  .tabs button { background:transparent; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:.35rem .9rem; cursor:pointer; font:inherit; font-size:.85rem; }
+  .tabs button[aria-selected="true"] { background:var(--wine); color:#fff; border-color:var(--wine); }
+  textarea, input, select { width:100%; background:var(--panel-2); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:.6rem .7rem; font:inherit; }
+  textarea.editor { min-height:62vh; font:13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize:vertical; }
+  textarea:focus, input:focus, select:focus, button:focus-visible { outline:2px solid var(--gold); outline-offset:1px; }
+  .help { color:var(--muted); font-size:.82rem; margin:.2rem 0 .6rem; }
+  .row { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; margin-top:.7rem; }
+  .row input[type=text] { flex:1; min-width:180px; }
+  button.btn { background:var(--wine); color:#fff; border:0; border-radius:10px; padding:.55rem 1rem; font:inherit; font-weight:500; cursor:pointer; }
+  button.btn:hover { background:var(--wine-light); }
+  button.btn.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  button.btn.ghost:hover { border-color:var(--gold); }
+  button.btn:disabled { opacity:.5; cursor:default; }
+  .count { color:var(--muted); font-size:.78rem; margin-left:auto; }
+  .dirty { color:var(--gold); font-size:.82rem; }
+  .msg { font-size:.85rem; min-height:1.2em; }
+  .msg.ok { color:var(--ok); } .msg.err { color:var(--err); }
+  table.versions { width:100%; border-collapse:collapse; font-size:.85rem; }
+  table.versions td { padding:.5rem .3rem; border-bottom:1px solid var(--line); vertical-align:middle; }
+  table.versions td.actions { text-align:right; white-space:nowrap; }
+  .badge { background:var(--ok); color:#10220f; border-radius:999px; padding:.05rem .5rem; font-size:.72rem; font-weight:600; margin-left:.4rem; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; }
+  label.f { display:block; font-size:.8rem; color:var(--muted); }
+  label.f > * { margin-top:.2rem; }
+  label.check { display:flex; gap:.5rem; align-items:center; font-size:.88rem; margin-top:.6rem; }
+  label.check input { width:auto; }
+  details { margin-top:.6rem; } summary { cursor:pointer; color:var(--muted); font-size:.85rem; }
+  .chat { margin-top:.9rem; background:var(--panel-2); border:1px solid var(--line); border-radius:12px; height:52vh; overflow-y:auto; padding:.8rem; display:flex; flex-direction:column; gap:.35rem; }
+  .bubble { max-width:82%; padding:.45rem .75rem; border-radius:14px; white-space:pre-wrap; word-wrap:break-word; }
+  .bubble.client { align-self:flex-end; background:#3a2430; border-bottom-right-radius:4px; }
+  .bubble.laura { align-self:flex-start; background:var(--wine); color:#fff; border-bottom-left-radius:4px; }
+  .meta { align-self:flex-start; color:var(--muted); font-size:.72rem; margin:0 0 .4rem .2rem; }
+  .empty { color:var(--muted); font-size:.88rem; margin:auto; text-align:center; max-width:30ch; }
+  .composer { display:flex; gap:.5rem; margin-top:.6rem; }
+  .composer textarea { min-height:2.8rem; height:2.8rem; resize:vertical; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Persona d'Aura</h1>
+  <span class="status" id="activeStatus">Chargement…</span>
+  <a href="/admin">Retour à l'admin</a>
+</header>
+
+<main>
+  <!-- ═══ Modifier ═══ -->
+  <section class="card" aria-labelledby="editTitle">
+    <h2 id="editTitle" class="hidden">Modifier</h2>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="persona">Persona</button>
+      <button role="tab" aria-selected="false" data-tab="examples">Conversations d'exemple</button>
+      <button role="tab" aria-selected="false" data-tab="versions">Versions</button>
+      <span class="dirty hidden" id="dirty">● modifications non enregistrées</span>
+    </div>
+
+    <div data-panel="persona">
+      <p class="help">Qui elle est, comment elle écrit, le déroulé, les limites. Le modèle lit ce texte avant chaque réponse.</p>
+      <textarea class="editor" id="persona" spellcheck="false" aria-label="Texte de la persona"></textarea>
+      <div class="row"><span class="count" id="personaCount"></span></div>
+    </div>
+
+    <div data-panel="examples" class="hidden">
+      <p class="help">Une ligne par message envoyé. « Personne : » pour la cliente, « Aura : » pour Aura (plusieurs lignes « Aura : » à la suite = plusieurs messages d'affilée). Une ligne « === titre === » au début de chaque conversation.</p>
+      <textarea class="editor" id="examples" spellcheck="false" aria-label="Conversations d'exemple"></textarea>
+      <div class="row"><span class="count" id="examplesCount"></span></div>
+    </div>
+
+    <div data-panel="versions" class="hidden">
+      <p class="help">Chaque enregistrement est gardé. « Ouvrir » la charge dans l'éditeur pour la lire ou la tester ; « Activer » la met en service pour les vraies conversations.</p>
+      <table class="versions"><tbody id="versions"></tbody></table>
+      <div class="row"><button class="btn ghost" id="resetBtn" type="button">Revenir à la version du code</button></div>
+    </div>
+
+    <div class="row">
+      <input type="text" id="note" maxlength="120" placeholder="Ce que tu as changé (facultatif)" aria-label="Note de version">
+      <button class="btn" id="saveBtn" type="button">Enregistrer et activer</button>
+      <button class="btn ghost" id="draftBtn" type="button">Enregistrer sans activer</button>
+      <button class="btn ghost" id="revertBtn" type="button">Annuler mes modifications</button>
+    </div>
+    <p class="msg" id="saveMsg" role="status"></p>
+  </section>
+
+  <!-- ═══ Tester ═══ -->
+  <section class="card" aria-labelledby="testTitle">
+    <h2 id="testTitle">Tester une conversation</h2>
+    <p class="help">Utilise le texte de l'éditeur tel qu'il est, même non enregistré. Rien n'est envoyé à une vraie cliente ni enregistré.</p>
+    <div class="grid2">
+      <label class="f">Prénom à l'inscription<input type="text" id="tFirstName" value="Sophie"></label>
+      <label class="f">Cliente
+        <select id="tVisits">
+          <option value="0">Nouvelle (1re visite)</option>
+          <option value="2">Déjà venue (2 fois)</option>
+          <option value="8">Habituée (8 fois)</option>
+        </select>
+      </label>
+      <label class="f">Dernier échange
+        <select id="tHours">
+          <option value="">Jamais</option>
+          <option value="1">Il y a 1 h</option>
+          <option value="5">Il y a 5 h</option>
+          <option value="20">Hier</option>
+          <option value="72">Il y a 3 jours</option>
+          <option value="720">Il y a 1 mois</option>
+        </select>
+      </label>
+      <div><label class="check"><input type="checkbox" id="tTutoie"> Elle tutoie Aura</label></div>
+    </div>
+    <details>
+      <summary>Historique de vos échanges passés (facultatif)</summary>
+      <textarea id="tMemory" rows="5" placeholder="Ex. : Client (12/11) : Il va revenir Julien ?&#10;Aura (12/11) : Oui je le vois revenir vers vous d'ici 3 semaines"></textarea>
+    </details>
+    <div class="row">
+      <button class="btn" id="startBtn" type="button">Commencer (Aura accueille)</button>
+      <button class="btn ghost" id="retryBtn" type="button">Refaire la dernière réponse</button>
+      <button class="btn ghost" id="clearBtn" type="button">Recommencer</button>
+    </div>
+    <div class="chat" id="chat" aria-live="polite"><p class="empty" id="chatEmpty">Choisis le profil, puis « Commencer » pour l'accueil, ou écris directement le premier message de la cliente.</p></div>
+    <div class="composer">
+      <textarea id="tInput" placeholder="Message de la cliente (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)" aria-label="Message de la cliente"></textarea>
+      <button class="btn" id="sendBtn" type="button">Envoyer</button>
+    </div>
+    <p class="msg" id="testMsg" role="status"></p>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const state = { active: null, defaults: null, versions: [], history: [], busy: false };
+  const fmt = (iso) => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin' });
+    if (res.status === 401) { location.href = '/admin'; throw new Error('Non connecté'); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`);
+    return data;
+  }
+  const say = (el, text, kind) => { el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : ''); };
+
+  // ── Onglets
+  document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-tab]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    document.querySelectorAll('[data-panel]').forEach((p) => p.classList.toggle('hidden', p.dataset.panel !== b.dataset.tab));
+  }));
+
+  // ── Éditeur
+  const isDirty = () => state.active && ($('persona').value !== state.active.persona || $('examples').value !== state.active.examples);
+  function refreshCounts() {
+    $('personaCount').textContent = `${$('persona').value.length.toLocaleString('fr-FR')} caractères`;
+    const ex = $('examples').value;
+    const convs = (ex.match(/^===.*===\s*$/gm) || []).length;
+    const lines = (ex.match(/^(Personne|Aura) :/gm) || []).length;
+    $('examplesCount').textContent = `${convs} conversation${convs > 1 ? 's' : ''}, ${lines} messages, ${ex.length.toLocaleString('fr-FR')} caractères`;
+    $('dirty').classList.toggle('hidden', !isDirty());
+  }
+  ['persona', 'examples'].forEach((id) => $(id).addEventListener('input', refreshCounts));
+  function fill(c) { $('persona').value = c.persona; $('examples').value = c.examples; refreshCounts(); }
+  window.addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+  function renderStatus() {
+    const a = state.active;
+    $('activeStatus').textContent = a && a.savedAt ? `En service : version du ${fmt(a.savedAt)}${a.note ? ' · ' + a.note : ''}` : 'En service : version du code';
+  }
+  function renderVersions() {
+    const tb = $('versions'); tb.textContent = '';
+    if (!state.versions.length) { const tr = tb.insertRow(); const td = tr.insertCell(); td.textContent = 'Aucune version enregistrée pour l\'instant : Aura utilise la version du code.'; td.className = 'help'; return; }
+    for (const v of state.versions) {
+      const tr = tb.insertRow();
+      const d = tr.insertCell(); d.textContent = fmt(v.savedAt);
+      if (v.active) { const s = document.createElement('span'); s.className = 'badge'; s.textContent = 'en service'; d.appendChild(s); }
+      tr.insertCell().textContent = v.note || '—';
+      const act = tr.insertCell(); act.className = 'actions';
+      const open = document.createElement('button'); open.className = 'btn ghost'; open.type = 'button'; open.textContent = 'Ouvrir';
+      open.onclick = async () => {
+        if (isDirty() && !confirm('Tes modifications non enregistrées seront remplacées. Continuer ?')) return;
+        try { fill(await api(`/api/admin/persona/versions/${encodeURIComponent(v.id)}`)); say($('saveMsg'), `Version du ${fmt(v.savedAt)} ouverte dans l'éditeur (pas encore en service).`, 'ok'); }
+        catch (e) { say($('saveMsg'), e.message, 'err'); }
+      };
+      act.appendChild(open);
+      if (!v.active) {
+        const on = document.createElement('button'); on.className = 'btn'; on.type = 'button'; on.textContent = 'Activer'; on.style.marginLeft = '.4rem';
+        on.onclick = async () => {
+          if (!confirm(`Mettre en service la version du ${fmt(v.savedAt)} pour les vraies conversations ?`)) return;
+          try { await api(`/api/admin/persona/activate/${encodeURIComponent(v.id)}`, { method: 'POST' }); await load(true); say($('saveMsg'), 'Version mise en service.', 'ok'); }
+          catch (e) { say($('saveMsg'), e.message, 'err'); }
+        };
+        act.appendChild(on);
+      }
+    }
+  }
+  async function load(fillEditor) {
+    const d = await api('/api/admin/persona');
+    state.active = d.active; state.defaults = d.defaults; state.versions = d.versions || [];
+    if (fillEditor) fill(d.active);
+    renderStatus(); renderVersions(); refreshCounts();
+  }
+
+  async function save(activate) {
+    const btns = [$('saveBtn'), $('draftBtn')]; btns.forEach((b) => (b.disabled = true));
+    say($('saveMsg'), 'Enregistrement…');
+    try {
+      await api('/api/admin/persona', { method: 'POST', body: JSON.stringify({ persona: $('persona').value, examples: $('examples').value, note: $('note').value, activate }) });
+      $('note').value = '';
+      await load(false); // la version en service revient du serveur (celle qu'on vient d'activer, le cas échéant)
+      say($('saveMsg'), activate ? 'Enregistré et en service : la prochaine réponse d\'Aura l\'utilise.' : 'Enregistré dans les versions (pas en service).', 'ok');
+    } catch (e) { say($('saveMsg'), e.message, 'err'); }
+    finally { btns.forEach((b) => (b.disabled = false)); }
+  }
+  $('saveBtn').onclick = () => { if (confirm('Mettre ce texte en service pour les vraies conversations d\'Aura ?')) save(true); };
+  $('draftBtn').onclick = () => save(false);
+  $('revertBtn').onclick = () => { if (!isDirty() || confirm('Revenir au texte en service et perdre tes modifications ?')) { fill(state.active); say($('saveMsg'), ''); } };
+  $('resetBtn').onclick = async () => {
+    if (!confirm('Remettre en service la version du code ? Tes versions restent dans l\'historique.')) return;
+    try { await api('/api/admin/persona/reset', { method: 'POST' }); await load(true); say($('saveMsg'), 'Version du code remise en service.', 'ok'); }
+    catch (e) { say($('saveMsg'), e.message, 'err'); }
+  };
+
+  // ── Test
+  $('tVisits').addEventListener('change', () => { if ($('tVisits').value === '0') $('tHours').value = ''; });
+  $('tHours').addEventListener('change', () => { if ($('tHours').value && $('tVisits').value === '0') $('tVisits').value = '2'; });
+
+  function renderChat(meta) {
+    const box = $('chat');
+    box.querySelectorAll('.bubble, .meta').forEach((n) => n.remove());
+    $('chatEmpty').classList.toggle('hidden', state.history.length > 0);
+    for (const m of state.history) {
+      const b = document.createElement('div'); b.className = 'bubble ' + m.sender; b.textContent = m.body; box.appendChild(b);
+      if (m.meta) { const t = document.createElement('div'); t.className = 'meta'; t.textContent = m.meta; box.appendChild(t); }
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+  function setBusy(b) { state.busy = b; ['startBtn', 'retryBtn', 'sendBtn'].forEach((id) => ($(id).disabled = b)); say($('testMsg'), b ? 'Aura écrit…' : ''); }
+
+  async function ask() {
+    setBusy(true);
+    try {
+      const d = await api('/api/admin/persona/test', { method: 'POST', body: JSON.stringify({
+        persona: $('persona').value, examples: $('examples').value, firstName: $('tFirstName').value,
+        history: state.history.map(({ sender, body }) => ({ sender, body })),
+        profile: { visits: Number($('tVisits').value), hoursSinceLast: $('tHours').value === '' ? null : Number($('tHours').value), tutoie: $('tTutoie').checked, memory: $('tMemory').value },
+      }) });
+      d.parts.forEach((p, i) => state.history.push({ sender: 'laura', body: p, meta: i === d.parts.length - 1 ? `${(d.ms / 1000).toFixed(1)} s${d.provider !== 'openai' ? ' · ' + d.provider : ''}` : '' }));
+      renderChat(); setBusy(false);
+    } catch (e) { setBusy(false); say($('testMsg'), e.message, 'err'); }
+  }
+  $('startBtn').onclick = () => { if (state.busy) return; state.history = []; renderChat(); ask(); };
+  $('clearBtn').onclick = () => { state.history = []; renderChat(); say($('testMsg'), ''); };
+  $('retryBtn').onclick = () => {
+    if (state.busy) return;
+    while (state.history.length && state.history[state.history.length - 1].sender === 'laura') state.history.pop();
+    renderChat(); ask();
+  };
+  function send() {
+    const text = $('tInput').value.trim();
+    if (!text || state.busy) return;
+    state.history.push({ sender: 'client', body: text }); $('tInput').value = ''; renderChat(); ask();
+  }
+  $('sendBtn').onclick = send;
+  $('tInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+
+  load(true).catch((e) => { $('activeStatus').textContent = e.message; });
+})();
+</script>
+</body>
+</html>

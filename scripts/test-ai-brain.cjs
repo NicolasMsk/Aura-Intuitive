@@ -82,4 +82,17 @@ assert.ok(!fixed.includes('🙏') && !fixed.includes('✨') && !fixed.includes('
 const delays = runs(300, () => ai.replyDelayMs('ok', 'Oui'));
 assert.ok(Math.min(...delays) >= 3000 && Math.max(...delays) <= 18000);
 
-console.log('AI brain: no random text or instructions, one bubble per line, persona and invented examples in her rhythm, no exact dates, tu only if the client says tu, her emojis only passed.');
+// Persona modifiable dans /persona : format des exemples (une ligne par message), garde-fous, version du code par défaut.
+const store = require('../dist/persona-store');
+assert.match(exText, /^=== Exemple 1 : .+ ===\n(Personne|Aura) : /);
+assert.ok(exText.split('\n').every((l) => /^(=== .+ ===|Personne : .+|Aura : .+|)$/.test(l)), 'une ligne par message');
+assert.equal(store.DEFAULT_PERSONA.persona, LAURA_SYSTEM_PROMPT);
+assert.equal(store.DEFAULT_PERSONA.examples, exText);
+assert.equal(store.personaError({ persona: LAURA_SYSTEM_PROMPT, examples: exText }), '');
+assert.equal(store.personaError({ persona: LAURA_SYSTEM_PROMPT, examples: '' }), '');
+assert.match(store.personaError({ persona: '', examples: exText }), /trop court/);
+assert.match(store.personaError({ persona: 'x'.repeat(60001), examples: '' }), /trop long/);
+assert.match(store.personaError({ persona: LAURA_SYSTEM_PROMPT }), /manquantes/);
+assert.match(LAURA_SYSTEM_PROMPT, /les oiseaux \(la communication orale\)/);
+
+console.log('AI brain: no random text or instructions, one bubble per line, persona and invented examples in her rhythm, no exact dates, tu only if the client says tu, her emojis only, editable persona format and guards passed.');

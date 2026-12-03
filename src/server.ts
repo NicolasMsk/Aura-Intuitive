@@ -7,6 +7,8 @@ import 'dotenv/config';
 import { installChat } from './chat';
 import { installAccount, answerNoticeEmail } from './account';
 import { startAiWorker } from './ai';
+import { initPersonaStore } from './persona-store';
+import { personaRouter } from './persona-admin';
 import express, { Request, Response, NextFunction } from 'express';
 import compression from 'compression';
 import path from 'path';
@@ -107,12 +109,15 @@ app.post(
   webhookHandler,
 );
 
+app.use('/api/admin/persona', express.json({ limit: '1mb' })); // avant le lecteur général (100 Ko) : persona + conversations d'exemple
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+initPersonaStore(supabase);
 
 // Apply general rate limiter to API routes
 app.use('/api/', (req, res, next) => {
-  if (req.path.startsWith('/chat/')) { next(); return; }
+  // /chat/ a ses propres limites ; /admin/persona est réservé à l'admin (tests de conversation à la suite).
+  if (req.path.startsWith('/chat/') || req.path.startsWith('/admin/persona')) { next(); return; }
   generalLimiter(req, res, next);
 });
 
@@ -554,6 +559,8 @@ function requireAdmin(req: Request, res: Response, next: NextFunction): void {
     res.status(401).json({ error: 'Non autorisé.' });
   }
 }
+
+app.use('/api/admin/persona', personaRouter(requireAdmin)); // page /persona : modifier, versions, tester
 
 /* ── Stats ──────────────────────────────────────────── */
 
