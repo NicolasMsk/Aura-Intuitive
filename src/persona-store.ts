@@ -23,7 +23,7 @@ export function personaError(c: { persona?: unknown; examples?: unknown }): stri
   if (typeof c.persona !== 'string' || c.persona.trim().length < 300) return 'Le texte de la persona est vide ou trop court (300 caractères minimum).';
   if (c.persona.length > 60_000) return 'Le texte de la persona est trop long (60 000 caractères maximum).';
   if (typeof c.examples !== 'string') return 'Les conversations d\'exemple sont manquantes.';
-  if (c.examples.length > 120_000) return 'Les conversations d\'exemple sont trop longues (120 000 caractères maximum).';
+  if (c.examples.length > 400_000) return 'Les conversations d\'exemple sont trop longues (400 000 caractères maximum).';
   return '';
 }
 
