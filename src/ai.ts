@@ -7,7 +7,7 @@
                auto  : l'IA répond jusqu'à la prise de main explicite d’Aura,
                        indépendamment de l'ouverture de sa console
    AI_PROVIDER mock (défaut, réponses de test) | openai | grok
-   AI_MODEL    optionnel (défaut : gpt-6.2-sol / grok-4.7)
+   AI_MODEL    optionnel (défaut : gpt-6.2-sol / grok-4.5 : 5 à 6 s par réponse, contre 15 à 20 s pour grok-4.7)
    AI_REASONING optionnel (défaut : medium pour GPT-6.1+, low pour Grok)
    AI_TEMPERATURE optionnel (défaut : 1 pour Grok, plafond effectif xAI)
    OPENAI_API_KEY ou XAI_API_KEY selon le fournisseur.
@@ -28,7 +28,7 @@ type Room = { id: string; name: string; user_id?: string | null };
 
 const PROVIDERS = {
   openai: { url: 'https://api.openai.com/v1/chat/completions', key: 'OPENAI_API_KEY', model: 'gpt-6.2-sol' },
-  grok: { url: 'https://api.x.ai/v1/chat/completions', key: 'XAI_API_KEY', model: 'grok-4.7' },
+  grok: { url: 'https://api.x.ai/v1/chat/completions', key: 'XAI_API_KEY', model: 'grok-4.5' },
 } as const;
 
 // « Grok », « grok  » ou "grok" (guillemets collés dans Railway) valent « grok » : sinon Aura passait en réponses de test sans rien dire.
