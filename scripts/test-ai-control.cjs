@@ -69,7 +69,8 @@ async function run() {
   assert.equal(await aiTurnCurrent(db, resumed), true, 'A rejected control request does not cancel the active turn');
   cancelAiTurn('first'); cancelAiTurn('other');
   await workerWhileObserving();
-  console.log('AI control: pending delay cancellation, room isolation, rapid resume, stale reply guard, typing ownership and failed control passed.');
+  await workerOneReplyAtATime();
+  console.log('AI control: pending delay cancellation, room isolation, rapid resume, stale reply guard, typing ownership, failed control and one reply at a time passed.');
 }
 
 async function workerWhileObserving() {
@@ -105,6 +106,66 @@ async function workerWhileObserving() {
   assert.ok(sends.length > 0, 'Bot still sends replies while Aura observes with a fresh console heartbeat');
   assert.equal(drafts, 0, 'Opening the console does not switch the automatic worker to draft mode');
   control.cancelAiTurn('observed');
+}
+/** Elle écrit pendant que la réponse se prépare : rien ne part, une seule réponse refaite avec ses deux messages.
+ *  Elle écrit pendant les bulles : la réponse finit, puis son message reçoit la sienne (avant, il restait sans réponse). */
+async function workerOneReplyAtATime() {
+  const control = require('../dist/ai-control');
+  const localRequire = createRequire(require.resolve('../dist/ai'));
+  const module = { exports: {} }, sent = [];
+  const room = { id: 'burst', name: 'Camille', state: 'active', ai_paused: false, ai_generation: 0, segment_seconds: 0 };
+  const t0 = Date.now() - 20000; let seq = 0; // horloge logique : messages dans l'ordre, assez anciens pour la rafale de 4 s, assez récents pour ne pas relancer (1 min)
+  const msgs = [];
+  const add = (sender, body) => msgs.push({ id: sender + (++seq), sender, body, created_at: new Date(t0 + seq * 100).toISOString() });
+  add('client', 'Bonjour, il va revenir Marc ?');
+  let reads = 0; const onRead = {}; const onSend = {};
+  const db = {
+    from(table) {
+      const filters = [];
+      const rows = () => table === 'chat_presence' ? [{ id: true, available: true, heartbeat: new Date().toISOString() }]
+        : table === 'chat_rooms' ? [room].filter(r => filters.every(([key, value]) => r[key] === value))
+        : table === 'chat_messages' ? (onRead[++reads]?.(), [...msgs].reverse()) : [];
+      const q = { select() { return q; }, eq(k, v) { filters.push([k, v]); return q; }, order() { return q; }, limit() { return q; },
+        single: async () => ({ data: rows()[0] }), maybeSingle: async () => ({ data: rows()[0] || null }),
+        then(resolve, reject) { return Promise.resolve({ data: rows() }).then(resolve, reject); } };
+      return q;
+    },
+    async rpc(name, args) {
+      if (name === 'chat_action') return { data: { ...room } };
+      assert.equal(name, 'chat_ai_send_guarded');
+      sent.push(args.p_body); add('laura', args.p_body); onSend[sent.length]?.();
+      return { data: { sent: true } };
+    },
+  };
+  const sandbox = { module, exports: module.exports,
+    require: name => name === './ai-control' ? { ...control, waitAiTurn: async () => true } : localRequire(name),
+    process: { env: { AI_MODE: 'auto', AI_PROVIDER: 'mock' } }, console: { log() {}, error: console.error },
+    setInterval: () => ({ unref() {} }), setTimeout() {}, clearTimeout() {}, AbortController,
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../dist/ai'), 'utf8'), sandbox);
+  const worker = sandbox.module.exports.startAiWorker(db);
+  const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
+  // 1re lecture : l'historique ; 2e : le chat relu avant la 1re bulle, où son nouveau message vient d'arriver.
+  onRead[2] = () => add('client', 'Il m’a écrit hier soir en fait');
+  await worker.tick(); await settle();
+  assert.deepEqual(sent, [], 'Nothing is sent when she writes something real while the reply is being prepared');
+  // Pendant la réponse refaite, elle écrit encore (après la 1re bulle) : la réponse n'est pas refaite une 2e fois, elle part.
+  onSend[1] = () => add('client', 'Et pour le travail ?');
+  await worker.tick(); await settle();
+  const first = sent.length;
+  assert.ok(first >= 1 && first <= 3, 'One reply of at most 3 bubbles: ' + first);
+  assert.equal(msgs.filter((m) => m.sender === 'laura').length, first);
+  // Son message écrit pendant les bulles reçoit sa réponse juste après (le dernier message affiché était celui d'Aura).
+  await worker.tick(); await settle();
+  assert.ok(sent.length > first, 'A message written during the bubbles is answered right after');
+  const order = msgs.map((m) => m.sender);
+  const lastClient = order.lastIndexOf('client');
+  assert.ok(order.slice(lastClient + 1).length >= 1 && order.slice(lastClient + 1).length <= 3);
+  // Plus rien d'autre : pas de réponse en double au tick suivant.
+  const total = sent.length;
+  await worker.tick(); await settle();
+  assert.equal(sent.length, total, 'No duplicate reply: ' + JSON.stringify(sent));
+  control.cancelAiTurn('burst');
 }
 const result = run();
 module.exports = result;

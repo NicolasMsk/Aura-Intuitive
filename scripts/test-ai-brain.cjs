@@ -23,9 +23,20 @@ assert.equal(new Set(runs(50, () => b.situation('minutes'))).size, 1);
 const outs = runs(300, () => ai.humanize(['C’est clair qu’il pense à vous', 'Il revient', 'Bonjour enchantée 😌']));
 assert.ok(outs.every((o) => JSON.stringify(o) === JSON.stringify(["C'est clair qu'il pense à vous", 'Il revient', 'Bonjour enchantée 😌'])));
 
-// Bulles : chaque ligne écrite par l'IA est un message (8 au plus), rien n'est fusionné ni coupé.
+// Bulles : chaque ligne écrite par l'IA est un message, 3 au plus ; au-delà, la suite est reliée à la 3e par une virgule (rien n'est perdu).
 assert.deepEqual(ai.splitParts('Oui pour moi il revient\n\nIl pense à vous\nFaut pas le relancer'), ['Oui pour moi il revient', 'Il pense à vous', 'Faut pas le relancer']);
-assert.equal(ai.splitParts(Array.from({ length: 12 }, (_, i) => 'm' + i).join('\n')).length, 8);
+assert.deepEqual(ai.splitParts('Oui\n\nIl pense à vous\nFaut pas le relancer.\nIl reviendra\nCourant avril'), ['Oui', 'Il pense à vous', 'Faut pas le relancer, il reviendra, courant avril']);
+assert.equal(ai.splitParts(Array.from({ length: 12 }, (_, i) => 'm' + i).join('\n')).length, 3);
+// Petits messages qui ne font pas refaire une réponse prête ; un vrai message, si.
+for (const t of ['ok', 'Merci beaucoup !', '??', 'Ah oui', '😭😭', 'D’accord']) assert.equal(ai.isTrivial(t), true, t);
+for (const t of ['Il m’a écrit hier soir', 'Et pour mon travail ?', 'non mais il est marié']) assert.equal(ai.isTrivial(t), false, t);
+// Message écrit pendant les bulles d'Aura : il passe après elles, pour qu'elle y réponde maintenant.
+{
+  const h = [C('Il revient ?'), L('Oui'), C('Et quand ?'), L('Pour moi il revient'), L('Courant avril')];
+  assert.deepEqual(ai.unansweredLast(h, h[0].id).map((m) => m.body), ['Il revient ?', 'Oui', 'Pour moi il revient', 'Courant avril', 'Et quand ?']);
+  assert.deepEqual(ai.unansweredLast(h, undefined), h);
+  assert.deepEqual(ai.unansweredLast(h, 'inconnu'), h);
+}
 
 // Persona : façon d'écrire de la vraie Aura, déroulé, prénom demandé avant toute prédiction, garde-fous.
 for (const w of ['COMMENT ELLE ÉCRIT', 'LE DÉROULÉ', 'ne prédit RIEN avant de l\'avoir', 'JAMAIS de point', 'GROSSESSE', 'RITUELS', 'MANIPULATION', 'DÉNIGREMENT', 'HOMME MARIÉ', 'PRÉDICTION CONTESTÉE', 'JAMAIS de message tout fait', 'dans son contexte', '3114'])

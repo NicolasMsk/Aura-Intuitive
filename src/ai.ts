@@ -231,23 +231,59 @@ export function humanize(parts: string[]): string[] {
   return lauraEmojis(parts).map((p) => p.replace(/[’‘]/g, "'"));
 }
 
-/** Comme Aura en chat : plusieurs messages courts plutôt qu'un pavé (séparés par une ligne vide, 5 au plus). */
+/** Au plus 3 bulles d'affilée : des rafales de 4 à 8 bulles trahissaient le bot (vraie consultation du 04/12). */
+export const MAX_PARTS = 3;
+/** Comme Aura en chat : plusieurs messages courts plutôt qu'un pavé (une ligne = une bulle, 3 au plus). */
 export function splitParts(body: string): string[] {
-  // Chaque ligne est une bulle (ses messages n'ont jamais de retour à la ligne), 8 au plus.
   const parts = body.split(/\n+/).map((s) => s.trim()).filter(Boolean);
-  return parts.length ? parts.slice(0, 8) : [body.trim()];
+  if (parts.length > MAX_PARTS) { // la suite est reliée à la 3e bulle par une virgule : rien n'est perdu
+    const k = MAX_PARTS - 1;
+    const rest = parts.slice(k + 1).map((x) => x.charAt(0).toLowerCase() + x.slice(1).replace(/\.$/, ''));
+    parts.splice(k, parts.length, [parts[k]!.replace(/\.$/, ''), ...rest].join(', '));
+  }
+  return parts.length ? parts : [body.trim()];
 }
 
-/** Envoie les messages un par un, avec « Aura écrit… » et un temps de frappe proportionnel à chacun. */
-async function sendParts(db: SupabaseClient, turn: AiTurn, parts: string[], seed: string, firstDelayMs: number): Promise<void> {
+/** Petit message (« ? », « ok », « merci… », emoji) : pas de quoi refaire une réponse déjà prête. */
+const TRIVIAL_RE = /^(\?+|!+|\.+|ok+|oki|okay|d'?accord|dacc|oui+|ouais|non|mdr+|xd|lol|ah+|oh+|hum+|merci\b.*|super|top|cool|parfait|je vois|ah bon|ah oui|vraiment\s*\?*|[^\p{L}\p{N}\s]+)\s*[!?.]*$/u;
+export function isTrivial(text: string): boolean {
+  const t = text.toLowerCase().replace(/[’‘]/g, "'").normalize('NFD').replace(/\p{Mn}/gu, '').replace(/\s+/g, ' ').trim();
+  return t.length <= 40 && TRIVIAL_RE.test(t);
+}
+
+/** Les messages de la cliente écrits après le dernier auquel Aura a répondu passent après les bulles d'Aura :
+ *  écrits pendant qu'elle envoyait sa réponse, ils sont ce à quoi elle doit répondre maintenant. */
+export function unansweredLast(history: Msg[], answeredId?: string): Msg[] {
+  const at = answeredId ? history.findIndex((m) => m.id === answeredId) : -1;
+  if (at < 0) return history;
+  const head = history.slice(0, at + 1), tail: Msg[] = [];
+  for (const m of history.slice(at + 1)) (m.sender === 'client' ? tail : head).push(m);
+  return [...head, ...tail];
+}
+
+/** Envoie les messages un par un, avec « Aura écrit… » et un temps de frappe proportionnel à chacun.
+ *  newMessage : avant la 1re bulle, le chat est relu chaque seconde ; si la cliente a écrit quelque chose de réel,
+ *  rien n'est envoyé et la réponse est refaite avec son nouveau message (« redo »). */
+async function sendParts(db: SupabaseClient, turn: AiTurn, parts: string[], seed: string, firstDelayMs: number,
+  newMessage?: () => Promise<boolean>): Promise<'sent' | 'redo' | 'stopped'> {
   try {
     for (let i = 0; i < parts.length; i++) {
-      if (!await aiTurnCurrent(db, turn)) return;
+      if (!await aiTurnCurrent(db, turn)) return 'stopped';
       typingRooms.add(turn.roomId);
       // Après « je regarde, je reviens », Aura prend un vrai temps de lecture avant de répondre.
-      if (!await waitAiTurn(turn, i === 0 ? firstDelayMs : nextPartDelayMs(parts[i - 1]!, parts[i]!))) return;
-      if (!await sendAiMessage(db, turn, stripPeriods(parts[i]!), requestIdFor(`${seed}:${i}`))) return;
+      let wait = i === 0 ? firstDelayMs : nextPartDelayMs(parts[i - 1]!, parts[i]!);
+      if (i === 0 && newMessage) {
+        for (;;) {
+          if (await newMessage()) return 'redo';
+          if (wait <= 0) break;
+          const step = Math.min(1000, wait);
+          if (!await waitAiTurn(turn, step)) return 'stopped';
+          wait -= step;
+        }
+      } else if (!await waitAiTurn(turn, wait)) return 'stopped';
+      if (!await sendAiMessage(db, turn, stripPeriods(parts[i]!), requestIdFor(`${seed}:${i}`))) return 'stopped';
     }
+    return 'sent';
   } finally { clearAiTyping(turn); }
 }
 
@@ -351,7 +387,10 @@ function personNote(history: Msg[], firstName: string, profile: Profile): string
     tu ? 'Elle te tutoie (ici ou dans vos échanges précédents) : tutoie-la.' : 'Elle te vouvoie : vouvoie-la.',
     continuing ? `SUITE DIRECTE : vous vous êtes parlé il y a ${Math.max(1, Math.round((profile.hoursSinceLast ?? 0) * 60))} minutes. C'est la suite de la même consultation : reprends là où vous en étiez, sans redemander ce qu'elle t'a déjà donné.` : '',
     rel !== 'new' && profile.memory
-      ? `HISTORIQUE DE VOS ÉCHANGES PASSÉS (sers-t'en comme une voyante qui connaît sa cliente : prénoms, ce que tu avais vu, sans le contredire ; n'invente rien qui n'y figure pas) :\n${profile.memory}`
+      ? "HISTORIQUE DE VOS ÉCHANGES PASSÉS (sers-t'en comme une voyante qui connaît sa cliente : prénoms, ce que tu avais vu, sans le contredire ; n'invente rien qui n'y figure pas). "
+        + 'Chaque échange porte sa date : un délai que tu avais donné se compte à partir de cette date. '
+        + "S'il est déjà passé (ex. « février » dans un échange de février dernier), ce n'est plus une prédiction à venir : ne le répète pas, "
+        + `demande-lui ce qui s'est passé depuis. Ce qu'elle t'apprend aujourd'hui (il a écrit, il a dit non) passe avant tes échanges passés :\n${profile.memory}`
       : '',
   ].filter(Boolean).join('\n');
 }
@@ -393,7 +432,10 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
     nowContext(),
     personNote(history, firstName, profile),
     momentNote(history, profile, gift),
-    'La conversation réelle suit. Écris maintenant la réponse d\'Aura à ce que la personne vient d\'écrire : un ou plusieurs messages, séparés par une ligne vide.',
+    "La conversation réelle suit. Écris maintenant la réponse d'Aura à ce que la personne vient d'écrire : 1 à 3 messages (jamais plus de 3), "
+      + "séparés par une ligne vide. Ne redis pas ce que tu as déjà écrit plus haut : réponds à ce qu'elle vient d'ajouter. "
+      + "Si elle raconte ce qu'elle vit, dit ce qu'elle cherche (des conseils, être rassurée) ou contredit ce que tu avais vu, "
+      + 'tu peux lui poser une question courte pour mieux la comprendre.',
   ].filter(Boolean).join('\n\n');
   // Les messages qui se suivent du même côté forment un seul tour (comme ses rafales de SMS).
   const turns: Array<{ role: string; content: string }> = [];
@@ -492,6 +534,9 @@ export function startAiWorker(db: SupabaseClient, hooks: {
   const sending = new Set<string>(); // conversations dont la réponse en plusieurs messages est en cours d'envoi
   const graceGiven = new Set<string>(); // minute offerte en fin de crédit (déjà examinée)
   const saidGoodbye = new Set<string>();
+  const busy = new Set<string>(); // une seule réponse préparée ou envoyée à la fois par conversation (sinon deux réponses qui se répètent)
+  const answered = new Map<string, string>(); // dernier message de la cliente auquel une réponse a été préparée
+  const redone = new Set<string>(); // la réponse précédente a déjà été refaite : la suivante part telle quelle
   let running = false;
 
   async function handleRoom(room: Room & { segment_seconds?: number; ai_generation: number }, mode: AiMode, remaining?: number): Promise<void> {
@@ -503,6 +548,10 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     if (error || !data?.length) return;
     const history = (data as Msg[]).reverse();
     const last = history[history.length - 1]!;
+    const lastClient = [...history].reverse().find((m) => m.sender === 'client');
+    const mark = answered.get(turnKey);
+    // Un message sans réponse, même écrit pendant les bulles d'Aura (le dernier message affiché est alors le sien).
+    const pending = !!lastClient && (last.sender === 'client' || (mark !== undefined && lastClient.id !== mark));
     // Fin du crédit en pleine conversation : 1 minute offerte pour lire le dernier message, puis au revoir.
     const talking = (room.segment_seconds ?? 0) >= GRACE_MIN_USED_S && history.some((m) => m.sender === 'client')
       && history.some((m) => m.sender === 'laura' && !GIFT_RE.test(m.body) && !isIdleNudge(m));
@@ -523,7 +572,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       }
     }
     // Client silencieux : relance au bout d'1 minute, puis fermeture 30 s plus tard sans réponse.
-    if (mode === 'auto' && last.sender !== 'client' && !sending.has(turnKey) && !typingRooms.has(room.id)) {
+    if (mode === 'auto' && !pending && !sending.has(turnKey) && !busy.has(turnKey) && !typingRooms.has(room.id)) {
       const idle = Date.now() - lastActivity(room.id, last.created_at);
       if (isIdleNudge(last)) {
         if (idle > IDLE_CLOSE_MS) {
@@ -538,49 +587,67 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         return;
       }
     }
-    const replyKey = last.id + ':' + turn.generation;
-    if (last.sender !== 'client' || inFlight.has(replyKey) || sending.has(turnKey)) return;
+    if (!pending || !lastClient) return;
+    const replyKey = lastClient.id + ':' + turn.generation;
+    if (inFlight.has(replyKey) || sending.has(turnKey) || busy.has(turnKey)) return;
     // Message tout juste reçu : « Aura écrit… » s'affiche 1 à 2 s après l'envoi (le temps de lire), pas dès « Entrée » ;
     // la réponse part une fois la rafale terminée.
-    const age = Date.now() - Date.parse(last.created_at);
+    const age = Date.now() - Date.parse(lastClient.created_at);
     if (age < 4000) {
       if (mode === 'auto') {
-        const wait = typingDelayMs(last.id) - age;
+        const wait = typingDelayMs(lastClient.id) - age;
         if (wait <= 0) typingRooms.add(room.id);
-        else if (!typingTimers.has(last.id)) typingTimers.set(last.id, setTimeout(() => { typingTimers.delete(last.id); typingRooms.add(room.id); }, wait));
+        else if (!typingTimers.has(lastClient.id)) typingTimers.set(lastClient.id, setTimeout(() => { typingTimers.delete(lastClient.id); typingRooms.add(room.id); }, wait));
       }
       return;
     }
 
     if (mode === 'draft') {
-      const { data: existing } = await db.from('ai_drafts').select('client_message_id').eq('client_message_id', last.id).maybeSingle();
+      const { data: existing } = await db.from('ai_drafts').select('client_message_id').eq('client_message_id', lastClient.id).maybeSingle();
       if (existing) return;
     }
 
     inFlight.add(replyKey);
+    busy.add(turnKey);
+    answered.set(turnKey, lastClient.id);
+    const forAi = unansweredLast(history, mark);
+    // Elle a écrit quelque chose de réel depuis (pas « ok », « merci », « ? ») : la réponse prête est refaite avec, une fois par tour.
+    const seen = new Set(history.map((m) => m.id));
+    const newMessage = async (): Promise<boolean> => {
+      const { data: latest } = await db.from('chat_messages').select('id,sender,body,created_at')
+        .eq('room_id', room.id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10);
+      return ((latest ?? []) as Msg[]).some((m) => m.sender === 'client' && !seen.has(m.id) && !isTrivial(m.body));
+    };
     try {
       if (mode === 'auto') typingRooms.add(room.id);
       // Demande de minutes (IA seule) : Aura en offre une fois par conversation, après au moins 2 minutes d'échange.
       let gift: GiftAnswer = 'no';
-      if (mode === 'auto' && room.user_id && classify(history) === 'minutes') {
+      if (mode === 'auto' && room.user_id && classify(forAi) === 'minutes') {
         if (await roomGifted(db, room.id)) gift = 'already';
         else if ((room.segment_seconds ?? 0) >= GRACE_MIN_USED_S) {
           const s = randomGiftSeconds();
           gift = await giftSeconds(db, room.user_id, s, roomGiftKey(room.id), room.id) ? s : 'already';
         }
       }
-      const reply = await generateSafe(history, room.name, await clientProfile(db, room), gift);
+      const reply = await generateSafe(forAi, room.name, await clientProfile(db, room), gift);
       if (!await aiTurnCurrent(db, turn)) return;
       if (mode === 'draft') {
-        await db.from('ai_drafts').upsert({ client_message_id: last.id, room_id: room.id, body: reply.body, provider: reply.provider }, { onConflict: 'client_message_id', ignoreDuplicates: true });
+        await db.from('ai_drafts').upsert({ client_message_id: lastClient.id, room_id: room.id, body: reply.body, provider: reply.provider }, { onConflict: 'client_message_id', ignoreDuplicates: true });
       } else {
         const parts = humanize(splitParts(reply.body));
-        const firstDelay = replyDelayMs(last.body, parts[0]!) - (Date.now() - Date.parse(last.created_at));
+        const firstDelay = replyDelayMs(lastClient.body, parts[0]!) - (Date.now() - Date.parse(lastClient.created_at));
+        const canRedo = !redone.delete(turnKey);
         sending.add(turnKey);
-        try { await sendParts(db, turn, parts, 'ai-reply:' + replyKey, firstDelay); } finally { sending.delete(turnKey); }
+        let result: 'sent' | 'redo' | 'stopped';
+        try { result = await sendParts(db, turn, parts, 'ai-reply:' + replyKey, firstDelay, canRedo ? newMessage : undefined); } finally { sending.delete(turnKey); }
+        if (result === 'redo') {
+          // Rien n'est parti : la réponse est refaite au prochain passage, avec tous ses messages depuis la dernière réponse.
+          redone.add(turnKey);
+          if (mark === undefined) answered.delete(turnKey); else answered.set(turnKey, mark);
+        }
       }
       // Mot inquiétant : Aura est seulement prévenue par e-mail (la cliente ne voit rien, l'IA continue de la rassurer).
-      if (DISTRESS_RE.test(last.body)) await hooks.onDistress?.(room, last.body).catch((e) => console.error('Alerte détresse:', e.message));
+      if (DISTRESS_RE.test(lastClient.body)) await hooks.onDistress?.(room, lastClient.body).catch((e) => console.error('Alerte détresse:', e.message));
     } catch (err: any) {
       if (!await aiTurnCurrent(db, turn)) return; // Une erreur d'une ancienne réponse ne ferme pas le chat d’Aura.
       console.error('IA:', err.message);
@@ -590,6 +657,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         await stopAiChat(db, turn);
       }
     } finally {
+      busy.delete(turnKey);
       clearAiTyping(turn);
       // On garde la trace quelques secondes pour éviter un double traitement pendant l'écriture.
       setTimeout(() => inFlight.delete(replyKey), 90000);
