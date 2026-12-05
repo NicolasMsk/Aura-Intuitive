@@ -30,7 +30,7 @@
     <section id="auth" class="auth" hidden>
       <div class="auth-intro">
         <h1>Vos guidances, gardées au même endroit.</h1>
-        <p class="lede">Connectez-vous à votre compte pour retrouver chaque réponse d’Aura, votre temps de chat et vos paiements.</p>
+        <p class="lede">Retrouvez chaque réponse d’Aura, votre temps de chat et vos paiements. L’inscription prend trente secondes, sans vérification à attendre.</p>
         <ul class="auth-promise">
           <li><span><strong>Relisez ses réponses</strong> quand vous en avez besoin, même des mois plus tard.</span></li>
           <li><span><strong>Gardez votre temps de chat</strong> : les minutes non utilisées restent sur votre compte.</span></li>
@@ -40,8 +40,10 @@
 
       <div class="panel">
         <p id="authContext" class="auth-context" hidden></p>
-        <h2>Connexion à votre compte</h2>
-        <p id="registrationClosed" class="auth-context" role="status">Les nouvelles inscriptions sont actuellement fermées. Les comptes existants restent accessibles.</p>
+        <div class="switch" role="tablist" aria-label="Connexion ou inscription">
+          <button type="button" role="tab" id="tabLogin" aria-selected="true" aria-controls="loginForm">J’ai un compte</button>
+          <button type="button" role="tab" id="tabRegister" aria-selected="false" aria-controls="registerForm">Créer mon espace</button>
+        </div>
         <p id="authError" class="form-error" role="alert" hidden></p>
 
         <form id="loginForm" novalidate>
@@ -49,6 +51,15 @@
           <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
           <button class="btn btn-wine" type="submit">Me connecter</button>
           <div class="row"><button type="button" class="link" id="showForgot">Mot de passe oublié ?</button></div>
+        </form>
+
+        <form id="registerForm" novalidate hidden>
+          <label>Votre prénom<input name="name" autocomplete="given-name" maxlength="80" required></label>
+          <label>Adresse e-mail<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+          <label>Mot de passe<input name="password" type="password" autocomplete="new-password" minlength="8" required><span class="hint">Au moins 8 caractères.</span></label>
+          <label class="check"><input name="cgv" type="checkbox" value="1" required><span>J’accepte les <a href="/cgv" target="_blank" rel="noopener">conditions générales de vente</a> et les <a href="/mentions-legales" target="_blank" rel="noopener">mentions légales</a>.</span></label>
+          <label class="check"><input name="marketing_opt_in" type="checkbox" value="1"><span>Recevoir des nouvelles d’Aura et les offres fidélité par e-mail. Désinscription en un clic.</span></label>
+          <button class="btn btn-wine" type="submit">Créer mon espace</button>
         </form>
 
         <form id="forgotForm" novalidate hidden>
@@ -138,7 +149,7 @@
 
     <footer class="foot"><span>Paiements sécurisés par Stripe. Aucun abonnement.</span><a href="/mentions-legales">Mentions légales</a></footer>
   </div>
-  <script src="/compte.js?v=consultations-dispo-20261205" defer></script>
+  <script src="/compte.js?v=inscriptions-ouvertes-20261205" defer></script>
   <script src="/laura-status.js" defer></script>
 </body>
 </html>

@@ -39,15 +39,24 @@
 
   /* ── Visiteur ── */
   function showForm(which) {
-    for (const f of ['login', 'forgot']) $(`#${f}Form`).hidden = f !== which;
+    for (const f of ['login', 'register', 'forgot']) $(`#${f}Form`).hidden = f !== which;
+    $('#tabLogin').setAttribute('aria-selected', String(which === 'login'));
+    $('#tabRegister').setAttribute('aria-selected', String(which === 'register'));
     $('#authError').hidden = true;
   }
   const authError = (msg) => { const el = $('#authError'); el.textContent = msg; el.hidden = false; };
+  $('#tabLogin').addEventListener('click', () => showForm('login'));
+  $('#tabRegister').addEventListener('click', () => showForm('register'));
   $('#showForgot').addEventListener('click', () => showForm('forgot'));
   $('#backToLogin').addEventListener('click', () => showForm('login'));
 
   $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
     try { await api('/login', v); await load(); await resumeIntent(); } catch (err) { authError(err.message); }
+  }); });
+  $('#registerForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
+    if (!v.cgv) { authError('Cochez la case pour accepter les conditions générales de vente.'); return; }
+    try { const r = await api('/register', v); await load(); flash(r && r.gifts ? `Votre espace est créé. ${r.gifts === 1 ? 'Une consultation offerte vous attend' : r.gifts + ' consultations offertes vous attendent'} : écrivez votre question quand vous le souhaitez.` : 'Votre espace est créé. Un e-mail de bienvenue vient de partir.'); await resumeIntent(); }
+    catch (err) { authError(err.message); }
   }); });
   $('#forgotForm').addEventListener('submit', (e) => { e.preventDefault(); submitting(e.target, async (v) => {
     try { const r = await api('/forgot', v); showForm('login'); flash(r.message); } catch (err) { authError(err.message); }
@@ -237,19 +246,20 @@
   function intent() { try { return JSON.parse(sessionStorage.getItem('aura-intent') || '{}'); } catch { return {}; } }
   function saveIntent(v) { try { if (Object.keys(v).length) sessionStorage.setItem('aura-intent', JSON.stringify(v)); else sessionStorage.removeItem('aura-intent'); } catch {} }
 
-  async function explainIntent() {
+  async function explainIntent(registerAsked) {
     const i = intent(), ctx = $('#authContext');
     const pk = i.offre && state.data.packages.find((p) => p.id === i.offre);
     let text = '';
-    if (i.reponse || i.reclamer) text = 'Connectez-vous au compte qui utilise l’adresse ayant reçu l’e-mail pour lire la réponse d’Aura.';
-    else if (pk) text = `Pour ${pk.kind === 'minutes' ? `ajouter ${pk.minutes} minutes de chat (${euros(pk.price_cents)})` : `commander la ${pk.name} (${euros(pk.price_cents)})`}, connectez-vous à votre compte existant. Le paiement s’ouvrira juste après.`;
-    else if (i.suite === 'chat') text = 'Le chat avec Aura est réservé aux comptes existants. Connectez-vous pour continuer.';
+    if (i.reponse || i.reclamer) text = 'Aura vous a répondu. Connectez-vous, ou créez votre espace avec l’adresse qui a reçu l’e-mail, pour lire sa réponse.';
+    else if (pk) text = `Pour ${pk.kind === 'minutes' ? `ajouter ${pk.minutes} minutes de chat (${euros(pk.price_cents)})` : `commander la ${pk.name} (${euros(pk.price_cents)})`}, connectez-vous ou créez votre espace. Le paiement s’ouvrira juste après.`;
+    else if (i.suite === 'chat') text = 'Le chat avec Aura se fait depuis votre espace. Connectez-vous ou créez-le en 30 secondes.';
     if (text) { ctx.textContent = text; ctx.hidden = false; }
     if (i.reclamer) {
       const r = await api('/claim-email?token=' + encodeURIComponent(i.reclamer)).catch(() => null);
-      if (r && r.email) document.querySelectorAll('#loginForm input[name=email]').forEach((el) => { el.value = r.email; });
+      if (r && r.email) document.querySelectorAll('#loginForm input[name=email], #registerForm input[name=email]').forEach((el) => { el.value = r.email; });
     }
-    showForm('login');
+    // Un nouveau visiteur qui veut acheter arrive sur l'inscription ; une réponse à lire, sur la connexion.
+    if (!registerAsked && !i.reponse && !i.reclamer && (pk || i.suite === 'chat')) showForm('register');
   }
 
   async function resumeIntent() {
@@ -299,8 +309,7 @@
   /* ── Démarrage ── */
   (async () => {
     const params = new URLSearchParams(location.search);
-    // Les anciens liens d’inscription ouvrent désormais la connexion et l’avis de fermeture.
-    showForm('login');
+    if (params.has('inscription')) showForm('register');
     const fresh = {};
     for (const k of ['offre', 'reponse', 'reclamer', 'suite', 'chat']) if (params.get(k)) fresh[k] = params.get(k);
     // Un nouveau lien remplace l'intention précédente (pas d'ancien achat relancé par erreur).
@@ -315,7 +324,7 @@
         else if (r) flash('Votre paiement est en cours de confirmation. Votre solde se mettra à jour dans un instant.', 'error');
       }
       await load();
-      if (state.data.user) await resumeIntent(); else await explainIntent();
+      if (state.data.user) await resumeIntent(); else await explainIntent(params.has('inscription'));
     } catch (err) {
       $('#loading').textContent = err.message;
     }
