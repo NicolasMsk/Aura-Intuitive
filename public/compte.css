@@ -293,3 +293,38 @@ input:disabled{opacity:.6}
 
 /* Consultation déjà réglée ou offerte : la tuile mène au formulaire (lien, pas d'achat). */
 .tiles .tile-link{text-decoration:none}
+
+/* ── Vos services : ce qu'elle a, et chaque service en un clic ── */
+.wallet{margin:6px 0 30px;padding:28px 30px;border-radius:26px;background:linear-gradient(160deg,rgba(212,167,106,.10),rgba(28,11,18,.82) 55%);box-shadow:inset 0 0 0 1px rgba(212,167,106,.28)}
+.wallet h2{font-size:1.35rem}
+.wallet-list{list-style:none;margin:18px 0 0;padding:0}
+.wallet-row{display:grid;grid-template-columns:40px minmax(0,1.5fr) minmax(130px,.8fr) minmax(210px,auto);align-items:center;gap:8px 18px;padding:18px 0;border-top:1px solid var(--faint)}
+.wallet-row:first-child{border-top:0}
+.wallet-icon{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:rgba(212,167,106,.12);color:var(--gold);font-size:1.05rem}
+.wallet-what{display:grid;gap:3px}
+.wallet-name{font-family:var(--serif);font-size:1.12rem;color:var(--ink)}
+.wallet-sub{font-size:.85rem;color:var(--mist)}
+.wallet-what .laura-live{font-size:.8rem;color:var(--gold-soft)}
+.wallet-have{display:grid;color:var(--mist);font-size:.9rem;line-height:1.3}
+.wallet-have strong{font:600 1.7rem/1.1 var(--serif);color:var(--gold-soft);margin-right:4px}
+.wallet-have span{font-size:.8rem}
+.wallet-act{display:flex;flex-direction:column;align-items:flex-end;gap:6px;text-align:right}
+.wallet-act .btn{min-width:190px}
+.wallet-link,.wallet-note{font-size:.82rem;color:var(--mist)}
+.wallet-link{color:var(--gold-soft)}
+.wallet-more{margin-top:14px;padding-top:16px;border-top:1px solid var(--faint);font-size:.92rem}
+@media (max-width:760px){
+  .wallet{padding:22px 18px;border-radius:22px}
+  .wallet-row{grid-template-columns:40px 1fr auto;grid-template-areas:"icon what have" "act act act"}
+  .wallet-icon{grid-area:icon}.wallet-what{grid-area:what}.wallet-have{grid-area:have;text-align:right}
+  .wallet-act{grid-area:act;align-items:stretch;text-align:center}
+  .wallet-act .btn{width:100%;min-width:0}
+}
+
+/* ── Choisir une offre (vue à part) ── */
+.back-row{padding:14px 0 0}
+.back-link{color:var(--mist);text-decoration:none;font-size:.92rem}
+.back-link:hover{color:var(--ink)}
+#offersView .sheet{margin-bottom:24px}
+#offersView .packs{margin-top:24px}
+#offersTitle:focus{outline:none}

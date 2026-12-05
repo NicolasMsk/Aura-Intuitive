@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/compte.css?v=5">
+  <link rel="stylesheet" href="/compte.css?v=6">
 </head>
 <body>
   <div class="wrap">
@@ -73,43 +73,43 @@
 
     <!-- Client connecté -->
     <main id="dashboard" hidden>
-      <div class="greeting">
-        <h1 id="greeting">Bonjour</h1>
-        <p id="memberSince"></p>
-      </div>
-
-      <section id="letter" class="letter" aria-live="polite"></section>
-
-      <section class="sheet sheet-chat" aria-labelledby="timeTitle">
-        <div class="sheet-head"><span class="sheet-icon" aria-hidden="true">✦</span><div><h2 id="timeTitle">Chat privé avec Aura</h2>
-        <p class="sub">Vous écrivez, Aura vous répond en direct. Le temps n’est décompté que pendant l’échange, à la seconde près.</p></div></div>
-        <div class="chat-layout">
-          <!-- 1. Votre solde : l'action principale -->
-          <div class="balance-card">
-            <div class="balance-top">
-              <span class="balance-label">Votre temps disponible</span>
-              <span class="laura-live" hidden><span class="laura-dot"></span><span class="laura-live-text">Aura est en ligne</span></span>
-            </div>
-            <div class="time"><strong id="balanceMin">0</strong><span id="balanceRest">min</span></div>
-            <p id="balanceHint" class="balance-hint"></p>
-            <a id="startChat" class="btn btn-gold balance-cta" href="/chat">Ouvrir le chat</a>
-          </div>
-          <!-- 2. Ajouter du temps -->
-          <div class="packs">
-            <h3 class="packs-title">Ajouter du temps</h3>
-            <ul class="tiles tiles-time" id="minuteOffers" aria-label="Choisir une durée"></ul>
-            <ul class="reassure" aria-label="Bon à savoir">
-              <li>Paiement sécurisé</li><li>Sans abonnement</li><li>Le temps non utilisé reste sur votre compte</li>
-            </ul>
-          </div>
+      <!-- Accueil : ce qu'elle a et ses 3 services en un clic -->
+      <div id="homeView">
+        <div class="greeting">
+          <h1 id="greeting">Bonjour</h1>
+          <p id="memberSince"></p>
         </div>
-      </section>
 
-      <section class="sheet" aria-labelledby="mailTitle">
-        <div class="sheet-head"><span class="sheet-icon" aria-hidden="true">✉</span><div><h2 id="mailTitle">Une question par e-mail</h2>
-        <p class="sub">Aura vous répond personnellement, par écrit, sous 8 h.</p></div></div>
-        <ul class="tiles tiles-mail" id="oneShotOffers" aria-label="Consultations par e-mail"></ul>
-      </section>
+        <section class="wallet" aria-labelledby="walletTitle">
+          <h2 id="walletTitle">Vos services</h2>
+          <ul class="wallet-list">
+            <li class="wallet-row">
+              <span class="wallet-icon" aria-hidden="true">✦</span>
+              <div class="wallet-what"><span class="wallet-name">Chat avec Aura</span>
+                <span class="wallet-sub">En direct, le temps n’est décompté que pendant l’échange</span>
+                <span class="laura-live" hidden><span class="laura-dot"></span><span class="laura-live-text"></span></span></div>
+              <p class="wallet-have" id="haveChat"></p>
+              <div class="wallet-act" id="actChat"></div>
+            </li>
+            <li class="wallet-row">
+              <span class="wallet-icon" aria-hidden="true">✉</span>
+              <div class="wallet-what"><span class="wallet-name">Réponse Oui / Non</span>
+                <span class="wallet-sub">Une réponse nette, par e-mail, sous 8 h</span></div>
+              <p class="wallet-have" id="haveOuiNon"></p>
+              <div class="wallet-act" id="actOuiNon"></div>
+            </li>
+            <li class="wallet-row">
+              <span class="wallet-icon" aria-hidden="true">☾</span>
+              <div class="wallet-what"><span class="wallet-name">Consultation Ressenti</span>
+                <span class="wallet-sub">Une guidance détaillée, par e-mail, sous 8 h</span></div>
+              <p class="wallet-have" id="haveRessenti"></p>
+              <div class="wallet-act" id="actRessenti"></div>
+            </li>
+          </ul>
+          <p class="wallet-more"><a href="#offres">Voir toutes les offres et les tarifs</a></p>
+        </section>
+
+        <section id="letter" class="letter" aria-live="polite"></section>
 
       <section class="sheet journal" aria-labelledby="journalTitle">
         <div class="journal-head">
@@ -144,12 +144,36 @@
           </details>
         </div>
       </section>
-      <div class="logout-row"><button id="logout" class="btn btn-quiet" type="button">Me déconnecter</button></div>
+        <div class="logout-row"><button id="logout" class="btn btn-quiet" type="button">Me déconnecter</button></div>
+      </div>
+
+      <!-- Choisir une offre : les tarifs, à part de l'accueil -->
+      <div id="offersView" hidden>
+        <p class="back-row"><a href="#" class="back-link">‹ Retour à mon espace</a></p>
+        <div class="greeting"><h1 id="offersTitle" tabindex="-1">Choisir une offre</h1><p>Paiement sécurisé, sans abonnement.</p></div>
+
+        <section class="sheet sheet-chat" id="offres-temps" aria-labelledby="timeTitle">
+          <div class="sheet-head"><span class="sheet-icon" aria-hidden="true">✦</span><div><h2 id="timeTitle">Du temps de chat avec Aura</h2>
+          <p class="sub">Vous écrivez, Aura vous répond en direct. Le temps n’est décompté que pendant l’échange, à la seconde près.</p></div></div>
+          <div class="packs">
+            <ul class="tiles tiles-time" id="minuteOffers" aria-label="Choisir une durée"></ul>
+            <ul class="reassure" aria-label="Bon à savoir">
+              <li>Paiement sécurisé</li><li>Sans abonnement</li><li>Le temps non utilisé reste sur votre compte</li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="sheet" id="offres-mail" aria-labelledby="mailTitle">
+          <div class="sheet-head"><span class="sheet-icon" aria-hidden="true">✉</span><div><h2 id="mailTitle">Une question par e-mail</h2>
+          <p class="sub">Aura vous répond personnellement, par écrit, sous 8 h. Vous écrivez votre question quand vous le souhaitez.</p></div></div>
+          <ul class="tiles tiles-mail" id="oneShotOffers" aria-label="Consultations par e-mail"></ul>
+        </section>
+      </div>
     </main>
 
     <footer class="foot"><span>Paiements sécurisés par Stripe. Aucun abonnement.</span><a href="/mentions-legales">Mentions légales</a></footer>
   </div>
-  <script src="/compte.js?v=inscriptions-ouvertes-20261205" defer></script>
+  <script src="/compte.js?v=vos-services-20261205" defer></script>
   <script src="/laura-status.js" defer></script>
 </body>
 </html>

@@ -62,40 +62,55 @@
     try { const r = await api('/forgot', v); showForm('login'); flash(r.message); } catch (err) { authError(err.message); }
   }); });
 
-  /* ── La lettre : l'étape la plus utile pour la personne, selon son historique ── */
+  /* ── Ce qu'elle a : consultations réglées ou offertes dont la question n'est pas encore écrite ── */
   function offer(id) { return state.data.packages.find((p) => p.id === id); }
+  const unused = (service) => (state.data.consultations || []).filter((c) => c.status === 'paid' && c.form_url && c.service === service);
+
+  /* ── Vos services : ce qu'elle a et l'action la plus utile, pour chacun des 3 services ── */
+  function renderWallet() {
+    const d = state.data;
+    const sec = d.user.balance_seconds, min = Math.floor(sec / 60), rest = sec % 60;
+    $('#haveChat').innerHTML = `<strong>${min.toLocaleString('fr-FR')}</strong> min${rest ? ` ${String(rest).padStart(2, '0')} s` : ''}<span>${sec > 0 ? 'de chat disponibles' : 'pas de temps pour l’instant'}</span>`;
+    $('#actChat').innerHTML = sec > 0
+      ? '<a class="btn btn-gold" href="/chat">Ouvrir le chat</a><a class="wallet-link" href="#offres-temps">Ajouter du temps</a>'
+      : '<a class="btn btn-quiet" href="#offres-temps">Choisir une durée</a>';
+    for (const [key, service, pkgIds] of [['OuiNon', 'Réponse Oui / Non', ['oneshot_ouinon']], ['Ressenti', 'Consultation Ressenti', ['oneshot_ressenti_fidelite', 'oneshot_ressenti']]]) {
+      const ready = unused(service), gifts = ready.filter((c) => !Number(c.amount)).length;
+      const detail = !ready.length ? 'à commander quand vous voulez'
+        : gifts === ready.length ? (gifts > 1 ? 'offertes par Aura' : 'offerte par Aura')
+        : gifts ? `dont ${gifts} offerte${gifts > 1 ? 's' : ''}` : (ready.length > 1 ? 'déjà réglées' : 'déjà réglée');
+      $('#have' + key).innerHTML = `<strong>${ready.length}</strong> ${ready.length > 1 ? 'disponibles' : 'disponible'}<span>${detail}</span>`;
+      const pk = pkgIds.map(offer).find(Boolean);
+      $('#act' + key).innerHTML = ready.length
+        ? `<a class="btn btn-gold" href="${esc(ready[0].form_url)}">Écrire ma question</a>`
+        : pk ? `<button class="btn btn-quiet" type="button" data-package="${esc(pk.id)}">Commander · ${euros(pk.price_cents)}</button>${pk.id.endsWith('fidelite') ? '<span class="wallet-note">tarif fidélité, au lieu de 10 €</span>' : ''}` : '';
+    }
+  }
+
+  /* ── La lettre : sa réponse en préparation, ou la dernière guidance d'Aura ── */
   function renderLetter() {
     const d = state.data, el = $('#letter');
     el.hidden = false;
     const cons = d.consultations;
-    const toWrite = cons.find((c) => c.status === 'paid');
     const waiting = cons.find((c) => c.status === 'submitted');
     const answered = cons.filter((c) => c.status === 'answered' && c.response).sort((a, b) => (b.answered_at || '').localeCompare(a.answered_at || ''))[0];
+    const ready = unused('Consultation Ressenti')[0];
     const again = offer('oneshot_ressenti_fidelite') || offer('oneshot_ressenti');
     const againPrice = again ? (again.id.endsWith('fidelite') ? `${euros(again.price_cents)} au lieu de <s>10 €</s>` : euros(again.price_cents)) : '';
 
-    if (toWrite) {
-      el.innerHTML = `<p class="letter-kicker">Il manque une étape</p><h2>Votre question vous attend</h2>
-        <p class="letter-body">Votre ${esc(toWrite.service)} est réglée. Écrivez votre question : Aura vous répondra par e-mail, et sa réponse sera gardée ici.</p>
-        <div class="letter-actions"><a class="btn btn-gold" href="${esc(toWrite.form_url)}">Écrire ma question</a></div>`;
-    } else if (waiting) {
+    if (waiting) {
       el.innerHTML = `<p class="letter-kicker">Envoyée le ${longDate(waiting.submitted_at || waiting.created_at)}</p><h2>Aura prépare votre réponse</h2>
         ${waiting.message ? `<blockquote>${esc(waiting.message)}</blockquote>` : ''}
-        <p class="letter-body">Vous la recevrez par e-mail. Elle apparaîtra aussi ici, dans votre journal.</p>
-        ${d.user.balance_seconds > 0 ? '<div class="letter-actions"><a class="btn btn-quiet" href="/chat">En attendant, lui écrire en direct</a></div>' : ''}`;
+        <p class="letter-body">Vous la recevrez par e-mail. Elle apparaîtra aussi ici, dans votre journal.</p>`;
     } else if (answered) {
       el.innerHTML = `<p class="letter-kicker">Sa dernière guidance, le ${longDate(answered.answered_at || answered.created_at)}</p><h2>${esc(answered.service)}</h2>
         <blockquote id="letterQuote" class="${state.letterOpen ? 'open' : ''}">${esc(answered.response)}</blockquote><p class="sign">Aura</p>
         <div class="letter-actions">
-          ${again ? `<button class="btn btn-gold" type="button" data-package="${esc(again.id)}">Poser une nouvelle question</button><span class="price-note">${againPrice}</span>` : ''}
+          ${ready ? `<a class="btn btn-gold" href="${esc(ready.form_url)}">Poser une nouvelle question</a>`
+            : again ? `<button class="btn btn-gold" type="button" data-package="${esc(again.id)}">Poser une nouvelle question</button><span class="price-note">${againPrice}</span>` : ''}
           <button class="link" type="button" id="toggleLetter">${state.letterOpen ? 'Réduire' : 'Lire en entier'}</button>
         </div>`;
-    } else if (d.user.balance_seconds > 0) {
-      el.innerHTML = `<p class="letter-kicker">Votre temps est disponible</p><h2>Il vous reste ${duration(d.user.balance_seconds)} avec Aura</h2>
-        <p class="letter-body">Ouvrez le chat quand vous le souhaitez. Le compteur ne tourne que pendant l’échange.</p>
-        <div class="letter-actions"><a class="btn btn-gold" href="/chat">Ouvrir le chat</a></div>`;
     } else {
-      // Nouveau compte sans historique : pas de bloc d'accueil, les offres suivent directement.
       el.hidden = true; el.innerHTML = '';
     }
     const t = $('#toggleLetter');
@@ -132,7 +147,6 @@
     }).join('');
     const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
     // Consultations déjà réglées ou offertes, question pas encore écrite : on les utilise au lieu de repayer.
-    const unused = (service) => (state.data.consultations || []).filter((c) => c.status === 'paid' && c.form_url && c.service === service);
     $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {
       const service = x.id.startsWith('oneshot_ressenti') ? 'Consultation Ressenti' : 'Réponse Oui / Non';
       const ready = unused(service);
@@ -197,21 +211,22 @@
     $('#auth').hidden = true; $('#dashboard').hidden = false;
     $('#greeting').textContent = `${new Date().getHours() >= 18 ? 'Bonsoir' : 'Bonjour'} ${d.user.name}`;
     $('#memberSince').textContent = `Votre espace depuis le ${new Date(d.user.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}`;
-    const min = Math.floor(d.user.balance_seconds / 60), sec = d.user.balance_seconds % 60;
-    $('#balanceMin').textContent = String(min);
-    $('#balanceRest').textContent = sec ? `min ${String(sec).padStart(2, '0')} s` : 'min';
-    // Avec du temps : le chat est l'action principale. Sans temps : on oriente vers le choix d'une durée.
-    const hasTime = d.user.balance_seconds > 0;
-    $('.balance-card').classList.toggle('is-empty', !hasTime);
-    $('#balanceHint').textContent = hasTime
-      ? 'Prêt quand vous l’êtes : le compteur ne démarre qu’au début de l’échange.'
-      : 'Choisissez une durée pour écrire à Aura. Le temps ne sera décompté qu’au début de l’échange.';
-    $('#startChat').textContent = hasTime ? 'Ouvrir le chat' : 'Découvrir le chat';
-    $('#startChat').className = 'btn balance-cta ' + (hasTime ? 'btn-gold' : 'btn-quiet');
     const pf = $('#profileForm');
     pf.name.value = d.user.name; pf.email.value = d.user.email; pf.marketing_opt_in.checked = !!d.user.marketing_opt_in;
-    renderLetter(); renderOffers(); renderJournal();
+    renderWallet(); renderLetter(); renderOffers(); renderJournal();
+    showView();
   }
+
+  /* ── Deux vues : l'accueil (#) et « Choisir une offre » (#offres, #offres-temps, #offres-mail) ── */
+  function showView() {
+    const h = location.hash, offers = h.startsWith('#offres');
+    const changed = $('#offersView').hidden === offers;
+    $('#homeView').hidden = offers; $('#offersView').hidden = !offers;
+    const target = offers && h !== '#offres' ? document.getElementById(h.slice(1)) : null;
+    if (target) target.scrollIntoView({ block: 'start' });
+    else if (changed) { window.scrollTo(0, 0); if (offers) $('#offersTitle').focus({ preventScroll: true }); }
+  }
+  window.addEventListener('hashchange', () => { if (state.data && state.data.user) showView(); });
 
   async function load() { state.data = await api('/me'); render(); }
 
@@ -316,7 +331,7 @@
     if (Object.keys(fresh).length) saveIntent(fresh);
     const paid = params.get('paiement');
     if (params.has('desabonne')) flash('C’est noté : vous ne recevrez plus nos e-mails de nouvelles.');
-    if ([...params.keys()].length) history.replaceState(null, '', '/compte');
+    if ([...params.keys()].length) history.replaceState(null, '', '/compte' + location.hash);
     try {
       if (paid) {
         const r = await api('/confirm', { session_id: paid }).catch(() => null);
