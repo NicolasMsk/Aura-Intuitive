@@ -122,7 +122,18 @@
         <span class="tile-cta" aria-hidden="true">Choisir</span></button></li>`;
     }).join('');
     const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
+    // Consultations déjà réglées ou offertes, question pas encore écrite : on les utilise au lieu de repayer.
+    const unused = (service) => (state.data.consultations || []).filter((c) => c.status === 'paid' && c.form_url && c.service === service);
     $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {
+      const service = x.id.startsWith('oneshot_ressenti') ? 'Consultation Ressenti' : 'Réponse Oui / Non';
+      const ready = unused(service);
+      if (ready.length) {
+        return `<li class="featured"><a class="tile-link" href="${esc(ready[0].form_url)}"><span class="tile-flag">${ready.length} disponible${ready.length > 1 ? 's' : ''}</span>
+        <span class="name">${esc(service)}</span>
+        <span class="price">${Number(ready[0].amount) ? 'Déjà réglée' : 'Offerte'}</span>
+        <span class="desc">Écrivez votre question quand vous le souhaitez.</span>
+        <span class="tile-cta" aria-hidden="true">Écrire ma question</span></a></li>`;
+      }
       const featured = x.id === 'oneshot_ressenti_fidelite';
       return `<li class="${featured ? 'featured' : ''}"><button type="button" data-package="${esc(x.id)}">${featured ? '<span class="tile-flag">Tarif fidélité</span>' : ''}
         <span class="name">${esc(featured ? 'Consultation Ressenti' : x.name)}</span>

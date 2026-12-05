@@ -471,12 +471,83 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     setInterval(run, 3600000).unref();
   }
 
+  /* ── Consultations disponibles sans compte (offertes ou réglées, question pas encore écrite) ──
+     Page personnelle par lien signé, sans date d'expiration : la consultation s'utilise quand elle veut.
+     Format : base64url(email).signature */
+  const GIFT_SERVICES = ['Consultation Ressenti', 'Réponse Oui / Non'] as const;
+  type GiftService = typeof GIFT_SERVICES[number];
+  function walletToken(email: string): string {
+    const e = Buffer.from(email.trim().toLowerCase()).toString('base64url');
+    return `${e}.${sign(`wallet.${e}`).slice(0, 40)}`;
+  }
+  function readWalletToken(token: string): string | null {
+    const [e, sig, extra] = token.split('.');
+    if (!e || !sig || extra !== undefined) return null;
+    const expected = sign(`wallet.${e}`).slice(0, 40);
+    if (sig.length !== expected.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    const email = Buffer.from(e, 'base64url').toString('utf8');
+    return EMAIL_RE.test(email) ? email : null;
+  }
+  const walletUrl = (email: string) => `${appUrl}/mes-consultations?t=${walletToken(email)}`;
+
+  /** Consultations réglées ou offertes dont la question n'est pas encore écrite, pour cette adresse. */
+  async function availableFor(email: string) {
+    const rows = new Map<string, any>();
+    for (const col of ['email', 'customer_email']) {
+      for (const r of (ok(await db.from('consultations').select('id,service,amount,created_at,stripe_session_id')
+        .eq('status', 'paid').ilike(col, likeExact(email.trim()))) ?? []) as any[]) rows.set(r.id, r);
+    }
+    return [...rows.values()].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).map((r) => ({
+      service: r.service as string, gift: String(r.stripe_session_id).startsWith('cadeau_'), created_at: r.created_at as string,
+      form_url: `/form?session_id=${encodeURIComponent(r.stripe_session_id)}`,
+    }));
+  }
+
+  /** Offre des consultations : elles attendent sa question (statut « paid », 0 €), dans son espace si elle a un compte. */
+  async function createGifts(email: string, service: GiftService, count: number): Promise<{ created: number; url: string }> {
+    const addr = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(addr)) throw Object.assign(new Error('Adresse e-mail invalide.'), { status: 400 });
+    if (!GIFT_SERVICES.includes(service)) throw Object.assign(new Error('Offre inconnue.'), { status: 400 });
+    if (!Number.isInteger(count) || count < 1 || count > 5) throw Object.assign(new Error('Entre 1 et 5 consultations.'), { status: 400 });
+    const { data: user } = await db.from('users').select('id').eq('email', addr).maybeSingle();
+    ok(await db.from('consultations').insert(Array.from({ length: count }, () => ({
+      stripe_session_id: 'cadeau_' + randomBytes(18).toString('base64url'), // non devinable : c'est aussi le lien du formulaire
+      service, amount: 0, status: 'paid', customer_email: addr, user_id: user?.id ?? null,
+    }))));
+    return { created: count, url: walletUrl(addr) };
+  }
+
+  function giftEmail(name: string, service: GiftService, count: number, url: string, note = ''): { subject: string; html: string } {
+    const value = service === 'Consultation Ressenti' ? '10 €' : '1 €';
+    const what = count === 1 ? `une <strong>${esc(service)}</strong>` : `<strong>${count} ${esc(service === 'Consultation Ressenti' ? 'Consultations Ressenti' : 'Réponses Oui / Non')}</strong>`;
+    const html = emailLayout('Un cadeau d’Aura pour vous ✦',
+      `<p>Bonjour ${esc(name || '')},</p>
+       ${note ? `<p>${esc(note).replace(/\n/g, '<br>')}</p>` : ''}
+       <p>Aura vous offre ${what} (valeur ${value}${count > 1 ? ' chacune' : ''}).</p>
+       <p>${count > 1 ? 'Elles vous attendent' : 'Elle vous attend'} sur votre page personnelle : vous pourrez écrire votre question quand vous le souhaitez, aujourd’hui ou plus tard. Aura vous répondra par e-mail.</p>
+       <p style="color:#8a7178;font-size:13px">Gardez cet e-mail : le bouton ci-dessous vous ramène à vos consultations disponibles.</p>`,
+      { label: 'Voir mes consultations offertes', url }).replace('Cet e-mail concerne votre compte client.', 'Cet e-mail fait suite à vos consultations avec Aura Intuitive.');
+    return { subject: count > 1 ? `Aura vous offre ${count} consultations ✦` : 'Aura vous offre une consultation ✦', html };
+  }
+  async function sendGiftEmail(email: string, name: string, service: GiftService, count: number, note = ''): Promise<void> {
+    const { subject, html } = giftEmail(name, service, count, walletUrl(email), note);
+    const { error } = await resend.emails.send({ from: emailFrom, to: email.trim(), subject, html });
+    if (error) throw new Error('Envoi de l’e-mail refusé par le service.');
+  }
+
+  router.get('/mes-consultations', limiter(30), wrap(async (req, res) => {
+    const email = readWalletToken(String(req.query.t ?? ''));
+    if (!email) { res.status(400).json({ error: 'Ce lien n’est pas valide. Utilisez le bouton de l’e-mail reçu.' }); return; }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ available: await availableFor(email) });
+  }));
+
   router.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     console.error('Compte:', err.message);
     res.status(500).json({ error: 'Une erreur est survenue. Réessayez dans un instant.' });
   });
 
-  return { router, currentUser, fulfill, createCheckout, startRetentionJobs, claimToken };
+  return { router, currentUser, fulfill, createCheckout, startRetentionJobs, claimToken, createGifts, giftEmail, sendGiftEmail, walletUrl, availableFor };
 }
 
 export type AccountModule = ReturnType<typeof installAccount>;

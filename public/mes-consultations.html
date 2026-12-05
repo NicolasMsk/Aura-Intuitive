@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mes consultations — Aura Intuitive</title>
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#7b2d3f">
+    <link rel="icon" type="image/x-icon" href="/favicon_io/favicon.ico">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=10">
+    <style>
+        .wallet { list-style: none; padding: 0; margin: 2rem auto 0; max-width: 520px; display: grid; gap: 1rem; text-align: left; }
+        .wallet li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+            padding: 1rem 1.2rem; border: 1px solid rgba(212,167,106,.35); border-radius: 14px; background: rgba(212,167,106,.06); }
+        .wallet .what { font-weight: 600; }
+        .wallet .when { display: block; font-size: .85rem; opacity: .75; font-weight: 400; margin-top: .2rem; }
+    </style>
+</head>
+<body>
+    <div class="bg-aurora"><div class="orb orb-1"></div><div class="orb orb-2"></div><div class="orb orb-3"></div><div class="orb orb-4"></div></div>
+    <nav class="navbar scrolled"><a href="/" class="nav-brand">✦ Aura Intuitive</a></nav>
+
+    <section class="section form-page">
+        <div class="section-header">
+            <h1 class="section-title">Mes consultations</h1>
+            <div class="section-sep"><div class="line"></div><span class="diamond">◆</span><div class="line"></div></div>
+            <p class="section-desc" id="intro" role="status" aria-live="polite">Chargement…</p>
+            <ul class="wallet" id="wallet" hidden></ul>
+            <div style="margin-top:2rem;"><a href="/" class="btn btn-glass">Retour à l'accueil</a></div>
+        </div>
+    </section>
+
+    <footer class="footer">
+        <div class="footer-brand">✦ Aura Intuitive ✦</div>
+        <p>© 2026 Aura Intuitive — Tous droits réservés</p>
+    </footer>
+
+    <script>
+    (async () => {
+        const intro = document.getElementById('intro'), list = document.getElementById('wallet');
+        const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const token = new URLSearchParams(location.search).get('t') || '';
+        try {
+            const res = await fetch('/api/account/mes-consultations?t=' + encodeURIComponent(token));
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Page indisponible. Réessayez dans un instant.');
+            if (!data.available.length) {
+                intro.textContent = 'Vous n’avez plus de consultation à utiliser. Merci pour votre confiance 🌙';
+                return;
+            }
+            const n = data.available.length;
+            intro.textContent = n === 1
+                ? 'Une consultation vous attend. Écrivez votre question quand vous le souhaitez : Aura vous répondra par e-mail.'
+                : `${n} consultations vous attendent. Utilisez-les quand vous le souhaitez, une question à la fois : Aura vous répondra par e-mail.`;
+            list.innerHTML = data.available.map((c) => `<li>
+                <span class="what">${esc(c.service)}${c.gift ? ' offerte' : ''}
+                    <span class="when">${c.gift ? 'Offerte' : 'Réglée'} le ${new Date(c.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</span></span>
+                <a class="btn btn-gold" href="${esc(c.form_url)}">Écrire ma question</a></li>`).join('');
+            list.hidden = false;
+        } catch (e) { intro.textContent = e.message; }
+    })();
+    </script>
+</body>
+</html>

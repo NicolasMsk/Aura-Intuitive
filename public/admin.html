@@ -67,6 +67,21 @@
             </div>
         </div>
 
+        <!-- Offrir des consultations : elles attendent la question de la cliente, sur sa page personnelle (lien par e-mail) -->
+        <details class="email-draft-panel" id="giftPanel">
+            <summary>🎁 Offrir des consultations</summary>
+            <form id="giftForm" style="display:grid;gap:.6rem;margin-top:.8rem;max-width:520px">
+                <label>Adresse e-mail de la cliente <input type="email" name="email" required autocomplete="off"></label>
+                <label>Prénom (pour l’e-mail) <input type="text" name="name" maxlength="60"></label>
+                <label>Consultation <select name="service"><option>Consultation Ressenti</option><option>Réponse Oui / Non</option></select></label>
+                <label>Nombre <input type="number" name="count" min="1" max="5" value="1" required></label>
+                <label>Mot personnel en tête de l’e-mail (facultatif) <textarea name="note" maxlength="600" rows="3"></textarea></label>
+                <label><input type="checkbox" name="send" checked> Envoyer l’e-mail avec le lien de sa page</label>
+                <button class="btn btn-gold" type="submit">Offrir</button>
+                <p id="giftStatus" role="status" aria-live="polite" style="font-size:.85rem"></p>
+            </form>
+        </details>
+
         <!-- Stats -->
         <div class="admin-stats" id="statsBar">
             <div class="stat-card">
@@ -506,7 +521,7 @@
                 return `
                 <div class="consult-card">
                     <div class="consult-top">
-                        <span class="consult-service">${escapeHtml(c.service)} — ${c.amount}€</span>
+                        <span class="consult-service">${escapeHtml(c.service)} — ${Number(c.amount) ? c.amount + '€' : 'offerte'}</span>
                         <span class="consult-badge ${badgeClass}">${badgeText}</span>
                     </div>
                     <div class="consult-meta">
@@ -525,6 +540,24 @@
             }).join('');
             EmailDrafts.mount(consultations);
         }
+
+        /* ── Offrir des consultations ───────────────── */
+        document.getElementById('giftForm').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const form = event.target, status = document.getElementById('giftStatus'), button = form.querySelector('button');
+            const f = new FormData(form);
+            const body = { email: f.get('email'), name: f.get('name'), service: f.get('service'), count: Number(f.get('count')), note: f.get('note'), send: f.get('send') === 'on' };
+            if (!confirm(`Offrir ${body.count} × ${body.service} à ${body.email}${body.send ? ' et lui envoyer l’e-mail' : ''} ?`)) return;
+            button.disabled = true; status.textContent = 'En cours…';
+            try {
+                const res = await fetch('/api/admin/gifts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Impossible d’offrir ces consultations.');
+                status.textContent = `${data.created} consultation(s) offerte(s). ${body.send ? (data.emailSent ? 'E-mail envoyé.' : 'L’e-mail n’a pas pu partir : envoyez-lui ce lien vous-même.') : 'Aucun e-mail envoyé.'} Sa page : ${data.url}`;
+                form.reset();
+            } catch (e) { status.textContent = e.message; }
+            finally { button.disabled = false; }
+        });
 
         /* ── Copy email ─────────────────────────────── */
 

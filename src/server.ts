@@ -517,7 +517,7 @@ app.post('/api/submit', async (req: Request, res: Response): Promise<void> => {
     await resend.emails.send({
       from: EMAIL_FROM,
       to: 'lizarragasanchezsarah@outlook.fr',
-      subject: `🔔 Nouvelle question (${serviceName} — ${consultation.amount}€) — ${name}`,
+      subject: `🔔 Nouvelle question (${serviceName} — ${consultation.amount ? consultation.amount + '€' : 'offerte'}) — ${name}`,
       html: buildAdminAlertEmail(name, email, serviceName, consultation.amount, message),
     });
     console.log(`🔔  Admin alert sent for ${serviceName}`);
@@ -566,6 +566,26 @@ function requireAdmin(req: Request, res: Response, next: NextFunction): void {
 app.use('/api/admin/persona', personaRouter(requireAdmin)); // page /persona : modifier, versions, tester
 app.use('/api/admin/email-ai', emailAiRouter(emailAssistant, requireAdmin));
 app.get('/email-persona', (_req, res) => { res.sendFile(path.join(__dirname, '..', 'public', 'email-persona.html')); });
+// Page personnelle (lien signé reçu par e-mail) : consultations offertes ou réglées, à utiliser quand elle veut.
+app.get('/mes-consultations', (_req, res) => { res.sendFile(path.join(__dirname, '..', 'public', 'mes-consultations.html')); });
+
+/* ── Offrir des consultations (admin) ───────────────── */
+app.post('/api/admin/gifts', requireAdmin, async (req: Request, res: Response): Promise<void> => {
+  const { email, name, service, count, send, note } = req.body ?? {};
+  try {
+    const n = Number(count);
+    const result = await account.createGifts(String(email ?? ''), service, n);
+    let emailSent = false;
+    if (send === true) {
+      try { await account.sendGiftEmail(String(email), String(name ?? ''), service, n, String(note ?? '').slice(0, 600)); emailSent = true; }
+      catch (e: any) { console.error('⚠️  E-mail cadeau:', e.message); }
+    }
+    console.log(`🎁  ${n} × ${service} offerte(s)`);
+    res.json({ success: true, ...result, emailSent });
+  } catch (e: any) {
+    res.status(e.status || 500).json({ error: e.status ? e.message : 'Impossible d’offrir ces consultations.' });
+  }
+});
 
 /* ── Stats ──────────────────────────────────────────── */
 
