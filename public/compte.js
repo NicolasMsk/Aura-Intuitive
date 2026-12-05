@@ -335,7 +335,7 @@
     try {
       if (paid) {
         const r = await api('/confirm', { session_id: paid }).catch(() => null);
-        if (r && r.paid) flash('Paiement confirmé. Vos minutes sont sur votre compte.');
+        if (r && r.paid) flash(r.consultation ? 'Paiement confirmé. Votre consultation vous attend ci-dessous : écrivez votre question maintenant ou plus tard, quand vous le souhaitez.' : 'Paiement confirmé. Vos minutes sont sur votre compte.');
         else if (r) flash('Votre paiement est en cours de confirmation. Votre solde se mettra à jour dans un instant.', 'error');
       }
       await load();

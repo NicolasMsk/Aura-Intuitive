@@ -378,8 +378,8 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     const pk = ok(await db.from('packages').select('*').eq('id', packageId).eq('active', true).maybeSingle()) as any;
     if (!pk) throw Object.assign(new Error('Offre indisponible.'), { status: 400 });
     if (pk.returning_only && !(await isReturning(user.id))) throw Object.assign(new Error('Cette offre est réservée aux clients ayant déjà reçu une guidance.'), { status: 400 });
-    const success = opts.successUrl
-      ?? (pk.kind === 'one_shot' ? `${appUrl}/form?session_id={CHECKOUT_SESSION_ID}` : `${appUrl}/compte?paiement={CHECKOUT_SESSION_ID}`);
+    // Après paiement, retour à l'espace : une consultation achetée y attend la cliente, qui l'utilise quand elle veut.
+    const success = opts.successUrl ?? `${appUrl}/compte?paiement={CHECKOUT_SESSION_ID}`;
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       payment_method_types: ['card'],
@@ -443,7 +443,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
              ${welcome ? `<tr><td style="padding:6px 0;color:#8a7178">Offre de bienvenue</td><td style="text-align:right"><strong>+3 minutes offertes</strong></td></tr>` : ''}
              ${isMinutes ? `<tr><td style="padding:6px 0;color:#8a7178">Nouveau solde</td><td style="text-align:right"><strong>${formatDuration(user.balance_seconds)}</strong></td></tr>` : ''}
            </table>
-           <p>${isMinutes ? 'Vos minutes sont disponibles dès maintenant pour un chat avec Aura. Le temps est décompté à la seconde, uniquement pendant l\'échange.' : 'Si ce n\'est pas déjà fait, posez votre question via le formulaire : Aura vous répond par e-mail. La consultation apparaît dans votre espace client.'}</p>`,
+           <p>${isMinutes ? 'Vos minutes sont disponibles dès maintenant pour un chat avec Aura. Le temps est décompté à la seconde, uniquement pendant l\'échange.' : 'Votre consultation vous attend dans votre espace client. Écrivez votre question maintenant ou plus tard, quand vous le souhaitez : Aura vous répondra par e-mail.'}</p>`,
           { label: isMinutes ? 'Voir mon solde' : 'Mon espace client', url: `${appUrl}/compte` }));
       }
     }
@@ -457,7 +457,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     const session = await stripe.checkout.sessions.retrieve(id);
     if (session.metadata?.user_id !== user.id) { res.status(404).json({ error: 'Paiement introuvable.' }); return; }
     await fulfill(session);
-    res.json({ paid: session.payment_status === 'paid' });
+    res.json({ paid: session.payment_status === 'paid', consultation: session.metadata?.service !== 'account_minutes' });
   }));
 
   /* ── Désinscription en un clic (lien dans chaque e-mail de relance) ── */
