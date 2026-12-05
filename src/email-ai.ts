@@ -6,6 +6,7 @@ import { EmailAiStore } from './email-ai-store';
 export const EMAIL_SERVICES = ['Réponse Oui / Non', 'Consultation Ressenti'] as const;
 const FIELDS = 'id,service,amount,status,name,email,birthdate,person_concerned,message,response,submitted_at,answered_at,created_at,lang';
 const LEASE_MS = 5 * 60_000;
+const HISTORY = 8; // échanges passés du même client donnés à Grok (les plus récents)
 const REVISION = (n: number) => String(n).padStart(8, '0') + '.json';
 export type EmailExample = { id: string; service: string; lang: string; question: string; answer: string };
 export type EmailPersona = {
@@ -231,12 +232,19 @@ export class EmailAssistant {
     try {
       const persona = await this.persona();
       let previous: Consultation[] = [];
-      if (c.email) {
-        const { data, error } = await this.db.from('consultations').select(FIELDS).eq('status', 'answered')
-          .eq('email', c.email).neq('id', c.id).lt('answered_at', c.submitted_at || c.created_at)
-          .order('answered_at', { ascending: false }).limit(3);
-        if (error) throw new Error('Historique du client indisponible. Relancez le brouillon.');
-        previous = ((data || []) as Consultation[]).reverse();
+      // Ses échanges passés retrouvés par son adresse e-mail (les deux champs, majuscules comprises), y compris ceux
+      // répondus après sa question : la réponse part aujourd'hui, elle doit tenir compte de tout ce qu'Aura lui a déjà dit.
+      const addr = (c.email || c.customer_email || '').trim();
+      if (addr) {
+        const found = new Map<string, Consultation>();
+        for (const column of ['email', 'customer_email'] as const) for (const value of new Set([addr, addr.toLowerCase()])) {
+          const { data, error } = await this.db.from('consultations').select(FIELDS).eq('status', 'answered')
+            .eq(column, value).neq('id', c.id).not('response', 'is', null)
+            .order('answered_at', { ascending: false }).limit(HISTORY);
+          if (error) throw new Error('Historique du client indisponible. Relancez le brouillon.');
+          for (const p of (data || []) as Consultation[]) found.set(p.id, p);
+        }
+        previous = [...found.values()].sort((a, b) => String(b.answered_at).localeCompare(String(a.answered_at))).slice(0, HISTORY).reverse();
       }
       const body = await this.model(emailMessages(persona, c, previous), 9000);
       const now = await this.consultation(c.id);

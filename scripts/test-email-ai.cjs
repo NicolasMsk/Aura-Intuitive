@@ -85,6 +85,21 @@ test('two servers claim one generation and reuse the saved draft after restart',
   assert.equal(calls,1); assert.equal(c.response,null); assert.equal(c.status,'submitted');
 });
 
+test('client history is found by email (both fields, any case), includes later answers and keeps the 8 latest', async () => {
+  const c=fixture({ email:'Camille@Example.test', customer_email:'Camille@Example.test' });
+  const past=Array.from({length:10},(_,i)=>fixture({ id:'past-'+i, status:'answered', email:i%2?'camille@example.test':'other@x.test',
+    customer_email:i%2?null:'camille@example.test', message:'Question '+i, response:'Réponse '+i, answered_at:`2026-${String(i+1).padStart(2,'0')}-15T10:00:00Z` }));
+  const stranger=fixture({ id:'stranger', status:'answered', email:'someone@else.test', response:'Autre cliente', answered_at:'2026-11-30T10:00:00Z' });
+  let prompt='';
+  const a=new EmailAssistant(database([c,...past,stranger]),new MemoryStore(),async messages=>{ prompt=messages[1].content; return 'Brouillon'; });
+  await a.request(c); await a.settled();
+  const d=await a.draft(c);
+  assert.equal(d.previousCount,8);
+  assert.match(prompt,/Réponse 9/,'An answer given after her question was submitted is included');
+  assert.doesNotMatch(prompt,/Réponse 1"/,'Only the 8 latest exchanges');
+  assert.doesNotMatch(prompt,/Autre cliente/);
+});
+
 test('an expired worker cannot replace a newer draft', async () => {
   const c=fixture(), store=new MemoryStore(), gate=deferred();
   const a=new EmailAssistant(database([c]),store,async()=>{ await gate.promise; return 'Ancienne proposition'; });
