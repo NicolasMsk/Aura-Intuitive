@@ -9,6 +9,8 @@ import { installAccount, answerNoticeEmail } from './account';
 import { startAiWorker } from './ai';
 import { initPersonaStore } from './persona-store';
 import { personaRouter } from './persona-admin';
+import { EmailAssistant } from './email-ai';
+import { emailAiRouter } from './email-ai-admin';
 import express, { Request, Response, NextFunction } from 'express';
 import compression from 'compression';
 import path from 'path';
@@ -48,6 +50,7 @@ const supabase: SupabaseClient = createClient(
 );
 
 const resend = new Resend(process.env.RESEND_API_KEY!);
+const emailAssistant = new EmailAssistant(supabase);
 
 const PORT = Number(process.env.PORT) || 3000;
 const APP_URL = process.env.APP_URL || `http://localhost:${PORT}`;
@@ -117,7 +120,7 @@ initPersonaStore(supabase);
 // Apply general rate limiter to API routes
 app.use('/api/', (req, res, next) => {
   // /chat/ a ses propres limites ; /admin/persona est réservé à l'admin (tests de conversation à la suite).
-  if (req.path.startsWith('/chat/') || req.path.startsWith('/admin/persona')) { next(); return; }
+  if (req.path.startsWith('/chat/') || req.path.startsWith('/admin/persona') || req.path.startsWith('/admin/email-ai/')) { next(); return; }
   generalLimiter(req, res, next);
 });
 
@@ -561,6 +564,8 @@ function requireAdmin(req: Request, res: Response, next: NextFunction): void {
 }
 
 app.use('/api/admin/persona', personaRouter(requireAdmin)); // page /persona : modifier, versions, tester
+app.use('/api/admin/email-ai', emailAiRouter(emailAssistant, requireAdmin));
+app.get('/email-persona', (_req, res) => { res.sendFile(path.join(__dirname, '..', 'public', 'email-persona.html')); });
 
 /* ── Stats ──────────────────────────────────────────── */
 
@@ -665,9 +670,10 @@ app.get('/api/admin/consultations', requireAdmin, async (_req: Request, res: Res
 /* ── Respond to consultation ────────────────────────── */
 
 app.post('/api/admin/respond', requireAdmin, async (req: Request, res: Response): Promise<void> => {
-  const { id, response } = req.body as RespondBody;
+  const { id, response: inputResponse } = req.body as RespondBody;
+  const response = typeof inputResponse === 'string' ? inputResponse.trim() : '';
 
-  if (!id || !response) {
+  if (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id) || !response || response.length > 30000) {
     res.status(400).json({ error: 'Champs manquants.' });
     return;
   }
@@ -684,19 +690,26 @@ app.post('/api/admin/respond', requireAdmin, async (req: Request, res: Response)
     return;
   }
 
-  // Update status first (always save the response)
-  const { error: updateError } = await supabase
+  // Only an explicit admin validation publishes a response. Claim once even across two admin tabs.
+  const { data: updated, error: updateError } = await supabase
     .from('consultations')
     .update({
       status: 'answered',
       response,
       answered_at: new Date().toISOString(),
     })
-    .eq('id', id);
+    .eq('id', id)
+    .eq('status', 'submitted')
+    .select('id')
+    .maybeSingle();
 
   if (updateError) {
     console.error('❌  Update error:', updateError);
     res.status(500).json({ error: 'Erreur lors de la mise à jour.' });
+    return;
+  }
+  if (!updated) {
+    res.status(409).json({ error: 'Cette consultation a déjà été traitée. Rechargez la liste.' });
     return;
   }
 
@@ -720,6 +733,7 @@ app.post('/api/admin/respond', requireAdmin, async (req: Request, res: Response)
           ? `${APP_URL}/compte?reponse=${c.id}`
           : `${APP_URL}/compte?reclamer=${account.claimToken(c.email || c.customer_email || '')}&reponse=${c.id}`),
     });
+    if (emailResult.error || !emailResult.data?.id) throw new Error('Envoi refusé par le service email.');
     emailSent = true;
     resendEmailId = emailResult.data?.id || null;
     console.log(`✨  Response sent + email delivered for consultation ${id} (Resend ID: ${resendEmailId})`);
@@ -1421,7 +1435,7 @@ function buildResponseEmail(consultation: Consultation, response: string): strin
 /* ── Response email EN (admin reply) ────────────────── */
 
 function buildResponseEmailEN(consultation: Consultation, response: string): string {
-  const responseHtml = response.replace(/\n/g, '<br>');
+  const responseHtml = response.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
   const serviceEN = consultation.service === 'Consultation Ressenti' ? 'Intuitive Reading' : 'Yes / No Answer';
 
   return `
@@ -1469,6 +1483,7 @@ function buildResponseEmailEN(consultation: Consultation, response: string): str
    ═══════════════════════════════════════════════════════ */
 
 app.listen(PORT, () => {
+  emailAssistant.start();
   console.log(`
   ✦ ═══════════════════════════════════════════ ✦
     Aura Intuitive — Server running

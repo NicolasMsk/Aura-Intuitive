@@ -10,6 +10,14 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css?v=10">
+    <style>
+        .email-draft-panel { padding: .8rem 1rem; margin-bottom: 1rem; border: 1px solid rgba(212,167,106,.35); border-radius: 12px; background: rgba(212,167,106,.05); }
+        .email-draft-panel p { margin: 0 0 .6rem; font-size: .85rem; line-height: 1.5; }
+        .email-draft-buttons { display: flex; flex-wrap: wrap; gap: .6rem; }
+        .email-draft-panel details { margin-top: .75rem; font-size: .85rem; }
+        .email-draft-panel [hidden] { display: none; }
+        .consult-response-box textarea { min-height: 180px; }
+    </style>
 </head>
 <body>
 
@@ -45,7 +53,7 @@
     <section class="section admin-page" id="dashboardSection" style="display:none;">
 
         <div class="admin-header">
-            <h2>📋 Consultations</h2><a class="btn btn-gold" href="/chat-admin">Chat avec Aura</a><a class="btn btn-glass" href="/persona">Persona de l'IA</a>
+            <h2>📋 Consultations</h2><a class="btn btn-gold" href="/chat-admin">Chat avec Aura</a><a class="btn btn-glass" href="/persona">Persona du chat</a><a class="btn btn-glass" href="/email-persona">Persona des consultations</a>
             <div style="display:flex;align-items:center;gap:0.8rem;">
                 <button class="btn btn-glass" style="font-size:0.8rem;padding:0.5rem 1rem;" onclick="showCampaigns()">
                     📧 Campagnes
@@ -276,6 +284,7 @@
     </footer>
 
     <script src="script.js?v=7"></script>
+    <script src="email-drafts.js?v=1"></script>
     <script>
         let consultations = [];
         let currentFilter = 'submitted';
@@ -334,6 +343,7 @@
 
         async function logout() {
             await fetch('/api/admin/logout', { method: 'POST' });
+            EmailDrafts.clear();
             document.getElementById('dashboardSection').style.display = 'none';
             document.getElementById('loginSection').style.display = 'block';
             document.getElementById('logoutBtn').style.display = 'none';
@@ -372,11 +382,13 @@
             try {
                 const res = await fetch('/api/admin/consultations');
                 if (res.status === 401) {
+                    EmailDrafts.clear();
                     document.getElementById('dashboardSection').style.display = 'none';
                     document.getElementById('loginSection').style.display = 'block';
                     document.getElementById('logoutBtn').style.display = 'none';
                     return;
                 }
+                if (!res.ok) throw new Error('Chargement impossible');
                 consultations = await res.json();
 
                 // Check for new consultations → notification sound
@@ -480,11 +492,12 @@
                 } else {
                     responseSection = `
                         <div class="consult-response-box">
-                            <label>✍️ Rédiger votre réponse :</label>
+                            ${EmailDrafts.section(c)}
+                            <label for="resp-${c.id}">✍️ Réponse à relire et modifier avant l’envoi :</label>
                             <textarea id="resp-${c.id}" placeholder="Écrivez votre guidance ici..."></textarea>
                             <div class="consult-actions">
-                                <button class="btn btn-gold" onclick="sendResponse('${c.id}', this)">
-                                    Envoyer la réponse ✦
+                                <button id="send-response-${c.id}" class="btn btn-gold" onclick="sendResponse('${c.id}', this)">
+                                    Valider et envoyer ✦
                                 </button>
                             </div>
                         </div>`;
@@ -510,6 +523,7 @@
                     ${responseSection}
                 </div>`;
             }).join('');
+            EmailDrafts.mount(consultations);
         }
 
         /* ── Copy email ─────────────────────────────── */
@@ -672,6 +686,7 @@
                 alert('Veuillez écrire une réponse.');
                 return;
             }
+            if (!EmailDrafts.beginSend(id)) return;
 
             btn.textContent = 'Envoi en cours...';
             btn.disabled = true;
@@ -687,6 +702,7 @@
                 const data = await res.json();
 
                 if (res.ok && data.success) {
+                    EmailDrafts.forget(id);
                     if (!data.emailSent) {
                         alert('✅ Réponse sauvegardée !\n\n⚠️ L\'email n\'a pas pu être envoyé.\nCopiez votre réponse et envoyez-la manuellement à l\'adresse email du client.');
                     }
@@ -700,15 +716,17 @@
                     loadStats();
                 } else {
                     alert(data.error || 'Erreur lors de l\'envoi.');
-                    btn.textContent = 'Envoyer la réponse ✦';
+                    btn.textContent = 'Valider et envoyer ✦';
                     btn.disabled = false;
                     btn.style.opacity = '1';
                 }
             } catch {
                 alert('Erreur de connexion.');
-                btn.textContent = 'Envoyer la réponse ✦';
+                btn.textContent = 'Valider et envoyer ✦';
                 btn.disabled = false;
                 btn.style.opacity = '1';
+            } finally {
+                EmailDrafts.endSend(id);
             }
         }
 

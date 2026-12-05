@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow"><title>Persona des consultations — Aura Intuitive</title>
+    <link rel="stylesheet" href="/style.css?v=10">
+    <style>
+        main{max-width:1000px;margin:2rem auto;padding:1.5rem}header{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-bottom:2rem}h1{font-size:1.8rem}p{margin:1rem 0}textarea{width:100%;min-height:60vh;background:#21151e;color:#f8e9df;border:1px solid #795064;border-radius:12px;padding:1rem;line-height:1.6;font:inherit}button{margin:.5rem .5rem .5rem 0}#examples{white-space:pre-wrap;line-height:1.7;margin-top:1rem}select{max-width:100%;padding:.6rem}#status{min-height:1.5rem}details{margin-top:2rem}label{display:block;margin-bottom:.6rem}
+    </style>
+</head>
+<body><main>
+    <header><h1>Persona des consultations écrites</h1><a class="btn btn-glass" href="/admin">Retour à l’admin</a></header>
+    <p>Cette persona reprend le style des anciennes réponses de Laura. Elle s’applique aux brouillons Oui / Non à 1 € et Ressenti à 10 €. Aura relit et valide chaque réponse avant l’envoi.</p>
+    <p id="meta"></p><p id="status" role="status" aria-live="polite">Chargement…</p>
+    <button id="build" class="btn btn-gold" hidden>Créer la persona à partir des anciennes réponses</button>
+    <div id="editor" hidden>
+        <label for="persona">Instructions de style</label><textarea id="persona" maxlength="30000"></textarea>
+        <button id="save" class="btn btn-gold">Enregistrer la persona</button>
+        <p>Les changements s’appliquent aux prochains brouillons. Les propositions déjà préparées sont conservées ; vous pouvez les régénérer depuis la consultation.</p>
+        <details><summary id="exampleTitle">Anciennes réponses utilisées comme exemples</summary>
+            <p>Les coordonnées et les noms fournis dans les fiches sont masqués dans ces exemples. Grok sélectionne jusqu’à six réponses du même format, proches de la question.</p>
+            <label for="exampleChoice">Choisir un exemple</label><select id="exampleChoice"></select><div id="examples"></div>
+        </details>
+    </div>
+</main>
+<script>
+    let config;
+    const $ = id => document.getElementById(id);
+    function show(c) {
+        config = c; $('status').textContent = ''; $('build').hidden = !!c; $('editor').hidden = !c;
+        if (!c) return;
+        $('meta').textContent = `${c.sourceCount} anciennes réponses analysées · ${Object.entries(c.counts).map(([k,v]) => k + ' : ' + v).join(' · ')} · Mise à jour le ${new Date(c.savedAt).toLocaleString('fr-FR')}`;
+        $('persona').value = c.persona;
+        $('exampleChoice').replaceChildren(...c.examples.map((e,i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${i+1} — ${e.service}`; return o; }));
+        example();
+    }
+    function example() {
+        const e = config?.examples[$('exampleChoice').value || 0];
+        $('examples').textContent = e ? `Question :\n${e.question}\n\nRéponse de Laura :\n${e.answer}` : '';
+    }
+    async function call(path, options) {
+        const res = await fetch('/api/admin/email-ai' + path, options);
+        if (res.status === 401) throw new Error('Connectez-vous à l’admin pour accéder à la persona.');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Opération impossible.');
+        return data;
+    }
+    $('exampleChoice').onchange = example;
+    $('save').onclick = async () => {
+        $('save').disabled = true;
+        try { const data = await call('/persona', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ persona:$('persona').value, version:config.version }) }); show(data.config); $('status').textContent = 'Persona enregistrée.'; }
+        catch(e) { $('status').textContent = e.message; }
+        finally { $('save').disabled = false; }
+    };
+    $('build').onclick = async () => {
+        $('build').disabled = true; $('status').textContent = 'Analyse des anciennes réponses par Grok… Cela peut prendre une à deux minutes.';
+        try { const data = await call('/persona/build', {method:'POST'}); show(data.config); }
+        catch(e) { $('status').textContent = e.message; }
+        finally { $('build').disabled = false; }
+    };
+    call('/persona').then(data => { show(data.config); if (data.error) $('status').textContent = data.error; }).catch(e => { $('status').textContent = e.message; });
+</script>
+</body></html>
