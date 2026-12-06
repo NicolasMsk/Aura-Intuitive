@@ -17,6 +17,32 @@
         .email-draft-panel details { margin-top: .75rem; font-size: .85rem; }
         .email-draft-panel [hidden] { display: none; }
         .consult-response-box textarea { min-height: 180px; }
+        #dashboardSection .consult-card, #dashboardSection .admin-search input { backdrop-filter:none; }
+        .admin-intro { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:1.5rem; }
+        .admin-intro h2 { margin:0 0 .4rem; }
+        .admin-help { color:var(--text-muted, #c0b5b8); font-size:.9rem; line-height:1.6; margin:.4rem 0 1rem; }
+        .admin-navigation { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; margin-bottom:1rem; }
+        .admin-navigation a { display:flex; flex-direction:column; gap:.4rem; padding:1.1rem; border:1px solid rgba(212,167,106,.3); border-radius:12px; color:inherit; text-decoration:none; background:rgba(212,167,106,.06); }
+        .admin-navigation a:hover { border-color:#d4a76a; background:rgba(212,167,106,.12); }
+        .admin-navigation small { color:var(--text-muted, #c0b5b8); line-height:1.5; }
+        .admin-tools { border:1px solid rgba(212,167,106,.22); border-radius:12px; padding:1rem; margin-bottom:1rem; }
+        .admin-tools summary, #giftPanel summary { cursor:pointer; font-weight:600; padding:.3rem 0; }
+        .admin-tools-links { display:flex; flex-wrap:wrap; gap:.75rem; }
+        #dashboardSection .btn, #dashboardSection .btn-tiny { min-height:44px; }
+        #dashboardSection a:focus-visible, #dashboardSection button:focus-visible, #dashboardSection summary:focus-visible { outline:2px solid #d4a76a; outline-offset:4px; }
+        .consult-secondary-actions { margin-top:.75rem; font-size:.85rem; }
+        .consult-secondary-actions summary { cursor:pointer; color:var(--text-muted, #c0b5b8); padding:.6rem 0; }
+        .consult-secondary-actions .consult-meta-actions { margin-top:.4rem; }
+        #dashboardSection .admin-tabs { flex-wrap:wrap; }
+        @media(max-width:640px) {
+            .admin-navigation { grid-template-columns:1fr; }
+            .admin-navigation a { padding:.8rem 1rem; }
+            .admin-navigation small { display:none; }
+            .admin-intro { align-items:flex-start; flex-direction:column; }
+            .admin-tools-links { flex-direction:column; }
+            .admin-tools-links .btn { width:100%; }
+            .consult-actions .btn { width:100%; }
+        }
     </style>
 </head>
 <body>
@@ -39,7 +65,7 @@
     <!-- ═══ LOGIN ═══ -->
     <section class="section admin-page" id="loginSection">
         <div class="admin-login">
-            <h2>🔮 Espace Admin</h2>
+            <h2>Votre espace de gestion</h2>
             <p>Connectez-vous pour gérer les consultations.</p>
             <div class="login-form">
                 <input type="password" id="loginPassword" placeholder="Mot de passe" autocomplete="current-password">
@@ -52,20 +78,24 @@
     <!-- ═══ DASHBOARD ═══ -->
     <section class="section admin-page" id="dashboardSection" style="display:none;">
 
-        <div class="admin-header">
-            <h2>📋 Consultations</h2><a class="btn btn-gold" href="/chat-admin">Chat avec Aura</a><a class="btn btn-glass" href="/persona">Persona du chat</a><a class="btn btn-glass" href="/email-persona">Persona des consultations</a><a class="btn btn-glass" href="/laura-analytics">Analytics Laura · Coûts IA</a>
-            <div style="display:flex;align-items:center;gap:0.8rem;">
-                <button class="btn btn-glass" style="font-size:0.8rem;padding:0.5rem 1rem;" onclick="showCampaigns()">
-                    📧 Campagnes
-                </button>
-                <a href="/dashboard" class="btn btn-gold" style="font-size:0.8rem;padding:0.5rem 1rem;text-decoration:none;">
-                    📊 Dashboard
-                </a>
-                <button class="btn btn-glass" style="font-size:0.8rem;padding:0.5rem 1rem;" onclick="loadAll()">
-                    🔄 Rafraîchir
-                </button>
-            </div>
+        <div class="admin-intro">
+            <div><h2>Vos consultations</h2><p class="admin-help">Retrouvez les questions de vos clientes, relisez votre réponse puis envoyez-la.</p></div>
+            <button type="button" class="btn btn-glass" onclick="loadAll()">Actualiser la liste</button>
         </div>
+        <nav class="admin-navigation" aria-label="Autres espaces de gestion">
+            <a href="/chat-admin"><strong>Conversations en direct</strong><small>Ouvrir l’espace de gestion du chat.</small></a>
+            <a href="/dashboard"><strong>Ventes et revenus</strong><small>Voir les résultats de votre activité.</small></a>
+            <a href="/laura-analytics"><strong>Coûts de l’assistante Laura</strong><small>Suivre les dépenses et les délais de réponse.</small></a>
+        </nav>
+        <details class="admin-tools">
+            <summary>Réglages et autres outils</summary>
+            <p class="admin-help">Pour ajuster la façon de répondre ou préparer un email à plusieurs clientes.</p>
+            <div class="admin-tools-links">
+                <a class="btn btn-glass" href="/email-persona">Style des réponses par email</a>
+                <a class="btn btn-glass" href="/persona">Style et test du chat</a>
+                <button type="button" class="btn btn-glass" onclick="showCampaigns()">Email à plusieurs clientes</button>
+            </div>
+        </details>
 
         <!-- Offrir des consultations : elles attendent la question de la cliente, sur sa page personnelle (lien par e-mail) -->
         <details class="email-draft-panel" id="giftPanel">
@@ -77,7 +107,7 @@
                 <label>Nombre <input type="number" name="count" min="1" max="5" value="1" required></label>
                 <label>Mot personnel en tête de l’e-mail (facultatif) <textarea name="note" maxlength="600" rows="3"></textarea></label>
                 <label><input type="checkbox" name="send" checked> Envoyer l’e-mail avec le lien de sa page</label>
-                <button class="btn btn-gold" type="submit">Offrir</button>
+                <button class="btn btn-gold" type="submit">Confirmer le cadeau</button>
                 <p id="giftStatus" role="status" aria-live="polite" style="font-size:.85rem"></p>
             </form>
         </details>
@@ -90,11 +120,11 @@
             </div>
             <div class="stat-card">
                 <div class="stat-value" id="statPending">—</div>
-                <div class="stat-label">✦ En attente</div>
+                <div class="stat-label">À répondre</div>
             </div>
             <div class="stat-card">
                 <div class="stat-value" id="statAnswered">—</div>
-                <div class="stat-label">✅ Répondues</div>
+                <div class="stat-label">Réponses envoyées</div>
             </div>
             <div class="stat-card">
                 <div class="stat-value" id="statRevenue">—</div>
@@ -110,13 +140,13 @@
 
         <div class="admin-tabs">
             <button class="admin-tab active" data-filter="submitted" onclick="filterTab(this)">
-                ✦ En attente
+                À répondre
             </button>
             <button class="admin-tab" data-filter="answered" onclick="filterTab(this)">
-                ✅ Répondues
+                Réponses envoyées
             </button>
             <button class="admin-tab" data-filter="all" onclick="filterTab(this)">
-                📋 Toutes
+                Toutes les consultations
             </button>
         </div>
 
@@ -156,7 +186,7 @@
     <section class="section admin-page" id="campaignSection" style="display:none;">
 
         <div class="admin-header">
-            <h2>📧 Campagnes Email</h2>
+            <h2>Email à plusieurs clientes</h2>
             <div style="display:flex;align-items:center;gap:0.8rem;">
                 <button class="btn btn-glass" style="font-size:0.8rem;padding:0.5rem 1rem;" onclick="showConsultations()">
                     ← Consultations
@@ -299,7 +329,7 @@
     </footer>
 
     <script src="script.js?v=7"></script>
-    <script src="email-drafts.js?v=1"></script>
+    <script src="email-drafts.js?v=2"></script>
     <script>
         let consultations = [];
         let currentFilter = 'submitted';
@@ -508,11 +538,12 @@
                     responseSection = `
                         <div class="consult-response-box">
                             ${EmailDrafts.section(c)}
-                            <label for="resp-${c.id}">✍️ Réponse à relire et modifier avant l’envoi :</label>
+                            <label for="resp-${c.id}">Votre réponse — à relire et à modifier si besoin</label>
                             <textarea id="resp-${c.id}" placeholder="Écrivez votre guidance ici..."></textarea>
+                            <p class="admin-help">La cliente recevra ce texte par email lorsque vous cliquerez sur « Envoyer ma réponse ».</p>
                             <div class="consult-actions">
                                 <button id="send-response-${c.id}" class="btn btn-gold" onclick="sendResponse('${c.id}', this)">
-                                    Valider et envoyer ✦
+                                    Envoyer ma réponse
                                 </button>
                             </div>
                         </div>`;
@@ -529,10 +560,10 @@
                         ${c.birthdate ? '<div class="consult-birthdate-line">🎂 Né(e) le <strong>' + new Date(c.birthdate).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }) + '</strong></div>' : ''}
                         📅 ${dateStr}
                         ${c.person_concerned ? ' · 👤 ' + escapeHtml(c.person_concerned) : ''}
-                        <div class="consult-meta-actions">
+                        <details class="consult-secondary-actions"><summary>Autres actions</summary><div class="consult-meta-actions">
                             ${c.email ? `<button class="btn-tiny" onclick="copyEmail('${escapeHtml(c.email)}', this)" title="Copier l'email">📧 Copier email</button>` : ''}
                             <button class="btn-tiny btn-danger" onclick="deleteConsultation('${c.id}', '${escapeHtml(c.name || 'cette consultation')}')" title="Supprimer">🗑️ Supprimer</button>
-                        </div>
+                        </div></details>
                     </div>
                     <div class="consult-message">${escapeHtml(c.message || '—')}</div>
                     ${responseSection}
@@ -749,13 +780,13 @@
                     loadStats();
                 } else {
                     alert(data.error || 'Erreur lors de l\'envoi.');
-                    btn.textContent = 'Valider et envoyer ✦';
+                    btn.textContent = 'Envoyer ma réponse';
                     btn.disabled = false;
                     btn.style.opacity = '1';
                 }
             } catch {
                 alert('Erreur de connexion.');
-                btn.textContent = 'Valider et envoyer ✦';
+                btn.textContent = 'Envoyer ma réponse';
                 btn.disabled = false;
                 btn.style.opacity = '1';
             } finally {

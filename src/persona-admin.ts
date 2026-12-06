@@ -26,7 +26,7 @@ async function relayLaura(req: Request, res: Response): Promise<void> {
   }
   const path = req.path === '/' ? '' : req.path;
   const analytics = path === '/analytics';
-  const allowed = req.method === 'GET' ? /^(\/versions\/[\w-]{1,60}|\/analytics)?$/.test(path)
+  const allowed = req.method === 'GET' ? /^(\/versions\/[\w-]{1,60}|\/analytics|\/credits)?$/.test(path)
     // Mémoire : lecture, simulation et mémorisation seulement (oublier / purger restent des commandes sur le serveur de Laura).
     : req.method === 'POST' ? /^(\/activate\/[\w-]{1,60}|\/reset|\/test|\/memoire\/(simuler|voir|profil|memoriser))?$/.test(path) : false;
   if (!allowed) { res.status(404).json({ error: 'Introuvable.' }); return; }
@@ -36,7 +36,8 @@ async function relayLaura(req: Request, res: Response): Promise<void> {
   }
   try {
     const post = req.method === 'POST';
-    const r = await fetch(analytics ? `${base}/api/analytics?period=${encodeURIComponent(String(period))}` : `${base}/api/persona${path}`, {
+    // Crédits : solde de Laura relevé toutes les heures par l'agent (lecture seule).
+    const r = await fetch(analytics ? `${base}/api/analytics?period=${encodeURIComponent(String(period))}` : path === '/credits' ? `${base}/api/credits` : `${base}/api/persona${path}`, {
       method: req.method,
       headers: post ? { 'Content-Type': 'application/json' } : undefined,
       body: post ? JSON.stringify(req.body ?? {}) : undefined,

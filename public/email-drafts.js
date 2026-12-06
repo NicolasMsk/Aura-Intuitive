@@ -35,12 +35,13 @@ window.EmailDrafts = (() => {
     function section(c) {
         if (!eligible(c)) return '';
         return `<div class="email-draft-panel">
-            <p id="draft-status-${c.id}" role="status" aria-live="polite">Préparation du brouillon Grok…</p>
+            <p id="draft-status-${c.id}" role="status" aria-live="polite">Préparation d’une proposition de réponse…</p>
             <div class="email-draft-buttons">
-                <button type="button" class="btn-tiny" id="draft-retry-${c.id}" onclick="EmailDrafts.regenerate('${c.id}')">Nouveau brouillon</button>
-                <button type="button" class="btn-tiny" id="draft-use-${c.id}" hidden onclick="EmailDrafts.use('${c.id}')">Utiliser ce brouillon</button>
+                <button type="button" class="btn-tiny" id="draft-retry-${c.id}" onclick="EmailDrafts.regenerate('${c.id}')">Proposer une autre réponse</button>
+                <button type="button" class="btn-tiny" id="draft-use-${c.id}" hidden onclick="EmailDrafts.use('${c.id}')">Mettre cette proposition dans ma réponse</button>
             </div>
-            <details id="draft-preview-${c.id}" hidden><summary>Voir la proposition de Grok</summary><div class="consult-prev-response" id="draft-body-${c.id}"></div></details>
+            <p>Cette proposition est privée. Vous pouvez la modifier avant de l’envoyer.</p>
+            <details id="draft-preview-${c.id}" hidden><summary>Voir la proposition de l’assistante</summary><div class="consult-prev-response" id="draft-body-${c.id}"></div></details>
         </div>`;
     }
     function paint(id) {
@@ -51,14 +52,14 @@ window.EmailDrafts = (() => {
         const edit = restore(id);
         const stale = state?.status === 'generating' && Date.now() - Date.parse(state.startedAt) >= 300000;
         const generating = (state?.status === 'generating' && !stale) || requests.has(id);
-        let label = globalError || (enabled ? 'Brouillon en attente de préparation…' : 'Grok désactivé. Vous pouvez rédiger la réponse.');
-        if (state?.status === 'ready') label = `Brouillon Grok prêt · ${state.exampleCount || 0} anciennes réponses utilisées. Relisez puis validez l’envoi.`;
-        if (generating) label = 'Grok prépare une proposition… Vous pouvez aussi écrire votre réponse.';
-        if (state?.status === 'error' || stale) label = state.error || 'Génération interrompue. Vous pouvez la relancer.';
+        let label = globalError || (enabled ? 'La proposition de réponse est en attente de préparation.' : 'L’aide à la rédaction est désactivée. Vous pouvez écrire votre réponse ci-dessous.');
+        if (state?.status === 'ready') label = 'Votre proposition est prête. Relisez et ajustez le texte ci-dessous avant de l’envoyer.';
+        if (generating) label = 'L’assistante prépare une proposition… Vous pouvez aussi écrire votre réponse ci-dessous.';
+        if (state?.status === 'error' || stale) label = state.error || 'La préparation a été interrompue. Cliquez sur « Préparer une réponse » pour réessayer.';
         status.textContent = label;
         const retry = el('draft-retry', id);
         retry.disabled = generating || sending.has(id) || !enabled;
-        retry.textContent = state?.status === 'ready' ? 'Nouveau brouillon' : 'Générer le brouillon';
+        retry.textContent = generating ? 'Préparation en cours…' : state?.status === 'ready' ? 'Proposer une autre réponse' : 'Préparer une réponse';
         if (state?.status === 'ready' && !edit?.dirty && !sending.has(id) && textarea.value !== state.body) {
             textarea.value = state.body;
             remember(id, state.body, false);
@@ -80,7 +81,7 @@ window.EmailDrafts = (() => {
             if (edit) textarea.value = edit.body;
             textarea.disabled = sending.has(c.id);
             const send = el('send-response', c.id);
-            if (send) { send.disabled = sending.has(c.id); send.textContent = sending.has(c.id) ? 'Envoi en cours…' : 'Valider et envoyer ✦'; }
+            if (send) { send.disabled = sending.has(c.id); send.textContent = sending.has(c.id) ? 'Envoi en cours…' : 'Envoyer ma réponse'; }
             resize(textarea);
             paint(c.id);
         }
@@ -124,7 +125,7 @@ window.EmailDrafts = (() => {
         const state = states.get(id);
         const textarea = el('resp', id);
         if (!state?.body || !textarea || sending.has(id)) return;
-        if (restore(id)?.dirty && textarea.value && !confirm('Remplacer votre texte modifié par cette proposition de Grok ?')) return;
+        if (restore(id)?.dirty && textarea.value && !confirm('Remplacer votre texte modifié par la proposition de l’assistante ? Vos modifications seront remplacées. Aucun email ne sera envoyé.')) return;
         textarea.value = state.body;
         remember(id, state.body, false);
         resize(textarea); paint(id);

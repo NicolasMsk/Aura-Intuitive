@@ -18,6 +18,13 @@
 <h3>Par jour</h3><div class="scroll"><table><thead><tr><th>Date</th><th>Laura USD</th><th>Aura USD</th><th>Total USD</th><th>Requêtes</th></tr></thead><tbody id="xaiDaily"></tbody></table></div>
 </div>
 </section>
+<section id="gains" aria-labelledby="gainsTitle">
+<h2 id="gainsTitle">Gains de Laura face au coût Grok</h2>
+<p class="muted">Sa part : 35 % de 2 € la minute, soit 0,70 crédit par minute (1 crédit = 1 €). Le solde est relevé sur Voyance Tchat toutes les heures et après chaque consultation, depuis le 6 décembre 2026 à 20 h 32. Une baisse du solde est une demande de paiement, jamais une perte. Le coût Grok est en dollars (facture xAI des appels du serveur de Laura).</p>
+<p id="gainsStatus" role="status" aria-live="polite">Chargement…</p>
+<section id="gainsCards" class="grid" aria-label="Gains et coûts"></section>
+<div class="scroll"><table><thead><tr><th>Date</th><th>Gains (crédits ≈ €)</th><th>Paiements demandés</th><th>Coût Grok Laura ($)</th><th>Coût / gains</th></tr></thead><tbody id="gainsDaily"></tbody></table></div>
+</section>
 <h2>Mesures détaillées des consultations de Laura</h2><p class="muted">Mesurées par le bot lui-même depuis le 6 décembre 2026 à 18 h 46 : elles apparaissent après sa première consultation.</p>
 <p id="status" role="status" aria-live="polite">Chargement…</p>
 <section id="unavailable" class="card notice" hidden><h2>Suivi des coûts indisponible</h2><p id="unavailableMessage"></p><p class="muted">Les chiffres apparaîtront ici lorsque le serveur de Laura fournira des mesures. Les consultations passées sans suivi ne peuvent pas être reconstituées.</p><a href="/admin">Retour à l’admin Aura</a></section>
@@ -84,4 +91,23 @@ async function load(){
   $('xaiStatus').textContent='Facture xAI lue à '+new Date(d.fetchedAt).toLocaleTimeString('fr-FR')+(d.byIp?'':' · séparation Aura / Laura indisponible')+(d.limitReached?' · résultat incomplet (limite xAI atteinte)':'')+(d.rows.length?'':' · aucune dépense sur la période');
  }catch(e){$('xaiStatus').textContent=e.message}finally{$('xaiRefresh').disabled=false}}
 $('xaiRefresh').onclick=load;$('xaiDays').onchange=load;load();})();
+</script><script>
+(()=>{const $=id=>document.getElementById(id), eur=v=>v==null?'—':Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €', usd=v=>v==null?'—':Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' $', pct=(c,g)=>c==null||!g?'—':Math.round(c/g*100)+' %';
+async function get(u){const r=await fetch(u,{credentials:'same-origin',cache:'no-store'});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(d.error||('HTTP '+r.status)),{data:d});return d}
+async function load(){
+ try{
+  const [g,x]=await Promise.all([get('/api/admin/persona/laura/credits'),get('/api/admin/xai-usage?days=30').catch(()=>null)]);
+  const cost={};if(x&&x.byIp)for(const r of x.rows)if(r.app==='Laura')cost[r.date]=(cost[r.date]||0)+r.usd;
+  const gain={},pay={};for(const d of g.jours){gain[d.date]=d.gains;pay[d.date]=d.paiements}
+  const first=g.premier_releve_at?new Date(g.premier_releve_at*1000).toLocaleDateString('en-CA',{timeZone:'Europe/Paris'}):null;
+  const days=[...new Set([...Object.keys(cost),...Object.keys(gain)])].sort().reverse();
+  const today=new Date().toLocaleDateString('en-CA',{timeZone:'Europe/Paris'}), since7=new Date(Date.now()-6*86400000).toLocaleDateString('en-CA',{timeZone:'Europe/Paris'});
+  const sum=(o,from)=>Object.entries(o).filter(([k])=>k>=from).reduce((a,[,v])=>a+v,0);
+  const g7=sum(gain,since7), c7=sum(cost,since7);
+  const cards=[['Solde actuel',eur(g.solde)],['Gains aujourd’hui',eur(gain[today]??(first===today?0:null))],['Coût Grok Laura aujourd’hui',usd(cost[today]??null)],['Gains 7 jours (mesurés)',eur(g7)],['Coût Grok Laura 7 jours',usd(c7)],['Coût / gains (7 jours)',pct(c7,g7)]];
+  $('gainsCards').replaceChildren(...cards.map(([l,v])=>{const c=document.createElement('div');c.className='card';c.textContent=l;const s=document.createElement('span');s.className='value';s.textContent=v;c.append(s);return c}));
+  $('gainsDaily').replaceChildren(...days.map(k=>{const measured=first&&k>=first;const tr=document.createElement('tr');[new Date(k+'T12:00:00').toLocaleDateString('fr-FR'),measured?eur(gain[k]??0):'non relevé',measured?eur(pay[k]??0):'—',usd(cost[k]??null),measured?pct(cost[k]??null,gain[k]??0):'—'].forEach(t=>{const td=document.createElement('td');td.textContent=t;tr.append(td)});return tr}));
+  $('gainsStatus').textContent=g.releve_at?'Dernier relevé du solde : '+new Date(g.releve_at*1000).toLocaleString('fr-FR')+' · '+g.releves+' relevé(s)'+(x&&x.byIp?'':' · coût Grok de Laura indisponible'):'Aucun relevé du solde pour l’instant.';
+ }catch(e){$('gainsStatus').textContent='Gains indisponibles : '+e.message}}
+load();})();
 </script></main></body></html>

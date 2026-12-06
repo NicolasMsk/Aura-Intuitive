@@ -175,6 +175,7 @@
       <textarea id="tInput" placeholder="Message de la cliente (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)" aria-label="Message de la cliente"></textarea>
       <button class="btn" id="sendBtn" type="button">Envoyer</button>
     </div>
+    <p class="help">Tu peux envoyer plusieurs messages à la suite, même pendant que <span data-name>Aura</span> écrit.</p>
     <p class="msg" id="testMsg" role="status"></p>
   </section>
 </main>
@@ -193,7 +194,8 @@
   document.querySelectorAll('[data-bot]').forEach((a) => { if (a.dataset.bot === BOT) a.setAttribute('aria-current', 'page'); });
   $('tWhoLabel').textContent = B.who; $('tFirstName').value = B.whoValue;
   $('tMemory').placeholder = `Ex. : Client (12/11) : Il va revenir Julien ?\n${B.name} (12/11) : Oui je le vois revenir vers vous d'ici 3 semaines`;
-  const state ={ active: null, defaults: null, versions: [], history: [], busy: false };
+  const state ={ active: null, defaults: null, versions: [], history: [], busy: false, ready: false,
+    revision: 0, testTimer: null, testRequest: null, testDueAt: 0 };
   const fmt = (iso) => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '';
 
   async function api(path, opts = {}) {
@@ -261,6 +263,7 @@
     const d = await api(B.api);
     state.active = d.active; state.defaults = d.defaults; state.versions = d.versions || [];
     if (fillEditor) fill(d.active);
+    state.ready = true;
     renderStatus(); renderVersions(); refreshCounts();
   }
 
@@ -298,34 +301,79 @@
     }
     box.scrollTop = box.scrollHeight;
   }
-  function setBusy(b) { state.busy = b; ['startBtn', 'retryBtn', 'sendBtn'].forEach((id) => ($(id).disabled = b)); say($('testMsg'), b ? `${B.name} écrit…` : ''); }
+  function setBusy(b, message) {
+    state.busy = b;
+    ['startBtn', 'retryBtn'].forEach((id) => ($(id).disabled = b));
+    say($('testMsg'), message ?? (b ? `${B.name} écrit…` : ''));
+  }
+
+  // Regrouper les rafales ; une seule génération à la fois pour cette conversation.
+  function queueReply() {
+    clearTimeout(state.testTimer);
+    state.testTimer = null;
+    setBusy(true, state.testRequest ? `Message ajouté. ${B.name} répondra à l’ensemble.` : 'En attente de la suite de tes messages…');
+    if (state.testRequest) return;
+    state.testTimer = setTimeout(() => {
+      state.testTimer = null;
+      void ask();
+    }, Math.max(0, state.testDueAt - Date.now()));
+  }
+
+  function resetTest() {
+    state.revision++;
+    clearTimeout(state.testTimer); state.testTimer = null;
+    const request = state.testRequest; state.testRequest = null;
+    request?.controller.abort();
+    state.history = []; $('tInput').value = '';
+    renderChat(); setBusy(false);
+  }
 
   async function ask() {
+    if (!state.ready || state.testRequest) return;
+    const request = { revision: state.revision, controller: new AbortController() };
+    state.testRequest = request;
     setBusy(true);
+    let error = null;
     try {
-      const d = await api(B.api + '/test', { method: 'POST', body: JSON.stringify({
+      const d = await api(B.api + '/test', { method: 'POST', signal: request.controller.signal, body: JSON.stringify({
         persona: $('persona').value, examples: $('examples').value, firstName: $('tFirstName').value,
         history: state.history.map(({ sender, body }) => ({ sender, body })),
         profile: { visits: Number($('tVisits').value), hoursSinceLast: $('tHours').value === '' ? null : Number($('tHours').value), tutoie: $('tTutoie').checked, memory: $('tMemory').value },
       }) });
+      // Une réponse préparée avant un nouveau message ne rejoint jamais l'historique.
+      if (state.testRequest !== request || request.revision !== state.revision) return;
       d.parts.forEach((p, i) => state.history.push({ sender: 'laura', body: p, meta: i === d.parts.length - 1 ? `${(d.ms / 1000).toFixed(1)} s${d.provider !== 'openai' ? ' · ' + d.provider : ''}` : '' }));
-      renderChat(); setBusy(false);
-    } catch (e) { setBusy(false); say($('testMsg'), e.message, 'err'); }
+      renderChat();
+    } catch (e) {
+      error = e;
+    } finally {
+      if (state.testRequest === request) {
+        state.testRequest = null;
+        if (request.revision !== state.revision) queueReply();
+        else {
+          setBusy(false);
+          if (error) say($('testMsg'), error.message, 'err');
+        }
+      }
+    }
   }
-  $('startBtn').onclick = () => { if (state.busy) return; state.history = []; renderChat(); ask(); };
-  $('clearBtn').onclick = () => { state.history = []; renderChat(); say($('testMsg'), ''); };
+  $('startBtn').onclick = () => { if (!state.ready || state.busy) return; resetTest(); void ask(); };
+  $('clearBtn').onclick = resetTest;
   $('retryBtn').onclick = () => {
-    if (state.busy) return;
+    if (!state.ready || state.busy) return;
     while (state.history.length && state.history[state.history.length - 1].sender === 'laura') state.history.pop();
-    renderChat(); ask();
+    state.revision++; renderChat(); void ask();
   };
   function send() {
     const text = $('tInput').value.trim();
-    if (!text || state.busy) return;
-    state.history.push({ sender: 'client', body: text }); $('tInput').value = ''; renderChat(); ask();
+    if (!text || !state.ready) return;
+    state.history.push({ sender: 'client', body: text }); state.revision++;
+    $('tInput').value = ''; renderChat(); $('tInput').focus();
+    state.testDueAt = Date.now() + 1500;
+    queueReply();
   }
   $('sendBtn').onclick = send;
-  $('tInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  $('tInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
 
   // ── Mémoire de Laura (Memory Manager) : simuler, voir, comparer ; « Tester avec cette mémoire » remplit le test ci-contre.
   if (BOT === 'laura') {
