@@ -11,8 +11,8 @@ const fail = (res: Response, status: number, e: any, prefix = '') => res.status(
 
 /**
  * Onglet Laura (bot Voyance Tchat) : mêmes routes, relayées vers la page de contrôle de son serveur. Ses versions restent là-bas
- * et le test tourne avec son vrai code (pseudo, visites, historique de la plateforme, Grok). Seules les routes persona et Mémoire
- * passent (jamais pause / reprise, ni effacement). L'adresse, secrète, est dans LAURA_CONTROL_URL (https://…/<lien secret>) et jamais dans le code ni les erreurs.
+ * et le test tourne avec son vrai code (pseudo, visites, historique de la plateforme, Grok). Seules les routes persona, Mémoire et Analytics
+ * (lecture) passent (jamais pause / reprise, ni effacement). L'adresse, secrète, est dans LAURA_CONTROL_URL (https://…/<lien secret>) et jamais dans le code ni les erreurs.
  */
 async function relayLaura(req: Request, res: Response): Promise<void> {
   // Tolère un copier-coller imparfait : guillemets, « LAURA_CONTROL_URL= » recopié avec la valeur, espaces, barre finale.
@@ -25,19 +25,41 @@ async function relayLaura(req: Request, res: Response): Promise<void> {
     return;
   }
   const path = req.path === '/' ? '' : req.path;
-  const allowed = req.method === 'GET' ? /^(\/versions\/[\w-]{1,60})?$/.test(path)
+  const analytics = path === '/analytics';
+  const allowed = req.method === 'GET' ? /^(\/versions\/[\w-]{1,60}|\/analytics)?$/.test(path)
     // Mémoire : lecture, simulation et mémorisation seulement (oublier / purger restent des commandes sur le serveur de Laura).
     : req.method === 'POST' ? /^(\/activate\/[\w-]{1,60}|\/reset|\/test|\/memoire\/(simuler|voir|profil|memoriser))?$/.test(path) : false;
   if (!allowed) { res.status(404).json({ error: 'Introuvable.' }); return; }
+  const period = req.query.period ?? 'month';
+  if (analytics && (typeof period !== 'string' || !['day', 'week', 'month'].includes(period) || Object.keys(req.query).some((key) => key !== 'period'))) {
+    res.status(400).json({ error: 'Période invalide.' }); return;
+  }
   try {
     const post = req.method === 'POST';
-    const r = await fetch(`${base}/api/persona${path}`, {
+    const r = await fetch(analytics ? `${base}/api/analytics?period=${encodeURIComponent(String(period))}` : `${base}/api/persona${path}`, {
       method: req.method,
       headers: post ? { 'Content-Type': 'application/json' } : undefined,
       body: post ? JSON.stringify(req.body ?? {}) : undefined,
       // Test : une réponse de l'IA ; simuler / mémoriser : extraction de toutes ses consultations par le modèle.
       signal: AbortSignal.timeout(path === '/test' ? 90_000 : /^\/memoire\/(simuler|memoriser)$/.test(path) ? 120_000 : 20_000),
+      ...(analytics ? { redirect: 'error' as const } : {}),
     });
+    if (analytics) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!r.ok) {
+        res.status(503).json({ error: r.status === 404
+          ? "Le suivi des coûts n’est pas encore disponible sur le serveur de Laura. La collecte doit y être activée avant de voir les chiffres ici."
+          : 'Les Analytics de Laura sont temporairement indisponibles. Réessaie dans quelques instants.',
+          code: r.status === 404 ? 'ANALYTICS_NOT_INSTALLED' : 'ANALYTICS_UNAVAILABLE' });
+        return;
+      }
+      const data: any = await r.json().catch(() => null);
+      if (!data || typeof data.summary?.calls !== 'number' || !data.summary.avg_tokens || !data.summary.token_coverage || !data.summary.latency_ms || !data.periods?.day || !data.periods?.week || !data.periods?.month || !Array.isArray(data.daily) || !data.by_kind || !data.pipeline) {
+        res.status(502).json({ error: 'Le serveur de Laura ne renvoie pas encore des Analytics compatibles.', code: 'ANALYTICS_INCOMPATIBLE' });
+        return;
+      }
+      res.json(data); return;
+    }
     const text = await r.text();
     let data: unknown;
     try { data = JSON.parse(text); }

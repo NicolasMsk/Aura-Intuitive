@@ -34,6 +34,8 @@ Site de voyance & guidance spirituelle avec paiement sécurisé et gestion des c
 
 ## 🔄 Parcours utilisateur
 
+L’admin propose aussi **Analytics Laura · Coûts IA** (`/laura-analytics`) : coûts, tokens, cache et latences du bot Voyance Tchat. Les données passent par l’API admin authentifiée d’Aura, avec la connexion `LAURA_CONTROL_URL` existante ; le lien secret reste côté serveur. Si la télémétrie n’est pas encore installée sur le serveur de Laura, la page indique son indisponibilité sans afficher de faux chiffres. Déployer l’interface Aura ne met pas à jour le bot Laura : la collecte doit être installée séparément sur son serveur pour alimenter cette page.
+
 1. Le client visite le site et choisit un service
 2. Il paye via Stripe (Payment Link)
 3. Stripe redirige vers `/form?session_id=...`
