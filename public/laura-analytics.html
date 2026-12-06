@@ -8,6 +8,17 @@
 </style></head><body><main>
 <nav aria-label="Admin Aura"><a href="/admin">← Admin Aura</a><a href="/laura-analytics" aria-current="page">Analytics Laura</a><a href="/persona?bot=laura">Tester Laura</a></nav>
 <div class="top"><div><h1>Analytics de Laura</h1><p class="muted">Admin Aura · Coûts, tokens et délais du bot Laura (Voyance Tchat)</p></div><div><label for="period">Période </label><select id="period"><option value="day">Aujourd’hui</option><option value="week">Cette semaine</option><option value="month" selected>Ce mois-ci</option></select> <button id="refresh">Actualiser</button></div></div>
+<section id="xai" aria-labelledby="xaiTitle">
+<div class="top"><div><h2 id="xaiTitle">Coûts Grok facturés par xAI</h2><p class="muted">Facture réelle de l’équipe xAI, par modèle et type d’usage. Laura = appels du serveur Voyance Tchat ; Aura = site (chat, consultations écrites) et autres appels.</p></div><div><label for="xaiDays">Période </label><select id="xaiDays"><option value="1">Aujourd’hui</option><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select> <button id="xaiRefresh">Actualiser</button></div></div>
+<p id="xaiStatus" role="status" aria-live="polite">Chargement…</p>
+<div id="xaiSetup" class="card notice" hidden><h2>Une clé de gestion xAI est nécessaire</h2><p>La clé Grok du site permet de faire répondre l’IA, pas de lire la facture. Pour afficher les coûts par modèle :</p><ol><li>Sur console.x.ai, ouvre <b>Settings → Management keys</b> et crée une clé avec la lecture de la facturation (billing / usage).</li><li>Dans Railway (projet Aura, variables), ajoute <b>XAI_MANAGEMENT_KEY</b> avec cette clé.</li><li>Railway redéploie tout seul : recharge cette page.</li></ol></div>
+<div id="xaiData" hidden>
+<section id="xaiCards" class="grid" aria-label="Totaux facturés"></section>
+<h3>Par modèle et type d’usage</h3><div class="scroll"><table><thead><tr><th>Modèle · usage</th><th>Laura USD</th><th>Aura USD</th><th>Total USD</th><th>Unités (tokens…)</th><th>Requêtes</th></tr></thead><tbody id="xaiModels"></tbody></table></div>
+<h3>Par jour</h3><div class="scroll"><table><thead><tr><th>Date</th><th>Laura USD</th><th>Aura USD</th><th>Total USD</th><th>Requêtes</th></tr></thead><tbody id="xaiDaily"></tbody></table></div>
+</div>
+</section>
+<h2>Mesures détaillées des consultations de Laura</h2><p class="muted">Mesurées par le bot lui-même depuis le 6 décembre 2026 à 18 h 46 : elles apparaissent après sa première consultation.</p>
 <p id="status" role="status" aria-live="polite">Chargement…</p>
 <section id="unavailable" class="card notice" hidden><h2>Suivi des coûts indisponible</h2><p id="unavailableMessage"></p><p class="muted">Les chiffres apparaîtront ici lorsque le serveur de Laura fournira des mesures. Les consultations passées sans suivi ne peuvent pas être reconstituées.</p><a href="/admin">Retour à l’admin Aura</a></section>
 <div id="analyticsData" hidden>
@@ -52,4 +63,25 @@ async function load(){
  }catch(e){if(revision!==loadRevision)return;$('analyticsData').hidden=true;$('unavailable').hidden=false;$('unavailableMessage').textContent=e.message;$('status').textContent='Aucun chiffre affiché : les mesures ne sont pas disponibles.'}finally{if(revision===loadRevision)$('refresh').disabled=false}
 }
 $('refresh').onclick=load;$('period').onchange=load;load();
+</script>
+<script>
+(()=>{const $=id=>document.getElementById(id), usd=v=>Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:4})+' $', n=v=>Number(v).toLocaleString('fr-FR',{maximumFractionDigits:0});
+function td(t){const e=document.createElement('td');e.textContent=t;return e}
+function fill(id,rows){$(id).replaceChildren(...rows.map(r=>{const tr=document.createElement('tr');r.forEach(x=>tr.append(td(x)));return tr}))}
+function group(rows,key){const m=new Map();for(const r of rows){const k=key(r);const g=m.get(k)||{Laura:0,Aura:0,Toutes:0,usd:0,units:0,requests:0};g[r.app]+=r.usd;g.usd+=r.usd;g.units+=r.units;g.requests+=r.requests;m.set(k,g)}return m}
+async function load(){
+ $('xaiRefresh').disabled=true;$('xaiStatus').textContent='Chargement…';
+ try{const r=await fetch('/api/admin/xai-usage?days='+$('xaiDays').value,{credentials:'same-origin',cache:'no-store'});const d=await r.json().catch(()=>({}));
+  if(d.code==='XAI_MANAGEMENT_KEY_MISSING'){$('xaiSetup').hidden=false;$('xaiData').hidden=true;$('xaiStatus').textContent='';return}
+  if(!r.ok)throw Error(d.error||('Facturation xAI indisponible ('+r.status+')'));
+  $('xaiSetup').hidden=true;$('xaiData').hidden=false;
+  const tot=group(d.rows,()=>'t').get('t')||{Laura:0,Aura:0,usd:0,requests:0};
+  const cards=[['Total facturé',usd(tot.usd)]].concat(d.byIp?[['Laura (Voyance Tchat)',usd(tot.Laura)],['Aura (site)',usd(tot.Aura)]]:[]).concat([['Requêtes',n(tot.requests)]]);
+  $('xaiCards').replaceChildren(...cards.map(([l,v])=>{const c=document.createElement('div');c.className='card';c.textContent=l;const s=document.createElement('span');s.className='value';s.textContent=v;c.append(s);return c}));
+  const lr=g=>d.byIp?[usd(g.Laura),usd(g.Aura)]:['—','—'];
+  fill('xaiModels',[...group(d.rows,r=>r.description)].sort((a,b)=>b[1].usd-a[1].usd).map(([k,g])=>[k,...lr(g),usd(g.usd),n(g.units),n(g.requests)]));
+  fill('xaiDaily',[...group(d.rows,r=>r.date)].sort((a,b)=>b[0].localeCompare(a[0])).map(([k,g])=>[new Date(k+'T12:00:00').toLocaleDateString('fr-FR'),...lr(g),usd(g.usd),n(g.requests)]));
+  $('xaiStatus').textContent='Facture xAI lue à '+new Date(d.fetchedAt).toLocaleTimeString('fr-FR')+(d.byIp?'':' · séparation Aura / Laura indisponible')+(d.limitReached?' · résultat incomplet (limite xAI atteinte)':'')+(d.rows.length?'':' · aucune dépense sur la période');
+ }catch(e){$('xaiStatus').textContent=e.message}finally{$('xaiRefresh').disabled=false}}
+$('xaiRefresh').onclick=load;$('xaiDays').onchange=load;load();})();
 </script></main></body></html>

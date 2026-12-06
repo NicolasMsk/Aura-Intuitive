@@ -9,6 +9,7 @@ import { installAccount, answerNoticeEmail } from './account';
 import { startAiWorker } from './ai';
 import { initPersonaStore } from './persona-store';
 import { personaRouter } from './persona-admin';
+import { xaiUsageRouter } from './xai-usage';
 import { EmailAssistant } from './email-ai';
 import { emailAiRouter } from './email-ai-admin';
 import express, { Request, Response, NextFunction } from 'express';
@@ -564,6 +565,7 @@ function requireAdmin(req: Request, res: Response, next: NextFunction): void {
 }
 
 app.use('/api/admin/persona', personaRouter(requireAdmin)); // page /persona : modifier, versions, tester
+app.use('/api/admin/xai-usage', xaiUsageRouter(requireAdmin)); // page /laura-analytics : coûts Grok facturés par xAI, par modèle
 app.use('/api/admin/email-ai', emailAiRouter(emailAssistant, requireAdmin));
 app.get('/email-persona', (_req, res) => { res.sendFile(path.join(__dirname, '..', 'public', 'email-persona.html')); });
 // Page personnelle (lien signé reçu par e-mail) : consultations offertes ou réglées, à utiliser quand elle veut.
