@@ -61,6 +61,15 @@
   .empty { color:var(--muted); font-size:.88rem; margin:auto; text-align:center; max-width:30ch; }
   .composer { display:flex; gap:.5rem; margin-top:.6rem; }
   .composer textarea { min-height:2.8rem; height:2.8rem; resize:vertical; }
+  /* Mémoire (Laura) */
+  .mem-out h3 { font:600 .9rem Inter, sans-serif; color:var(--gold); margin:1.1rem 0 .4rem; }
+  .mem-out .sub { color:var(--muted); font-size:.78rem; margin-top:.15rem; }
+  table.mem th { text-align:left; color:var(--muted); font-weight:500; font-size:.76rem; padding:.3rem; border-bottom:1px solid var(--line); }
+  table.mem td { vertical-align:top; }
+  ul.eps { margin:.2rem 0; padding-left:1.1rem; font-size:.86rem; } ul.eps li { margin-bottom:.5rem; }
+  .cmp { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; }
+  @media (max-width: 1300px) { .cmp { grid-template-columns:1fr; } }
+  pre.mem-pre { white-space:pre-wrap; word-wrap:break-word; background:var(--panel-2); border:1px solid var(--line); border-radius:10px; padding:.6rem .7rem; max-height:46vh; overflow:auto; margin:0 0 .5rem; font:12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .hidden { display:none !important; }
 </style>
 </head>
@@ -83,6 +92,7 @@
       <button role="tab" aria-selected="true" data-tab="persona">Persona</button>
       <button role="tab" aria-selected="false" data-tab="examples">Conversations d'exemple</button>
       <button role="tab" aria-selected="false" data-tab="versions">Versions</button>
+      <button role="tab" aria-selected="false" data-tab="memoire" id="memTab" class="hidden">Mémoire</button>
       <span class="dirty hidden" id="dirty">● modifications non enregistrées</span>
     </div>
 
@@ -103,8 +113,20 @@
       <table class="versions"><tbody id="versions"></tbody></table>
       <div class="row"><button class="btn ghost" id="resetBtn" type="button">Revenir à la version du code</button></div>
     </div>
+    <div data-panel="memoire" class="hidden">
+      <p class="help">Ce que la nouvelle mémoire de Laura retient sur une cliente. En mode ombre, Laura ne s'en sert pas encore : elle lit toujours sa mémoire brute. Seul « Mémoriser maintenant » enregistre quelque chose.</p>
+      <input type="text" id="mPseudo" placeholder="Pseudo de la cliente sur Voyance Tchat" aria-label="Pseudo de la cliente" autocomplete="off" spellcheck="false">
+      <div class="row">
+        <button class="btn" id="mSim" type="button">Simuler (sans rien écrire)</button>
+        <button class="btn ghost" id="mVoir" type="button">Ce qui est gardé</button>
+        <button class="btn ghost" id="mCmp" type="button">Comparer et tester</button>
+        <button class="btn ghost" id="mMem" type="button">Mémoriser maintenant</button>
+      </div>
+      <p class="msg" id="mMsg" role="status"></p>
+      <div id="mOut" class="mem-out"></div>
+    </div>
 
-    <div class="row">
+    <div class="row" id="saveRow">
       <input type="text" id="note" maxlength="120" placeholder="Ce que tu as changé (facultatif)" aria-label="Note de version">
       <button class="btn" id="saveBtn" type="button">Enregistrer et activer</button>
       <button class="btn ghost" id="draftBtn" type="button">Enregistrer sans activer</button>
@@ -138,7 +160,7 @@
       </label>
       <div><label class="check"><input type="checkbox" id="tTutoie"> Elle tutoie <span data-name>Aura</span></label></div>
     </div>
-    <details>
+    <details id="tMemoryBox">
       <summary>Historique de vos échanges passés (facultatif)</summary>
       <textarea id="tMemory" rows="5" placeholder="Ex. : Client (12/11) : Il va revenir Julien ?&#10;Aura (12/11) : Oui je le vois revenir vers vous d'ici 3 semaines"></textarea>
     </details>
@@ -186,6 +208,7 @@
   document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
     document.querySelectorAll('[data-tab]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
     document.querySelectorAll('[data-panel]').forEach((p) => p.classList.toggle('hidden', p.dataset.panel !== b.dataset.tab));
+    ['saveRow', 'saveMsg'].forEach((id) => $(id).classList.toggle('hidden', b.dataset.tab === 'memoire'));
   }));
 
   // ── Éditeur
@@ -302,6 +325,114 @@
   }
   $('sendBtn').onclick = send;
   $('tInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+
+  // ── Mémoire de Laura (Memory Manager) : simuler, voir, comparer ; « Tester avec cette mémoire » remplit le test ci-contre.
+  if (BOT === 'laura') {
+    $('memTab').classList.toggle('hidden', false);
+    const M = { busy: false, pseudo: '', profil: null };
+    const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const day = (iso) => /^\d{4}-\d{2}-\d{2}/.test(iso || '') ? iso.slice(0, 10).split('-').reverse().join('/') : (iso || 'date inconnue');
+    const KEYS = { 'cliente:prenom': 'Prénom', 'cliente:date_naissance': 'Date de naissance', 'cliente:signe': 'Signe',
+      'situation:couple': 'Couple', 'situation:travail': 'Travail', 'situation:logement': 'Logement', 'situation:famille': 'Famille',
+      'situation:projet': 'Projet', 'preference:adresse': 'Tu ou vous', 'preference:rythme': 'Rythme',
+      'preference:sujets_a_eviter': 'Sujets à éviter', 'preference:style': 'Style' };
+    const PERS = { lien: 'lien', date_naissance: 'naissance', signe: 'signe', prenom: 'prénom' };
+    const keyLabel = (k) => {
+      const [a, b = '', c = ''] = String(k).split(':');
+      if (KEYS[k]) return KEYS[k];
+      if (a === 'prediction') return 'Prédiction de Laura : ' + b.replace(/_/g, ' ');
+      if (a === 'ressenti') return 'Ressenti de Laura : ' + b.replace(/_/g, ' ');
+      if (a === 'personne') return `${b.charAt(0).toUpperCase() + b.slice(1)} (${PERS[c] || c})`;
+      if (a === 'sensible') return 'Sujet délicat';
+      return k;
+    };
+    const ORIGIN = { cliente: 'dit par la cliente', laura: 'Laura', assistant_ia: 'Laura (agent)', code: 'programme' };
+    const STATUS = { valide: 'valide', a_verifier: 'à vérifier', contredit: 'contredit', remplace: 'ancien', obsolete: 'dépassé', supprime: 'retiré' };
+    const source = (s) => `${esc(ORIGIN[s.origine] || s.origine)}${s.source_date ? ', ' + esc(day(s.source_date)) : ''}`
+      + (s.citation ? `<div class="sub">« ${esc(s.citation)} »</div>` : '');
+    const table = (rows, status) => !rows.length ? '<p class="help">Aucun.</p>'
+      : `<table class="versions mem"><thead><tr><th>Quoi</th><th>Valeur</th>${status ? '<th>Statut</th>' : ''}<th>Source</th></tr></thead><tbody>`
+        + rows.map((s) => `<tr><td>${esc(keyLabel(s.cle))}</td><td>${esc(s.valeur)}${s.echeance ? `<div class="sub">échéance ${esc(day(s.echeance))}</div>` : ''}</td>`
+          + `${status ? `<td>${esc(STATUS[s.statut] || s.statut)}</td>` : ''}<td>${source(s)}</td></tr>`).join('') + '</tbody></table>';
+    const episodes = (eps) => !eps.length ? '<p class="help">Aucune.</p>' : '<ul class="eps">' + eps.map((e) =>
+      `<li><b>${esc(day(e.date))}</b>${e.sujets.length ? ' : ' + esc(e.sujets.join(', ')) : ''}${e.resume ? `<div class="sub">${esc(e.resume)}</div>` : ''}`
+      + e.predictions.map((p) => `<div class="sub">Prédiction : ${esc(p.texte)}${p.echeance ? ` (échéance ${esc(day(p.echeance))})` : ''}</div>`).join('') + '</li>').join('') + '</ul>';
+    const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+
+    function renderReport(d) {
+      if (!d.sources) return `<p class="help">Aucune consultation ${d.ecrit ? 'nouvelle ' : ''}à lire pour ce pseudo : inconnu de Laura, ou déjà tout mémorisé.</p>`;
+      return `<p class="help">${plural(d.sources, 'consultation')} ${d.sources > 1 ? 'lues' : 'lue'} · ${plural(d.acceptes.length, 'souvenir')} ${d.acceptes.length > 1 ? 'retenus' : 'retenu'}`
+        + ` · ${plural(d.rejetes.length, 'proposition')} ${d.rejetes.length > 1 ? 'refusées' : 'refusée'}. ${d.ecrit ? 'Enregistré dans sa mémoire.' : "Rien n'a été enregistré."}</p>`
+        + (d.collision_possible ? '<p class="msg err">Ancien historique peut-être d’une autre cliente (pseudo proche) : ses souvenirs restent « à vérifier ».</p>' : '')
+        + `<h3>Retenus</h3>${table(d.acceptes, false)}`
+        + `<h3>Refusés par le contrôle</h3>` + (!d.rejetes.length ? '<p class="help">Aucun.</p>'
+          : '<table class="versions mem"><thead><tr><th>Quoi</th><th>Valeur</th><th>Raison</th></tr></thead><tbody>'
+            + d.rejetes.map((r) => `<tr><td>${esc(keyLabel(r.cle))}</td><td>${esc(r.valeur)}</td><td>${esc(r.raison)}</td></tr>`).join('') + '</tbody></table>')
+        + `<h3>Consultations</h3>${episodes(d.episodes)}`;
+    }
+    function renderVoir(d) {
+      if (d.inconnue) return '<p class="help">Rien dans sa nouvelle mémoire pour l’instant. « Simuler » montre ce qui serait retenu ; « Mémoriser maintenant » l’enregistre. Après sa prochaine consultation, la tâche de fond le fera seule.</p>';
+      const active = d.souvenirs.filter((s) => ['valide', 'a_verifier', 'contredit'].includes(s.statut));
+      const old = d.souvenirs.filter((s) => !['valide', 'a_verifier', 'contredit'].includes(s.statut));
+      return `<p class="help">Pseudos : ${esc(d.pseudos.map((p) => p.pseudo + (p.type === 'archive' ? ' (code d’archive)' : '')).join(', '))}</p>`
+        + `<h3>Ce que Laura sait (${active.length})</h3>${table(active, true)}`
+        + (old.length ? `<details><summary>Historique : valeurs remplacées ou retirées (${old.length})</summary>${table(old, true)}</details>` : '')
+        + (d.travail.length ? `<h3>Consultation en cours</h3><ul class="eps">${d.travail.map((t) => `<li>${esc(t.cle)} : ${esc(t.valeur)}</li>`).join('')}</ul>` : '')
+        + `<h3>Consultations (${d.episodes.length})</h3>${episodes(d.episodes)}`;
+    }
+    function renderProfil(d) {
+      const col = (title, text, kind, empty) => `<div><h3>${title}${text != null ? ` · ${text.length.toLocaleString('fr-FR')} caractères` : ''}</h3>`
+        + (text != null ? `<pre class="mem-pre">${esc(text || '(vide : aucune consultation passée)')}</pre><button class="btn ghost" type="button" data-use="${kind}">Tester avec cette mémoire</button>`
+          : `<p class="help">${empty}</p>`) + '</div>';
+      return '<div class="cmp">' + col('Mémoire actuelle (brute)', d.brut, 'brut', '')
+        + col('Nouvelle fiche (mode structure)', d.fiche, 'fiche', 'Pas encore de fiche pour elle : « Mémoriser maintenant » d’abord.') + '</div>'
+        + '<p class="help">Lu sans l’historique en direct de la plateforme (il n’est lu que pendant une vraie consultation) : en réel, ses dernières conversations sur Voyance Tchat peuvent s’y ajouter.</p>';
+    }
+    const ago = (h) => h < 1 ? 'moins d’1 h' : h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} jours`;
+    function setSelect(sel, value, label) {
+      Array.from(sel.options || []).filter((o) => o.dataset.mem).forEach((o) => o.remove());
+      if (!Array.from(sel.options || []).some((o) => o.value === value)) {
+        const o = document.createElement('option'); o.value = value; o.textContent = label; o.dataset.mem = '1'; sel.appendChild(o);
+      }
+      sel.value = value;
+    }
+    function useMemory(kind) {
+      const p = M.profil, text = p && (kind === 'fiche' ? p.fiche : p.brut);
+      if (text == null) return;
+      $('tFirstName').value = M.pseudo;
+      setSelect($('tVisits'), String(p.visits), `${plural(p.visits, 'visite')} (comme ${M.pseudo})`);
+      setSelect($('tHours'), p.hoursSinceLast == null ? '' : String(p.hoursSinceLast), `Il y a ${ago(p.hoursSinceLast)} (comme ${M.pseudo})`);
+      $('tTutoie').checked = !!p.tutoie;
+      $('tMemory').value = text;
+      $('tMemoryBox').open = true;
+      $('clearBtn').onclick();  // nouveau profil : conversation de test remise à zéro
+      say($('testMsg'), `Mémoire ${kind === 'fiche' ? 'en fiche' : 'brute'} de ${M.pseudo} chargée (${text.length.toLocaleString('fr-FR')} caractères). « Commencer » pour l’accueil, ou écris son premier message.`, 'ok');
+      $('testTitle').scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+    $('mOut').addEventListener('click', (e) => { const b = e.target?.closest?.('[data-use]'); if (b) useMemory(b.dataset.use); });
+
+    const BTNS = ['mSim', 'mVoir', 'mCmp', 'mMem'];
+    async function act(action, wait) {
+      const pseudo = $('mPseudo').value.trim();
+      if (!pseudo) { say($('mMsg'), 'Indique le pseudo de la cliente, tel qu’il apparaît sur Voyance Tchat.', 'err'); return; }
+      if (M.busy) return;
+      if (action === 'memoriser' && !confirm(`Mémoriser maintenant les consultations de ${pseudo} ?\n\nC’est ce que fait la tâche de fond après chaque consultation. En mode ombre, Laura n’en voit rien.`)) return;
+      M.busy = true; BTNS.forEach((id) => ($(id).disabled = true));
+      say($('mMsg'), wait);
+      try {
+        const d = await api(`${B.api}/memoire/${action}`, { method: 'POST', body: JSON.stringify({ pseudo }) });
+        M.pseudo = pseudo; M.profil = action === 'profil' ? d : M.profil;
+        $('mOut').innerHTML = action === 'profil' ? renderProfil(d) : action === 'voir' ? renderVoir(d) : renderReport(d);
+        say($('mMsg'), '');
+      } catch (e) { say($('mMsg'), e.message, 'err'); }
+      finally { M.busy = false; BTNS.forEach((id) => ($(id).disabled = false)); }
+    }
+    $('mSim').onclick = () => act('simuler', 'Le modèle relit ses consultations… (jusqu’à une minute)');
+    $('mVoir').onclick = () => act('voir', 'Chargement…');
+    $('mCmp').onclick = () => act('profil', 'Chargement…');
+    $('mMem').onclick = () => act('memoriser', 'Mémorisation de ses consultations… (jusqu’à une minute)');
+    $('mPseudo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('mVoir').onclick(); } });
+  }
 
   // Échec du chargement (ex. Laura pas branchée) : le dire en grand, pas seulement dans l'en-tête.
   load(true).catch((e) => {

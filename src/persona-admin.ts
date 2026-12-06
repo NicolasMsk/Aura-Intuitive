@@ -11,8 +11,8 @@ const fail = (res: Response, status: number, e: any, prefix = '') => res.status(
 
 /**
  * Onglet Laura (bot Voyance Tchat) : mêmes routes, relayées vers la page de contrôle de son serveur. Ses versions restent là-bas
- * et le test tourne avec son vrai code (pseudo, visites, historique de la plateforme, Grok). Seules les routes persona passent
- * (jamais pause / reprise). L'adresse, secrète, est dans LAURA_CONTROL_URL (https://…/<lien secret>) et jamais dans le code ni les erreurs.
+ * et le test tourne avec son vrai code (pseudo, visites, historique de la plateforme, Grok). Seules les routes persona et Mémoire
+ * passent (jamais pause / reprise, ni effacement). L'adresse, secrète, est dans LAURA_CONTROL_URL (https://…/<lien secret>) et jamais dans le code ni les erreurs.
  */
 async function relayLaura(req: Request, res: Response): Promise<void> {
   // Tolère un copier-coller imparfait : guillemets, « LAURA_CONTROL_URL= » recopié avec la valeur, espaces, barre finale.
@@ -26,7 +26,8 @@ async function relayLaura(req: Request, res: Response): Promise<void> {
   }
   const path = req.path === '/' ? '' : req.path;
   const allowed = req.method === 'GET' ? /^(\/versions\/[\w-]{1,60})?$/.test(path)
-    : req.method === 'POST' ? /^(\/activate\/[\w-]{1,60}|\/reset|\/test)?$/.test(path) : false;
+    // Mémoire : lecture, simulation et mémorisation seulement (oublier / purger restent des commandes sur le serveur de Laura).
+    : req.method === 'POST' ? /^(\/activate\/[\w-]{1,60}|\/reset|\/test|\/memoire\/(simuler|voir|profil|memoriser))?$/.test(path) : false;
   if (!allowed) { res.status(404).json({ error: 'Introuvable.' }); return; }
   try {
     const post = req.method === 'POST';
@@ -34,7 +35,8 @@ async function relayLaura(req: Request, res: Response): Promise<void> {
       method: req.method,
       headers: post ? { 'Content-Type': 'application/json' } : undefined,
       body: post ? JSON.stringify(req.body ?? {}) : undefined,
-      signal: AbortSignal.timeout(path === '/test' ? 90_000 : 20_000),
+      // Test : une réponse de l'IA ; simuler / mémoriser : extraction de toutes ses consultations par le modèle.
+      signal: AbortSignal.timeout(path === '/test' ? 90_000 : /^\/memoire\/(simuler|memoriser)$/.test(path) ? 120_000 : 20_000),
     });
     const text = await r.text();
     let data: unknown;

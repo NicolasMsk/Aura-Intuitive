@@ -34,9 +34,16 @@ async function run() {
     }
 
     process.env.LAURA_CONTROL_URL = 'https://exemple.invalid/' + 'x'.repeat(24);
-    for (const [method, path] of [['POST', '/pause'], ['POST', '/resume'], ['GET', '/state'], ['GET', '/versions/../../state'], ['DELETE', '']]) {
+    for (const [method, path] of [['POST', '/pause'], ['POST', '/resume'], ['GET', '/state'], ['GET', '/versions/../../state'], ['DELETE', ''],
+      // Mémoire : jamais d'effacement ni de purge depuis l'admin (commandes serveur seulement), et seulement en POST
+      ['POST', '/memoire/oublier'], ['POST', '/memoire/purger'], ['POST', '/memoire/corriger'], ['POST', '/memoire'], ['GET', '/memoire/voir'],
+      ['POST', '/memoire/voir/x']]) {
       r = await fetch(base + path, { method });
       assert.equal(r.status, 404, `${method} ${path}`);
+    }
+    for (const action of ['simuler', 'voir', 'profil', 'memoriser']) { // routes Mémoire relayées (serveur injoignable ici → 502)
+      r = await fetch(`${base}/memoire/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"pseudo":"sandra.b"}' });
+      assert.equal(r.status, 502, action);
     }
     r = await fetch(base); // route permise, serveur injoignable : erreur claire, sans l'adresse secrète
     assert.equal(r.status, 502);
