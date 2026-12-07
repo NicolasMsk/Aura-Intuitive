@@ -136,4 +136,6 @@ git push
 
 ## Chat privé avec Laura
 
+L’espace chat propose un statut public pour Aura et un interrupteur général pour l’assistante : [installation et fonctionnement](docs/chat-ai-switch.md).
+
 Interface client sur `/chat`, espace Laura sur `/chat-admin` après connexion à `/admin`. Activation, migration Supabase et vérifications : [guide du chat](docs/live-chat.md). Le chat reste désactivé par défaut. Tests UX : `node scripts/test-chat-ux.cjs`.

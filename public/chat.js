@@ -7,6 +7,20 @@
   let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
   let pending = null, outgoing = null, pollTimer = null, endedRoom = null, creditOffered = null, openRequested = false, starting = false, topUpOpen = false, lastState = {}, unread = 0, baseTitle = document.title, snapshotAt = 0, serverSeconds = 0, connected = false;
   let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false, currentAiMode = 'off';
+  let grokEnabled = null, grokConfigured = false, grokChanging = false, grokRevision = 0;
+  function grokUi() {
+    if (!admin) return;
+    const known = typeof grokEnabled === 'boolean';
+    $('grokState').textContent = !known ? 'Statut indisponible' : !grokConfigured ? 'Indisponible' : grokEnabled ? 'Allumé' : 'Éteint';
+    $('grokToggle').textContent = grokChanging ? 'Changement en cours…' : !known ? 'Statut indisponible' : grokEnabled ? 'Éteindre Grok · je prends la main' : 'Allumer Grok';
+    $('grokToggle').disabled = busy || !connected || !known || (!grokConfigured && !grokEnabled);
+    $('grokToggle').setAttribute('aria-busy', String(grokChanging));
+    $('grokRoomState').textContent = 'Tout le chat · Grok ' + (!known ? 'indisponible' : !grokConfigured ? 'indisponible' : grokEnabled ? 'allumé' : 'éteint');
+    $('grokRoomToggle').textContent = $('grokToggle').textContent;
+    $('grokRoomToggle').disabled = $('grokToggle').disabled;
+    $('grokToggle').closest?.('.grok-control')?.setAttribute('data-on', String(known && grokConfigured && grokEnabled));
+    $('grokHint').textContent = !known ? 'Impossible de vérifier le statut. Patientez avant de reprendre la main.' : !grokConfigured ? 'L’assistante n’est pas activée sur le serveur. Aura peut répondre elle-même.' : grokEnabled ? 'Grok peut répondre automatiquement. Éteignez-le avant de répondre vous-même.' : 'Grok est arrêté sur tout le chat. Vous pouvez répondre. Le rallumer ne lui rend pas les conversations que vous avez reprises.';
+  }
   // Client silencieux : Aura le relance, puis la conversation se ferme (secondes données par le serveur).
   let idleLeft = null, idleAt = 0, idleRoom = null, typedAt = 0, closeAfterEnd = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
@@ -29,7 +43,7 @@
     const label = button?.textContent;
     if (button) { button.disabled = true; button.textContent = 'Un instant…'; button.setAttribute('aria-busy', 'true'); }
     try { await fn(); } catch (e) { showError(e); }
-    finally { busy = false; if (button) { button.textContent = label; button.removeAttribute('aria-busy'); button.disabled = false; } if (current) updateControls(); }
+    finally { busy = false; if (button) { button.textContent = label; button.removeAttribute('aria-busy'); button.disabled = false; } grokUi(); if (current) updateControls(); }
   }
   function draftKey(id) { return 'aura-chat-draft-' + id; }
   function storeDraft() { if (selected) try { sessionStorage.setItem(draftKey(selected), $('message').value); } catch {} }
@@ -39,7 +53,7 @@
     $('message').style.height = 'auto'; $('message').style.height = Math.min($('message').scrollHeight, 160) + 'px';
     $('sendButton').disabled = busy || !connected || current?.state !== 'active' || observingBot() || !$('message').value.trim();
   }
-  function observingBot() { return admin && currentAiMode === 'auto' && !current?.ai_paused; }
+  function observingBot() { return admin && grokEnabled !== false && currentAiMode === 'auto' && !current?.ai_paused; }
   function showCredit(show) { if (admin) return; $('creditPanel').hidden = !show; $('showCredit').setAttribute('aria-expanded', String(show)); }
   const STATE_LABEL = { active: 'En cours', waiting: 'En attente', paused: 'En pause', ended: 'Terminée' };
   function updateControls() {
@@ -57,7 +71,7 @@
     $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Aura va commencer l’échange.';
     $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente.';
     if (admin) {
-      $('aiToggle').disabled = busy || !connected || !active || currentAiMode === 'off';
+      $('aiToggle').disabled = busy || !connected || !active || currentAiMode === 'off' || grokEnabled !== true;
       if (active && observingBot()) $('composerHint').textContent = 'Le bot répond. Cliquez sur « Prendre la main » pour intervenir.';
       else if (active && current.ai_paused) $('composerHint').textContent = 'Vous répondez au client. Le bot est arrêté pour cette conversation.';
     }
@@ -209,10 +223,11 @@
     const mode = data.ai_mode || currentAiMode;
     currentAiMode = mode;
     $('aiPanel').hidden = mode === 'off';
-    $('aiState').textContent = current.state === 'ended' ? 'Conversation terminée' : current.ai_paused ? 'Vous avez la main' : mode === 'auto' ? 'Bot actif · vous observez' : 'L’IA propose des brouillons';
+    $('aiState').textContent = current.state === 'ended' ? 'Conversation terminée' : grokEnabled === false ? 'Grok éteint · Aura a la main' : current.ai_paused ? 'Vous avez la main' : mode === 'auto' ? 'Bot actif · vous observez' : 'L’IA propose des brouillons';
     $('aiToggle').textContent = current.ai_paused ? (mode === 'auto' ? 'Relancer le bot' : 'Réactiver les brouillons') : 'Prendre la main';
-    $('aiHint').textContent = current.ai_paused ? 'Écrivez au client ci-dessous. Le bot restera arrêté jusqu’à votre décision de le relancer.' : mode === 'auto' ? 'Suivez les réponses en direct. Prendre la main arrête le bot sans interrompre la consultation.' : 'Vous choisissez et envoyez les réponses. Vous pouvez aussi arrêter les brouillons.';
-    const draft = mode === 'draft' && !current.ai_paused ? data.ai_draft : null;
+    $('aiToggle').hidden = grokEnabled === false;
+    $('aiHint').textContent = grokEnabled === false ? 'Vous pouvez répondre ci-dessous. Grok ne répondra pas tant que vous ne l’aurez pas rallumé.' : current.ai_paused ? 'Écrivez au client ci-dessous. Le bot restera arrêté jusqu’à votre décision de le relancer.' : mode === 'auto' ? 'Suivez les réponses en direct. Prendre la main arrête le bot sans interrompre la consultation.' : 'Vous choisissez et envoyez les réponses. Vous pouvez aussi arrêter les brouillons.';
+    const draft = grokEnabled === true && mode === 'draft' && !current.ai_paused ? data.ai_draft : null;
     $('aiDraft').hidden = $('aiUse').hidden = !draft;
     if (draft) $('aiDraft').textContent = draft.body;
   }
@@ -254,9 +269,13 @@
   async function refresh() {
     if (polling || loadingOlder) return;
     polling = true;
+    const grokVersion = grokRevision;
     try {
       const status = await api('/api/chat/status'); connected = status.enabled; aiOn = !!status.ai; aiLive = !!status.ai_live;
       if (admin) { $('lauraStatus').disabled = !status.enabled; if (status.enabled) {
+        const aiStatus = await api('/api/chat/admin/ai-status');
+        if (grokVersion === grokRevision && !grokChanging) { grokEnabled = typeof aiStatus.enabled === 'boolean' ? aiStatus.enabled : null; grokConfigured = aiStatus.configured === true; }
+        grokUi();
         // Le statut est celui enregistré sur le serveur : ouvrir la console ne le change pas.
         if (!synced) { mode = (await api('/api/chat/admin/presence')).status; available = mode !== 'offline'; synced = true;
           for (const r of document.getElementsByName('lauraStatus')) r.checked = r.value === mode; }
@@ -275,6 +294,7 @@
       const [, data] = await Promise.all([rooms(), id ? api(base + '/' + id + typing) : null]);
       if (data && version === selectedVersion && id === selected) render(data);
     } catch (e) {
+      if (admin && grokVersion === grokRevision) { grokEnabled = null; grokUi(); }
       // Compte obligatoire : sans connexion, on invite à se connecter au lieu d’afficher une erreur.
       if (e.login && !admin) { $('loginGate').hidden = false; $('newRoom').hidden = true; $('status').textContent = online ? 'Aura est disponible. Connectez-vous pour lui écrire.' : 'Connectez-vous pour retrouver vos conversations.'; return; }
       connected = false; $('presenceDot').classList.remove('online');
@@ -285,6 +305,18 @@
   }
   $('historyToggle').onclick = () => { const open = $('sidebar').classList.toggle('history-open'); $('historyToggle').setAttribute('aria-expanded', String(open)); };
   if (admin) {
+    $('grokToggle').onclick = () => task(async () => {
+      if (typeof grokEnabled !== 'boolean') return;
+      grokChanging = true; grokRevision++; grokUi();
+      try {
+        const state = await api('/api/chat/admin/ai-status', { enabled: !grokEnabled });
+        grokEnabled = state.enabled; grokConfigured = state.configured;
+      } catch (e) { grokEnabled = null; throw e; }
+      finally { grokChanging = false; grokRevision++; grokUi(); if (current) { aiUi({ ai_mode: currentAiMode }); updateControls(); } }
+      await refresh();
+      if (current) { updateControls(); if (grokEnabled === false) $('message').focus(); }
+    });
+    $('grokRoomToggle').onclick = () => $('grokToggle').onclick();
     $('aiToggle').onclick = () => task(async () => {
       if (!current || current.state !== 'active') return;
       const id = selected, version = ++selectedVersion;

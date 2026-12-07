@@ -5,7 +5,7 @@ import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
 import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping, idleSecondsLeft } from './ai';
-import { cancelAiTurn, setAiPaused } from './ai-control';
+import { aiEnabled, cancelAiTurn, setAiEnabled, setAiPaused } from './ai-control';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
@@ -213,6 +213,18 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   }
   res.json(out);
  }));
+ router.get('/admin/ai-status',wrap(async(_req,res)=>{
+  const cfg=aiConfig();
+  const setting=check(await db.from('chat_presence').select('ai_enabled').eq('id',true).single());
+  if(typeof setting?.ai_enabled!=='boolean')throw new Error('Statut de Grok indisponible');
+  res.json({enabled:setting.ai_enabled,configured:cfg.mode!=='off',mode:cfg.mode});
+ }));
+ router.post('/admin/ai-status',wrap(async(req,res)=>{
+  if(typeof req.body.enabled!=='boolean'){res.status(400).json({error:'Choisissez allumé ou éteint.'});return;}
+  if(req.body.enabled&&aiConfig().mode==='off'){res.status(409).json({error:'L’assistante n’est pas encore activée sur le serveur.'});return;}
+  await setAiEnabled(db,req.body.enabled);
+  res.json({enabled:req.body.enabled,configured:aiConfig().mode!=='off',mode:aiConfig().mode});
+ }));
  router.get('/admin/presence',wrap(async(_req,res)=>{res.json({status:await chosenStatus()});}));
  // Battement de la console ouverte : nécessaire pour démarrer un échange, ne change jamais le statut.
  router.post('/admin/heartbeat',wrap(async(_req,res)=>{
@@ -236,6 +248,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   const action=String(req.params.action),id=String(req.params.room);
   if(action==='messages'){await message(req,res,id,'laura');return;}
   if(action==='ai'){if(typeof req.body.paused!=='boolean'){res.status(400).json({error:'Valeur invalide.'});return;}
+   if(!req.body.paused&&!await aiEnabled(db)){res.status(409).json({error:'Allumez d’abord Grok avec le bouton général.'});return;}
    await setAiPaused(db,id,req.body.paused);res.json(await snapshot(id,'laura'));return;}
   if(action==='gift'){
    // Aura offre des minutes au client (1 à 30 min).

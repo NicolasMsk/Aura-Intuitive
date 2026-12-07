@@ -15,7 +15,7 @@
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
+import { aiEnabled, aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopAiChat, typingRooms, waitAiTurn, type AiTurn } from './ai-control';
 export { typingRooms } from './ai-control';
 import { mockReply, DISTRESS_RE } from './laura-persona';
 import { activePersona } from './persona-store';
@@ -52,6 +52,7 @@ export async function presence(db: SupabaseClient): Promise<{ available: boolean
 /** Ouvrir la console ne coupe pas l'IA : seule la prise de main par conversation le fait. */
 export async function aiCovering(db: SupabaseClient): Promise<boolean> {
   if (aiConfig().mode !== 'auto') return false;
+  if (!await aiEnabled(db)) return false;
   const p = await presence(db);
   return p.available;
 }
@@ -471,6 +472,7 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
  * Utilise la fonction SQL chat_ai_start si elle existe, sinon démarre directement la conversation.
  */
 export async function aiStart(db: SupabaseClient, room: Room): Promise<void> {
+  if (!await aiEnabled(db)) throw new Error('Grok est éteint');
   // Une seule conversation à la fois, comme une vraie voyante : si une autre est en cours, on refuse (la cliente voit « Occupée »).
   const othersActive = async () => ((await db.from('chat_rooms').select('id,settled_at').eq('state', 'active').neq('id', room.id)).data ?? []) as Array<{ id: string; settled_at: string | null }>;
   if ((await othersActive()).length) throw new Error('Aura est déjà en conversation');
@@ -669,6 +671,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     if (mode === 'off' || running) return;
     running = true;
     try {
+      if (!await aiEnabled(db)) return;
       const p = await presence(db);
       if (!p.available) return;
       const { data } = await db.from('chat_rooms').select('id,name,user_id,segment_seconds,ai_generation').eq('state', 'active').eq('ai_paused', false);
@@ -683,8 +686,8 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       if (mode === 'auto') {
         // Présence « côté Aura » tenue par l'IA : sans elle, l'échange s'arrêterait au bout de 30 s.
         for (const room of rooms) {
-          const { data: r } = await db.rpc('chat_action', { p_room: room.id, p_actor: 'laura', p_action: 'heartbeat', p_body: null, p_request: null });
-          if ((r as any)?.state === 'paused' && await closeStopped(db, room.id)) closed.add(room.id);
+          const { data: r, error } = await db.rpc('chat_ai_heartbeat_guarded', { p_room: room.id, p_generation: room.ai_generation });
+          if (error || (r as any)?.skipped || ['paused','ended'].includes((r as any)?.state)) closed.add(room.id);
         }
       }
       // Crédit restant de chaque client (déjà décompté par le battement ci-dessus ou par le chat ouvert).

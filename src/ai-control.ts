@@ -4,6 +4,18 @@ export const typingRooms = new Set<string>();
 export interface AiTurn { roomId: string; generation: number; controller: AbortController }
 const turns = new Map<string, AiTurn>();
 
+/** Durable switch shared by every server process. Missing migration fails closed. */
+export async function aiEnabled(db: SupabaseClient): Promise<boolean> {
+  const { data, error } = await db.from('chat_presence').select('ai_enabled').eq('id', true).single();
+  return !error && data?.ai_enabled === true;
+}
+
+export async function setAiEnabled(db: SupabaseClient, enabled: boolean): Promise<void> {
+  const { error } = await db.rpc('chat_ai_global_control', { p_enabled: enabled });
+  if (error) throw new Error('Impossible de changer le statut de Grok. Réessayez dans un instant.');
+  if (!enabled) for (const id of [...turns.keys()]) cancelAiTurn(id);
+}
+
 export function cancelAiTurn(roomId: string): void {
   turns.get(roomId)?.controller.abort();
   turns.delete(roomId);
@@ -30,6 +42,7 @@ export function clearAiTyping(turn: AiTurn): void {
 
 export async function aiTurnCurrent(db: SupabaseClient, turn: AiTurn): Promise<boolean> {
   if (turn.controller.signal.aborted) return false;
+  if (!await aiEnabled(db)) return false;
   const { data, error } = await db.from('chat_rooms').select('state,ai_paused,ai_generation').eq('id', turn.roomId).single();
   return !error && !turn.controller.signal.aborted && data?.state === 'active' && !data.ai_paused && data.ai_generation === turn.generation;
 }

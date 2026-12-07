@@ -13,7 +13,7 @@ class Element {
   focus() { this.focused = true; }
   requestSubmit() { this.onsubmit({ preventDefault() {} }); }
 }
-async function fixture({ admin = false, active = false, enabled = true, failSend = false, failTakeover = false, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null, aiLive = false, credit = 0, idleLeft = null } = {}) {
+async function fixture({ admin = false, active = false, enabled = true, failSend = false, failTakeover = false, failGlobal = false, globalAi = true, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null, aiLive = false, credit = 0, idleLeft = null } = {}) {
   const html = fs.readFileSync(admin ? 'public/chat-admin.html' : 'public/chat.html', 'utf8');
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], new Element(m[1])]));
   for (const tag of html.matchAll(/<[^>]+id="([^"]+)"[^>]*>/g)) if (tag[0].includes(' hidden')) elements[tag[1]].hidden = true;
@@ -32,6 +32,14 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
       let data;
       if (url === '/api/chat/status') data = { enabled, available: enabled && lauraStatus !== 'offline', status: lauraStatus || (enabled ? 'online' : 'offline'), ai, ai_live: aiLive };
       else if (loggedOut) return { ok: false, status: 401, json: async () => ({ error: 'Connectez-vous à votre compte pour écrire à Laura.', login: true }) };
+      else if (url.endsWith('/admin/ai-status')) {
+        if (options?.body) {
+          if (failGlobal) return { ok: false, status: 503, json: async () => ({ error: 'Statut indisponible' }) };
+          globalAi = JSON.parse(options.body).enabled;
+          if (!globalAi) room.ai_paused = true;
+        }
+        data = { enabled: globalAi, configured: ai, mode: ai ? 'auto' : 'off' };
+      }
       else if (url.endsWith('/begin')) { room.state = 'active'; data = { room: { ...room }, messages: [] }; }
       else if (url.endsWith('/admin/presence') && !options?.body) data = { status: lauraStatus || 'offline' };
       else if (url.endsWith('/presence') || url.endsWith('/heartbeat')) data = { success: true };
@@ -138,6 +146,26 @@ async function run() {
   assert.equal(rejected.elements.aiToggle.disabled, false, 'Failed takeover can be retried');
   const notStarted = await fixture({ admin: true, ai: true });
   assert.equal(notStarted.elements.aiToggle.disabled, true, 'No takeover before a conversation starts');
+  const global = await fixture({ admin: true, active: true, ai: true, lauraStatus: 'online' });
+  assert.equal(global.elements.grokState.textContent, 'Allumé');
+  global.elements.grokToggle.onclick(); await global.flush();
+  assert.equal(global.elements.grokState.textContent, 'Éteint');
+  assert.equal(global.elements.message.disabled, false, 'Global OFF allows Aura to reply');
+  assert.equal(global.room.state, 'active', 'Global OFF does not stop or bill a new consultation');
+  assert.equal(global.elements.timer.textContent, '05:00');
+  assert.equal(global.calls.filter(c => c.url.endsWith('/presence') && c.options?.body).length, 0, 'Grok switch never changes Aura public status');
+  global.elements.grokToggle.onclick(); await global.flush();
+  assert.equal(global.elements.grokState.textContent, 'Allumé');
+  assert.equal(global.room.ai_paused, true, 'Turning on preserves human takeover');
+  assert.equal(global.elements.message.disabled, false);
+  const failedGlobal = await fixture({ admin: true, active: true, ai: true, failGlobal: true });
+  failedGlobal.elements.grokToggle.onclick(); await failedGlobal.flush();
+  assert.equal(failedGlobal.elements.grokState.textContent, 'Statut indisponible', 'Failed switch does not claim Grok is off');
+  assert.equal(failedGlobal.elements.message.disabled, true);
+  assert.equal(failedGlobal.elements.error.hidden, false);
+  const offAtLoad = await fixture({ admin: true, active: true, ai: true, globalAi: false });
+  assert.equal(offAtLoad.elements.grokState.textContent, 'Éteint', 'Reload uses persisted switch');
+  assert.equal(offAtLoad.elements.message.disabled, false);
   console.log('Manual takeover: observation, guarded submit, takeover, manual reply, resume, rejected takeover and inactive control passed.');
   const guest = await fixture({ loggedOut: true });
   assert.equal(guest.elements.loginGate.hidden, false, 'Logged-out visitor sees the login invitation');

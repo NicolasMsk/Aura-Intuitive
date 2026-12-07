@@ -3,14 +3,18 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { aiCovering } = require('../dist/ai');
-const { aiTurn, cancelAiTurn, clearAiTyping, typingRooms, waitAiTurn, sendAiMessage, setAiPaused, aiTurnCurrent } = require('../dist/ai-control');
+const { aiEnabled, setAiEnabled, aiTurn, cancelAiTurn, clearAiTyping, typingRooms, waitAiTurn, sendAiMessage, setAiPaused, aiTurnCurrent } = require('../dist/ai-control');
 
 async function run() {
   const savedMode = process.env.AI_MODE;
   process.env.AI_MODE = 'auto';
   let present = true;
-  const presenceDb = { from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { available: present, heartbeat: new Date().toISOString() } }) }) }) }) };
+  let enabled = true;
+  const presenceDb = { from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ data: { ai_enabled: enabled, available: present, heartbeat: new Date().toISOString() } }) }) }) }) };
   assert.equal(await aiCovering(presenceDb), true, 'Opening Aura’s console keeps automatic coverage available');
+  enabled = false;
+  assert.equal(await aiCovering(presenceDb), false, 'Global OFF prevents automatic coverage even while Aura is online');
+  enabled = true;
   present = false;
   assert.equal(await aiCovering(presenceDb), false, 'An offline status still prevents new automatic consultations');
   process.env.AI_MODE = 'draft';
@@ -22,12 +26,17 @@ async function run() {
   ]);
   const sent = [];
   const db = {
-    from() {
+    from(table) {
       let id;
-      const q = { select() { return q; }, eq(_column, value) { id = value; return q; }, async single() { return { data: { ...rooms.get(id) } }; } };
+      const q = { select() { return q; }, eq(_column, value) { id = value; return q; }, async single() { return { data: table === 'chat_presence' ? { ai_enabled: enabled } : { ...rooms.get(id) } }; } };
       return q;
     },
     async rpc(name, args) {
+      if (name === 'chat_ai_global_control') {
+        enabled = args.p_enabled;
+        if (!enabled) for (const r of rooms.values()) if (!r.ai_paused) { r.ai_paused = true; r.ai_generation++; }
+        return { data: { enabled } };
+      }
       const r = rooms.get(args.p_room);
       if (name === 'chat_ai_control') {
         if (r.ai_paused !== args.p_paused) r.ai_generation++;
@@ -35,7 +44,7 @@ async function run() {
         return { data: { ...r } };
       }
       assert.equal(name, 'chat_ai_send_guarded', 'All automated messages use the database guard');
-      const accepted = !r.ai_paused && r.state === 'active' && r.ai_generation === args.p_generation;
+      const accepted = enabled && !r.ai_paused && r.state === 'active' && r.ai_generation === args.p_generation;
       if (accepted) sent.push(args);
       return { data: { sent: accepted } };
     },
@@ -67,6 +76,20 @@ async function run() {
   const failingDb = { rpc: async () => ({ error: { message: 'Unavailable' } }) };
   await assert.rejects(() => setAiPaused(failingDb, 'first', true), /Unavailable/);
   assert.equal(await aiTurnCurrent(db, resumed), true, 'A rejected control request does not cancel the active turn');
+  await assert.rejects(() => setAiEnabled(failingDb, false));
+  assert.equal(await aiTurnCurrent(db, resumed), true, 'A failed global switch never claims a takeover');
+  const remoteBeforeOff = { roomId: 'other', generation: rooms.get('other').ai_generation, controller: new AbortController() };
+  const delayBeforeOff = waitAiTurn(resumed, 60000);
+  await setAiEnabled(db, false);
+  assert.equal(await delayBeforeOff, false, 'Global OFF cancels local pending delays');
+  assert.equal(await aiEnabled(db), false);
+  assert.equal(await aiTurnCurrent(db, remoteBeforeOff), false);
+  assert.equal(await sendAiMessage(db, remoteBeforeOff, 'Remote OFF reply', 'off'), false);
+  await setAiEnabled(db, true);
+  assert.ok([...rooms.values()].every(r => r.ai_paused), 'Global ON preserves human ownership');
+  await setAiPaused(db, 'other', false);
+  assert.equal(await sendAiMessage(db, remoteBeforeOff, 'Remote reply before off/on', 'off-on'), false);
+  assert.equal(await aiEnabled({ from: () => ({ select: () => ({ eq: () => ({ single: async () => ({ error: { message: 'missing migration' } }) }) }) }) }), false, 'Missing settings fail closed');
   cancelAiTurn('first'); cancelAiTurn('other');
   await workerWhileObserving();
   await workerOneReplyAtATime();
@@ -82,7 +105,7 @@ async function workerWhileObserving() {
   const db = {
     from(table) {
       const filters = [];
-      const rows = () => table === 'chat_presence' ? [{ id: true, available: true, heartbeat: new Date().toISOString() }]
+      const rows = () => table === 'chat_presence' ? [{ id: true, ai_enabled: true, available: true, heartbeat: new Date().toISOString() }]
         : table === 'chat_rooms' ? [room].filter(r => filters.every(([key, value]) => r[key] === value))
         : table === 'chat_messages' ? [{ id: 'question', sender: 'client', body: 'Bonjour, je voudrais parler de mon travail', created_at: new Date(Date.now() - 15000).toISOString() }] : [];
       const q = { select() { return q; }, eq(k,v) { filters.push([k,v]); return q; }, order() { return q; }, limit() { return q; },
@@ -91,7 +114,7 @@ async function workerWhileObserving() {
       return q;
     },
     async rpc(name, args) {
-      if (name === 'chat_action') return { data: { ...room } };
+      if (name === 'chat_ai_heartbeat_guarded') return { data: { ...room } };
       assert.equal(name, 'chat_ai_send_guarded'); sends.push(args); return { data: { sent: true } };
     },
   };
@@ -122,7 +145,7 @@ async function workerOneReplyAtATime() {
   const db = {
     from(table) {
       const filters = [];
-      const rows = () => table === 'chat_presence' ? [{ id: true, available: true, heartbeat: new Date().toISOString() }]
+      const rows = () => table === 'chat_presence' ? [{ id: true, ai_enabled: true, available: true, heartbeat: new Date().toISOString() }]
         : table === 'chat_rooms' ? [room].filter(r => filters.every(([key, value]) => r[key] === value))
         : table === 'chat_messages' ? (onRead[++reads]?.(), [...msgs].reverse()) : [];
       const q = { select() { return q; }, eq(k, v) { filters.push([k, v]); return q; }, order() { return q; }, limit() { return q; },
@@ -131,7 +154,7 @@ async function workerOneReplyAtATime() {
       return q;
     },
     async rpc(name, args) {
-      if (name === 'chat_action') return { data: { ...room } };
+      if (name === 'chat_ai_heartbeat_guarded') return { data: { ...room } };
       assert.equal(name, 'chat_ai_send_guarded');
       sent.push(args.p_body); add('laura', args.p_body); onSend[sent.length]?.();
       return { data: { sent: true } };
