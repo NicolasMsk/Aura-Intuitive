@@ -1,0 +1,148 @@
+--- a/agent/conversation.py
++++ b/agent/conversation.py
+@@ -66,7 +66,8 @@
+ def person_note(history: list[Msg], p: Profile) -> str:
+     """Qui est la personne : relation, tutoiement, historique. Des faits, pas de forme imposée."""
+     rel = brain.relation_of(p)
+-    continuing = brain.is_recent(p, brain.RECENT_CONTINUE_H) and bool(p.memory)
++    has_request = brain.asked_something(history)
++    continuing = has_request and brain.is_recent(p, brain.RECENT_CONTINUE_H) and bool(p.memory)
+     return "\n".join(x for x in [
+         (f"LA PERSONNE : son pseudo est « {p.pseudo} »" + (f" (prénom probable : {brain.first_name(p.pseudo)})" if brain.first_name(p.pseudo) else "")
+          + ". Les autres prénoms de la conversation sont ceux des personnes dont elle parle : ne l'appelle jamais par l'un d'eux."),
+@@ -80,7 +81,9 @@
+          "n'invente rien qui n'y figure pas). Chaque note et chaque échange porte sa date : un délai que tu avais donné se compte à partir de cette date. "
+          "S'il est déjà passé (ex. « février » dans une note de février dernier), ce n'est plus une prédiction à venir : ne le répète pas, "
+          "demande-lui ce qui s'est passé depuis. Ce qu'elle t'apprend aujourd'hui (il a écrit, il a dit non) passe avant tes notes"
+-         f" :\n{p.memory}") if rel != "new" and p.memory else "",
++         f" :\n{p.memory}") if has_request and rel != "new" and p.memory else "",
++        ("ATTENDS SA DEMANDE : elle n'a pas encore donné le sujet de cette consultation. Accueille-la sans lecture, "
++         "sans citer d'anciens sujets ni de tierces personnes, puis laisse-la parler.") if not has_request else "",
+         ("ÉCHANGE PASSÉ : elle parle d'une consultation précédente que tu n'as pas sous les yeux. Ne fais pas semblant de t'en souvenir : "
+          "demande-lui naturellement de te rappeler le prénom et la date de naissance de la personne.") if brain.refers_to_past(history) and not p.memory else "",
+     ] if x)
+@@ -144,6 +147,8 @@
+ 
+ REPLY_RULE = ("La conversation réelle suit. Écris maintenant la réponse de Laura à ce que la personne vient d'écrire : 1 à 3 messages (jamais plus de 3), "
+               "séparés par une ligne vide. Ne redis pas ce que tu as déjà écrit plus haut : réponds à ce qu'elle vient d'ajouter. "
++              "La demande actuelle choisit le sujet : les souvenirs servent uniquement de contexte, jamais de nouvelle question. "
++              "Ne relance pas un ancien sujet ou une ancienne personne qu'elle n'a pas demandé de regarder dans cette consultation. "
+               "Si elle raconte ce qu'elle vit, dit ce qu'elle cherche (des conseils, être rassurée) ou contredit ce que tu avais vu, "
+               "tu peux lui poser une question courte pour mieux la comprendre. "
+               "Tu es sa voyante : tes réponses apportent ce que tu vois pour elle ou la personne dont elle parle (ce que tu ressens, son énergie, "
+@@ -170,6 +175,9 @@
+     Persona et exemples : la version en service dans la page de contrôle (<lien>/persona), sinon celle du code ;
+     « override » sert au chat de test de cette page."""
+     greeting = not any(m.sender == "client" for m in history)
++    # Hard guard, before any paid call: silence is never permission to invent her next question.
++    if silence and not brain.asked_something(history):
++        return "silence", []
+     tu = brain.uses_tu(history, p)
+     cfg = override or persona_store.active()
+     telemetry.state()['persona_version'] = telemetry.persona_version(cfg)
+@@ -479,7 +487,8 @@
+                     waiting_since = None
+                 elif self.sent_any and self.interrupted_at:
+                     waiting_since = self.interrupted_at  # coupée pour un nouveau message : c'est lui qui attend maintenant
+-            elif (n_client == answered_upto and self.history and self.history[-1].sender == "laura" and self.last_sent_at
++            elif (n_client == answered_upto and brain.asked_something(self.history)
++                  and self.history and self.history[-1].sender == "laura" and self.last_sent_at
+                   and time.time() - self.last_sent_at >= SILENCE_AFTER and followed_up != self.last_sent_at):
+                 # Correction du 05/12 (Houssam) : « Je regarde Houssam direct 😌 » puis plus rien, la cliente attendait.
+                 # Elle ne dit rien depuis 20 s après notre dernière bulle : l'IA donne ce qu'elle a annoncé, ou ne dit rien.
+--- a/tests/test_quality.py
++++ b/tests/test_quality.py
+@@ -83,6 +83,53 @@
+     assert sum(c["silence"] for c in calls) <= 2  # une fois après l'accueil, une fois après la réponse, jamais en boucle
+ 
+ 
++def test_aucune_relance_avant_le_premier_message(monkeypatch):
++    control.set_paused(False)
++    # Even a model that would return an unsolicited reading is never called during the opening wait.
++    vt, calls = consult(monkeypatch, [], end_at=1120.0,
++                        silence_reply=["Je regarde pour les deux", "Je vois un avenir solide"])
++    assert vt.sent == ["Coucouuu"]
++    assert calls == []
++
++
++def test_question_tardive_attendue_sans_relance(monkeypatch):
++    control.set_paused(False)
++    vt, calls = consult(monkeypatch, [(1090.0, "Comment va évoluer mon travail ?")], end_at=1180.0,
++                        replies=[["Je regarde votre question professionnelle"]])
++    assert all(text == "Coucouuu" for at, text in vt.log if at < 1090.0)
++    assert calls and all(c["at"] >= 1090.0 for c in calls)
++    assert any(not c["silence"] for c in calls)
++
++
++def test_silence_sans_demande_ne_declenche_pas_de_llm(monkeypatch):
++    def forbidden(*args, **kwargs):
++        raise AssertionError("Le modèle ne doit pas être appelé sans demande actuelle")
++    monkeypatch.setattr(llm, "complete", forbidden)
++    p = Profile(visits=9, memory="Ancienne consultation sur Philippe et Raed")
++    for history in ([], [Msg("laura", "Quelles sont les news ?")],
++                    [Msg("client", "Bonjour"), Msg("laura", "Comment puis-je vous aider ?")]):
++        assert conversation.generate_reply(history, p, silence=True) == ("silence", [])
++
++
++def test_historique_masque_pendant_accueil_puis_retabli():
++    p = Profile(visits=9, hours_since_last=0.1, tutoie=True,
++                memory="Ancienne consultation sur Philippe et Raed")
++    for h in ([], [Msg("client", "Bonjour")]):
++        note = conversation.person_note(h, p)
++        assert "Philippe" not in note and "Raed" not in note and "SUITE DIRECTE" not in note
++        assert "ATTENDS SA DEMANDE" in note and "tutoie-la" in note
++    note = conversation.person_note([Msg("client", "Est-ce que Philippe va revenir ?")], p)
++    assert p.memory in note and "SUITE DIRECTE" in note
++
++
++def test_prompt_accueil_sans_sujets_anciens(monkeypatch):
++    seen = []
++    monkeypatch.setattr(llm, "complete", lambda messages, *args, **kw: seen.append(messages) or "Bonjour")
++    p = Profile(visits=9, memory="Dossier passé sur AncienSujetPriveUnique")
++    conversation.generate_greeting(p)
++    assert seen and "AncienSujetPriveUnique" not in str(seen)
++
++
+ def test_rien_renvoie_aucun_message(monkeypatch):
+     monkeypatch.setattr(llm, "complete", lambda *a, **k: "RIEN")
+     h = [Msg("client", "Il revient ?"), Msg("laura", "Tu lui as reparlé ?")]
+--- a/tests/test_brain.py
++++ b/tests/test_brain.py
+@@ -50,7 +50,7 @@
+     assert "première consultation" in conversation.person_note([C("Il va revenir ?")], new)
+     assert "vouvoie-la" in conversation.person_note([C("Il va revenir ?")], new)
+     assert "Nicolas" in conversation.person_note([], new)
+-    n = conversation.person_note([C("coucou")], regular)
++    n = conversation.person_note([C("Est-ce que Kevin va revenir ?")], regular)
+     assert "habituée" in n and "tutoie-la" in n and "Kevin" in n
+     assert "salutation d'ouverture" in conversation.moment_note([], new)
+     assert "minutes offertes" in conversation.moment_note([C("Je peux avoir des minutes stp")], new)
+@@ -111,7 +111,7 @@
+         assert "[Conversation du 01/02/2026]" in p.memory
+         undated = conversation.build_profile("cliente.x", {"visits": 1, "notes": [note], "conversations": [[{"sender": "client", "body": "Coucou"}]]}, -1)
+         assert "[Note de Laura, date inconnue]" in undated.memory and "[Conversation passée, date inconnue]" in undated.memory
+-    n = conversation.person_note([C("Bonsoir")], p)
++    n = conversation.person_note([C("Est-ce que Paul va revenir au contact ?")], p)
+     assert "déjà passé" in n and "ne le répète pas" in n and "passe avant tes notes" in n
+ 
+ 
+@@ -219,7 +219,7 @@
+             assert p.visits == 4 and p.tutoie and p.hours_since_last > 24
+             assert "[Conversation du 13/01/2025]\nNote de Laura : Karim reviendra en mars\nClient : Coucou tu vois quoi pour Karim ? 12/03/1990\nLaura : Je vois Karim revenir en mars" in p.memory
+             assert p.memory.count("[Conversation du") == 3
+-            assert "HISTORIQUE DE VOS ÉCHANGES PASSÉS" in conversation.person_note([C("Coucou")], p)
++            assert "HISTORIQUE DE VOS ÉCHANGES PASSÉS" in conversation.person_note([C("Est-ce que Karim va revenir ?")], p)
+             # La conversation de janvier est aussi lue en direct : pas de doublon, l'archive complète avec les plus anciennes.
+             live = {"visits": 1, "notes": [], "conversations": [[{"sender": "client", "body": "Coucou tu vois quoi pour Karim ? 12/03/1990"},
+                                                                   {"sender": "laura", "body": "Je vois Karim revenir en mars"}]]}
+--- a/tests/test_telemetry.py
++++ b/tests/test_telemetry.py
+@@ -117,7 +117,7 @@
+     answers = iter(['честно', 'RIEN'])
+     monkeypatch.setattr(llm.urllib.request, 'urlopen', lambda *a, **k: response(next(answers), USAGE))
+     with telemetry.scope(scope='live', consultation_id='c'):
+-        assert conversation.generate_reply([Msg('client', 'Bonjour')], Profile(), silence=True) == ('silence', [])
++        assert conversation.generate_reply([Msg('client', 'Est-ce que Philippe va revenir ?')], Profile(), silence=True) == ('silence', [])
+     first, last = calls()
+     assert first['outcome'] == 'abandoned' and first['kind'] == 'silence'
+     assert last['kind'] == 'regeneration' and last['outcome'] == 'used'
