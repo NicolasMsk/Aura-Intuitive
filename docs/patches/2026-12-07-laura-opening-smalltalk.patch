@@ -1,0 +1,162 @@
+--- a/agent/brain.py
++++ b/agent/brain.py
+@@ -142,6 +142,24 @@
+                     r"m'aime|t'aime|tromp\w*|me quitter|revenir|reviendra|question|je voudrais|j'aimerais|besoin|souci|inquiet\w*|peur)\b")
+ 
+ 
++def opening_smalltalk(text: str) -> bool:
++    """Only complete social/introductory phrases; never discard a greeting followed by a real topic."""
++    t = re.sub(r"[^a-z0-9' -]+", " ", norm(text))
++    t = re.sub(r"\s+", " ", t).strip()
++    phrase = (
++        r"(?:bonjour|bonsoir|coucou+|salut|hello|hey|cc|re)(?: laura| gabriela| madame| ma belle)?"
++        r"|(?:comment )?(?:ca va|vas[- ]tu|allez[- ]vous|tu vas|vous allez)(?: bien| aujourd'hui)?"
++        r"|(?:comment vas[- ]tu|comment allez[- ]vous)(?: aujourd'hui)?"
++        r"|(?:tu|vous) (?:es|etes) la|(?:tu|vous) (?:me lis|me lisez|m'entends|m'entendez)"
++        r"|(?:je vais|ca va|je me porte) (?:tres |super )?bien|tout va bien|la forme"
++        r"|merci(?: beaucoup)?|et (?:toi|vous)|oui+|non|ok+|d'accord|super|tres bien"
++        r"|j'ai (?:une question|un souci)|j'aurais une question(?: a (?:te|vous) poser)?"
++        r"|je (?:voudrais|voulais|souhaite) (?:une consultation|poser une question|savoir|demander)"
++        r"|(?:est ce que )?je peux (?:te |vous )?poser une question"
++    )
++    return bool(t and re.fullmatch(r"(?:(?:" + phrase + r")(?: +|$))+", t))
++
++
+ def asked_something(history: list[Msg]) -> bool:
+     """La cliente a-t-elle posé une question, dit ce qu'elle veut regarder, ou raconté sa situation (dans cette consultation) ?"""
+     asked_open = False  # Laura lui a déjà demandé « qu'est-ce qui t'amène ? » : sa réponse suivante est le sujet
+@@ -151,6 +169,8 @@
+         if m.sender == "laura":
+             asked_open = asked_open or "?" in m.body
+             continue
++        if opening_smalltalk(m.body):
++            continue  # « Bonjour », « ça va ? », « j'ai une question » are not the consultation request.
+         if ASK_RE.search(t):
+             return True
+         # Elle raconte : une vraie phrase sur quelqu'un (« il m'a ghostée », « mon ex… ») ou avec un prénom / une date.
+--- a/agent/conversation.py
++++ b/agent/conversation.py
+@@ -175,9 +175,17 @@
+     Persona et exemples : la version en service dans la page de contrôle (<lien>/persona), sinon celle du code ;
+     « override » sert au chat de test de cette page."""
+     greeting = not any(m.sender == "client" for m in history)
++    has_request = brain.asked_something(history)
+     # Hard guard, before any paid call: silence is never permission to invent her next question.
+-    if silence and not brain.asked_something(history):
++    if silence and not has_request:
+         return "silence", []
++    last_client = next((m.body for m in reversed(history) if m.sender == "client"), "")
++    if not greeting and not has_request and brain.opening_smalltalk(last_client):
++        # A social opener never reaches the model: acknowledge once, then let her write her request.
++        invitations = ("Je t'écoute, dis-moi ce qui t'amène", "Je vous écoute, dites-moi ce qui vous amène")
++        if any(m.sender == "laura" and m.body in invitations for m in history):
++            return "greeting", []
++        return "greeting", [invitations[0 if brain.uses_tu(history, p) else 1]]
+     tu = brain.uses_tu(history, p)
+     cfg = override or persona_store.active()
+     telemetry.state()['persona_version'] = telemetry.persona_version(cfg)
+--- a/tests/test_quality.py
++++ b/tests/test_quality.py
+@@ -6,7 +6,7 @@
+ from agent.brain import Msg, Profile
+ 
+ 
+-def consult(monkeypatch, script, replies=None, silence_reply=(), end_at=1300.0, delay=10.0, part_delay=10.0, shown=(), on_send=None):
++def consult(monkeypatch, script, replies=None, silence_reply=(), end_at=1300.0, delay=10.0, part_delay=10.0, shown=(), on_send=None, real_reply=False):
+     """Consultation simulée (horloge simulée). replies : réponses successives de l'IA ; on note ce qu'elle reçoit."""
+     clock = {"t": 1000.0}
+     calls = []
+@@ -23,7 +23,8 @@
+         if silence:
+             return "silence", list(silence_reply)
+         return "reading", list(queue.pop(0) if queue else REPLY)
+-    monkeypatch.setattr(conversation, "generate_reply", reply)
++    if not real_reply:
++        monkeypatch.setattr(conversation, "generate_reply", reply)
+     for name, fn in {"start": lambda pseudo: 1, "add": lambda *a: None, "finish": lambda *a: None,
+                      "past": lambda *a, **k: [], "count": lambda *a, **k: 0}.items():
+         monkeypatch.setattr(conversation.memory, name, fn)
+@@ -197,9 +198,58 @@
+ def test_une_seule_salutation(monkeypatch):
+     monkeypatch.setattr(llm, "complete", lambda *a, **k: "Coucouuu\n\nAlors dis-moi tout, qu'est-ce qui t'amène")
+     h = [Msg("laura", "Coucouuu"), Msg("client", "Bonsoir")]  # vrai début du 05/12 : elle re-salue, Laura ne re-salue pas
+-    assert conversation.generate_reply(h, Profile(tutoie=True))[1] == ["Alors dis-moi tout, qu'est-ce qui t'amène"]
++    assert conversation.generate_reply(h, Profile(tutoie=True))[1] == ["Je t'écoute, dis-moi ce qui t'amène"]
+     assert brain.is_greeting_only("Coucouuu") and brain.is_greeting_only("Bonsoir ma belle 😘")
+     assert not brain.is_greeting_only("Coucou, alors il revient ou pas ?")
++
++
++def test_politesse_ne_declenche_jamais_de_lecture(monkeypatch):
++    def forbidden(*args, **kwargs):
++        raise AssertionError("Aucun appel LLM pendant les politesses")
++    monkeypatch.setattr(llm, "complete", forbidden)
++    for text in ("Bonjour", "Bonjour ?", "Bonjour Laura 😊", "Coucou tu vas bien ?", "Ça va ?",
++                 "Comment allez-vous ?", "Oui très bien merci et vous ?", "J'ai une question",
++                 "Je peux vous poser une question ?"):
++        for tutoie in (False, True):
++            p = Profile(visits=9, tutoie=tutoie, memory="AncienSujetPriveUnique")
++            h = [Msg("laura", "Comment puis-je vous aider ?"), Msg("client", text)]
++            assert not brain.asked_something(h), text
++            kind, parts = conversation.generate_reply(h, p)
++            assert kind == "greeting" and len(parts) == 1, (text, parts)
++            assert "AncienSujetPriveUnique" not in conversation.person_note(h, p)
++            invitation = parts[0]
++            assert ("t'écoute" in invitation) == brain.uses_tu(h, p)
++            h += [Msg("laura", invitation), Msg("client", "Merci")]
++            assert conversation.generate_reply(h, p) == ("greeting", [])
++            assert conversation.generate_reply(h, p, silence=True) == ("silence", [])
++
++
++def test_accueil_reel_attend_la_demande_apres_politesses(monkeypatch):
++    control.set_paused(False)
++    seen = []
++    def complete(messages, *args, **kw):
++        if conversation.SILENCE_RULE in messages[0]["content"]:
++            return "RIEN"
++        seen.append(messages)
++        return "Votre projet professionnel peut avancer"
++    monkeypatch.setattr(llm, "complete", complete)
++    vt, _ = consult(monkeypatch, [(1020., "Bonjour"), (1040., "Ça va ?"),
++                                 (1060., "Oui très bien merci et vous ?"),
++                                 (1090., "Comment va évoluer mon travail ?")], end_at=1170., real_reply=True)
++    assert [text for at, text in vt.log if at < 1090.] == ["Coucouuu", "Je vous écoute, dites-moi ce qui vous amène"]
++    assert len(seen) == 1 and "Comment va évoluer mon travail ?" in str(seen)
++    assert "Votre projet professionnel peut avancer" in vt.sent
++
++
++def test_salutation_avec_vraie_demande_reste_traitee(monkeypatch):
++    seen = []
++    monkeypatch.setattr(llm, "complete", lambda messages, *args, **kw: seen.append(messages) or "Je regarde votre question")
++    for text in ("Bonjour, est-ce que Julien va revenir ?", "Ça va avec Philippe ?",
++                 "J'ai une question sur mon travail", "Je voudrais savoir si mon ex va revenir"):
++        h = [Msg("laura", "Comment puis-je vous aider ?"), Msg("client", text)]
++        assert brain.asked_something(h) and not brain.opening_smalltalk(text), text
++        conversation.generate_reply(h, Profile())
++    assert len(seen) == 4
+ 
+ 
+ def test_ce_soir_la_garde():
+--- a/tests/test_control.py
++++ b/tests/test_control.py
+@@ -275,7 +275,7 @@
+     # Chat de test : la persona du formulaire, rien d'enregistré
+     st, d = req("POST", link + "/api/persona/test", {"persona": text + " TEST", "examples": "", "firstName": "sophie",
+                                                         "profile": {"visits": 8, "hoursSinceLast": 20, "tutoie": True},
+-                                                        "history": [{"sender": "client", "body": "Coucou tu vas bien ?"}]})
++                                                        "history": [{"sender": "client", "body": "Coucou, est-ce que mon ex va revenir ?"}]})
+     assert st == 200 and d["parts"] == ["Coucouuu", "Quoi de neuf !!"] and seen[-1].startswith(text + " TEST")
+     assert req("POST", link + "/api/persona/reset")[0] == 200 and persona_store.active()["note"] == "Version du code"
+     srv.shutdown()
+--- a/tests/test_telemetry.py
++++ b/tests/test_telemetry.py
+@@ -128,8 +128,8 @@
+ def test_new_message_regeneration_type_and_diagnostic_exclusion(monkeypatch):
+     monkeypatch.setattr(llm.urllib.request, 'urlopen', lambda *a, **k: response(usage=USAGE))
+     with telemetry.scope(scope='live', kind='regeneration'):
+-        conversation.generate_reply([Msg('client', 'Bonjour')], Profile())
+-    conversation.generate_reply([Msg('client', 'Bonjour')], Profile())
++        conversation.generate_reply([Msg('client', 'Est-ce que mon ex va revenir ?')], Profile())
++    conversation.generate_reply([Msg('client', 'Est-ce que mon ex va revenir ?')], Profile())
+     assert calls()[0]['kind'] == 'regeneration'
+     assert calls()[1]['outcome'] == 'preview'
+     assert telemetry.analytics()['summary']['calls'] == 1
