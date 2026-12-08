@@ -1,0 +1,326 @@
+--- a/agent/readiness.py
++++ b/agent/readiness.py
+@@ -13,8 +13,46 @@
+     return control._read(FAULT)
+ 
+ 
+-def take_offline(vt, reason):
++def activity(vt):
++    """Re-read immediately before any recovery: new requests always have priority."""
++    if vt.incoming_pseudo():
++        return 'incoming_request'
++    if vt.on_chat_page() and not vt.chat_ended():
++        return 'chat_in_progress'
++    return None
++
++
++def defer(vt, context):
++    vt._availability_candidate = None
++    control.write_state(availability={'ready': None, 'context': context, 'checked_at': time.time()})
++    diagnostics.trace(vt, 'availability_deferred', context=context)
++    return True
++
++
++def failed_check(vt, reason):
++    context = activity(vt)
++    if context:
++        return defer(vt, context)
++    now = time.monotonic()
++    previous = getattr(vt, '_availability_candidate', None)
++    if not previous or previous['reason'] != reason:
++        previous = {'reason': reason, 'since': now, 'checks': 0}
++    previous['checks'] += 1
++    vt._availability_candidate = previous
++    # One observation (or immediate retries of it) never disables the bot.
++    if previous['checks'] < 2 or now-previous['since'] < 10:
++        control.write_state(availability={'ready': None, 'reason': reason, 'awaiting_confirmation': True})
++        diagnostics.trace(vt, 'availability_suspect', capture=True, reason=reason, checks=previous['checks'])
++        return False
++    return take_offline(vt, reason, require_idle=True)
++
++
++def take_offline(vt, reason, *, require_idle=False):
+     """Latch before browser I/O; offline is only confirmed by a subsequent read."""
++    if require_idle:
++        context = activity(vt)
++        if context:
++            return defer(vt, context)
+     previous = fault()
+     data = {'reason': reason, 'at': previous.get('at', time.time()),
+             'incident_id': previous.get('incident_id') or uuid.uuid4().hex,
+@@ -42,28 +80,44 @@
+ 
+ 
+ def check(vt, *, return_home=False, auto_online=True):
+-    """One recovery attempt, then latch. A human pause never becomes auto-online."""
++    """Let requests/chats proceed. Only a confirmed persistent idle failure latches."""
+     try:
+         diagnostics.trace(vt, 'availability_check', capture=True, return_home=return_home)
++        context = activity(vt)
++        if context:
++            return defer(vt, context)
+         if return_home:
+             vt.dismiss_end()
+-            if not vt.incoming_pseudo():
+-                vt.goto('/')
++            context = activity(vt)
++            if context:
++                return defer(vt, context)
++            vt.goto('/')
+         last_reason = 'not_checked'
+         for attempt in range(2):
+             ok, last_reason = vt.ready_for_request()
++            context = activity(vt)
++            if context:
++                return defer(vt, context)
+             if ok:
+                 # Check immediately before changing status, including a pause during recovery.
+                 if auto_online and not control.is_paused() and not vt.incoming_pseudo():
+-                    if vt.set_status('En ligne').casefold() != 'en ligne':
++                    status = vt.set_status('En ligne')
++                    context = activity(vt)
++                    if context:
++                        return defer(vt, context)
++                    if status.casefold() != 'en ligne':
+                         raise RuntimeError('online_status_not_confirmed')
+                     ok, last_reason = vt.ready_for_request()
++                    context = activity(vt)
++                    if context:
++                        return defer(vt, context)
+                     if not ok:
+                         raise RuntimeError(last_reason)
+                 # A previous safety fault is only cleared after explicit manual resume.
+                 if fault() and control.is_paused():
+                     return False
+                 FAULT.unlink(missing_ok=True)
++                vt._availability_candidate = None
+                 control.write_state(availability={'ready': True, 'checked_at': time.time()},
+                                     platform_status=vt.status())
+                 diagnostics.trace(vt, 'availability_ready', capture=True, attempt=attempt)
+@@ -71,14 +125,24 @@
+             diagnostics.trace(vt, 'availability_not_ready', capture=True, reason=last_reason, attempt=attempt)
+             if attempt == 0:
+                 # Preserve a real incoming request; reloading it could lose the customer.
+-                if vt.incoming_pseudo():
+-                    break
++                context = activity(vt)
++                if context:
++                    return defer(vt, context)
+                 vt.dismiss_end()
++                context = activity(vt)
++                if context:
++                    return defer(vt, context)
+                 vt.goto('/')
++                context = activity(vt)
++                if context:
++                    return defer(vt, context)
+                 vt.ensure_logged_in()
+-        return take_offline(vt, last_reason)
++        return failed_check(vt, last_reason)
+     except Exception as e:
+-        return take_offline(vt, 'check_failed:' + type(e).__name__)
++        try:
++            return failed_check(vt, 'check_failed:' + type(e).__name__)
++        except Exception:
++            return False  # cannot prove idle: never stop a possible customer on this observation
+ 
+ 
+ def maintain_fault(vt):
+--- a/agent/platform.py
++++ b/agent/platform.py
+@@ -132,14 +132,18 @@
+         """target : « En ligne », « Hors ligne » ou « Occupé »."""
+         if self.status().lower() == target.lower():
+             return target
++        if self.incoming_pseudo() or self.on_chat_page():
++            return self.status()
+         btn = self._status_button()
+         if not btn:
+             return "inconnu"
+-        btn.click()
++        btn.click(timeout=2500)
+         self.page.wait_for_timeout(800)
++        if self.incoming_pseudo() or self.on_chat_page():
++            return self.status()
+         options = [o for o in self.page.get_by_text(target, exact=True).all() if o.is_visible()]
+         if options:
+-            options[0].click()
++            options[0].click(timeout=2500)
+             self.page.wait_for_timeout(2000)
+         return self.status()
+ 
+@@ -177,7 +181,12 @@
+         if self.status().casefold() not in ('en ligne', 'hors ligne', 'occupé'):
+             return False, 'session_or_status_unknown'
+         for modal in self.page.locator('dialog[open], [role="dialog"], astro-island[opts*="ModalWrapper"]').all():
+-            if modal.is_visible() and modal.inner_text(timeout=1000).strip():
++            if modal.is_visible() and (text := modal.inner_text(timeout=1000).strip()):
++                # The request can arrive AFTER the first incoming_pseudo() read.
++                if SEL['incoming'].search(text) or self.incoming_pseudo():
++                    return True, 'incoming_request'
++                if self.on_chat_page():
++                    return True, 'chat_transition'
+                 return False, 'blocking_modal'
+         button = self._status_button()
+         if button is None:
+--- a/tests/test_readiness.py
++++ b/tests/test_readiness.py
+@@ -16,6 +16,7 @@
+     def ready_for_request(self): return next(self.checks)
+     def incoming_pseudo(self): return self.incoming
+     def on_chat_page(self): return self.chat
++    def chat_ended(self): return False
+     def goto(self, path): self.went.append(path); self.chat = False
+     def dismiss_end(self): self.dismissed += 1
+     def ensure_logged_in(self): pass
+@@ -37,8 +38,13 @@
+     assert control._read(control.STATE)['availability']['ready']
+ 
+ 
+-def test_failed_recovery_goes_offline_and_latches():
+-    vt = VT(checks=[(False, 'blocked'), (False, 'blocked')])
++def test_failed_recovery_goes_offline_and_latches(monkeypatch):
++    now = [100.0]
++    monkeypatch.setattr(readiness.time, 'monotonic', lambda: now[0])
++    vt = VT(checks=[(False, 'blocked')]*4)
++    assert not readiness.check(vt, return_home=True)
++    assert not control.is_paused() and not readiness.fault()
++    now[0] += 11
+     assert not readiness.check(vt, return_home=True)
+     assert control.is_paused() and readiness.fault()['offline_confirmed']
+     assert vt.targets == ['Hors ligne']
+@@ -84,13 +90,18 @@
+ 
+ def test_blocked_acceptance_does_not_reload_or_retry_accept():
+     vt = VT(checks=[(False, 'incoming_accept_control_blocked')], incoming='Synthetic')
+-    assert not readiness.check(vt)
+-    assert not vt.went and vt.targets == ['Hors ligne']
++    assert readiness.check(vt)
++    assert not vt.went and not vt.targets and not control.is_paused()
+ 
+ 
+ def test_check_exception_latches_instead_of_autorestart(monkeypatch):
++    now = [100.0]
++    monkeypatch.setattr(readiness.time, 'monotonic', lambda: now[0])
+     vt = VT()
+     monkeypatch.setattr(vt, 'ready_for_request', lambda: (_ for _ in ()).throw(TimeoutError()))
++    assert not readiness.check(vt)
++    assert not control.is_paused() and not readiness.fault()
++    now[0] += 11
+     assert not readiness.check(vt)
+     assert control.is_paused() and readiness.fault()['reason'] == 'check_failed:TimeoutError'
+ 
+--- /dev/null
++++ b/tests/test_incoming_priority.py
+@@ -0,0 +1,111 @@
++from tests import test_control
++from agent import control, readiness
++from tests.test_readiness import VT, Element, Collection
++from tests.test_platform import vt_on
++import pytest
++
++
++@pytest.fixture(autouse=True)
++def isolated(tmp_path, monkeypatch):
++    control.set_paused(False)
++    monkeypatch.setattr(readiness, 'FAULT', tmp_path / 'fault.json')
++
++
++def assert_not_stopped(vt):
++    assert not control.is_paused() and not readiness.fault()
++    assert 'Hors ligne' not in vt.targets
++
++
++@pytest.mark.parametrize('probe_raises', [False, True])
++def test_request_arrives_during_probe(probe_raises):
++    vt = VT()
++    def probe():
++        vt.incoming = 'Synthetic'
++        if probe_raises: raise TimeoutError()
++        return False, 'blocking_modal'
++    vt.ready_for_request = probe
++    assert readiness.check(vt)
++    assert not vt.went and not vt.targets
++    assert_not_stopped(vt)
++
++
++def test_chat_starts_during_probe():
++    vt = VT()
++    def probe(): vt.chat = True; return False, 'still_on_chat_page'
++    vt.ready_for_request = probe
++    assert readiness.check(vt)
++    assert not vt.went
++    assert_not_stopped(vt)
++
++
++@pytest.mark.parametrize('step', ['dismiss', 'goto', 'login', 'online'])
++def test_request_arrives_during_recovery_or_status_change(step):
++    vt = VT(checks=[(True, 'ok')] if step == 'online' else [(False, 'blocked')])
++    if step == 'dismiss':
++        def dismiss(): vt.incoming = 'Synthetic'
++        vt.dismiss_end = dismiss
++    elif step == 'goto':
++        def goto(path): vt.went.append(path); vt.incoming = 'Synthetic'
++        vt.goto = goto
++    elif step == 'login':
++        def login(): vt.incoming = 'Synthetic'
++        vt.ensure_logged_in = login
++    else:
++        def status(target): vt.targets.append(target); vt.incoming = 'Synthetic'; raise TimeoutError()
++        vt.set_status = status
++    assert readiness.check(vt)
++    assert_not_stopped(vt)
++    assert len(vt.went) <= 1
++
++
++def test_last_guard_cancels_even_confirmed_idle_failure():
++    vt = VT(incoming='Synthetic')
++    assert readiness.take_offline(vt, 'blocking_modal', require_idle=True)
++    assert_not_stopped(vt)
++
++
++def test_existing_chat_is_never_reloaded_by_availability_check():
++    vt = VT(chat=True)
++    assert readiness.check(vt, return_home=True)
++    assert not vt.went and vt.dismissed == 0
++    assert_not_stopped(vt)
++
++
++def test_transient_failure_then_success_never_latches(monkeypatch):
++    now = [100.0]
++    monkeypatch.setattr(readiness.time, 'monotonic', lambda: now[0])
++    vt = VT(checks=[(False, 'blocked'), (False, 'blocked'), (True, 'ok'), (True, 'ok')])
++    assert not readiness.check(vt)
++    now[0] += 60
++    assert readiness.check(vt)
++    assert_not_stopped(vt)
++    assert vt._availability_candidate is None
++
++
++def test_incoming_request_resets_a_suspicion(monkeypatch):
++    vt = VT(checks=[(False, 'blocked'), (False, 'blocked')])
++    assert not readiness.check(vt)
++    assert vt._availability_candidate
++    vt.incoming = 'Synthetic'
++    assert readiness.check(vt)
++    assert vt._availability_candidate is None
++    assert_not_stopped(vt)
++
++
++def test_request_created_after_first_incoming_read_is_not_blocking_modal(monkeypatch):
++    vt = vt_on('')
++    vt.page.url = 'https://www.voyancetchat.fr/'
++    modal = Element()
++    modal.inner_text = lambda **kw: 'Demande de tchat entrante\nVoulez-vous tchatter avec Synthetic ?'
++    reads = [None, 'Synthetic']
++    monkeypatch.setattr(vt, 'incoming_pseudo', lambda: reads.pop(0) if reads else 'Synthetic')
++    monkeypatch.setattr(vt, 'status', lambda: 'En Ligne')
++    vt.page.locator = lambda selector: Collection([modal])
++    assert vt.ready_for_request() == (True, 'incoming_request')
++
++
++def test_manual_pause_is_preserved_when_request_appears():
++    control.set_paused(True)
++    vt = VT(incoming='Synthetic')
++    assert readiness.check(vt)
++    assert control.is_paused() and not vt.targets and not vt.went

@@ -1,5 +1,7 @@
 # Disponibilité de Laura après une consultation
 
+Mise à jour : le [correctif de priorité aux nouvelles demandes](laura-incoming-priority.md) remplace le déclenchement immédiat décrit dans la version initiale ci-dessous. Une demande ou un chat ne doit jamais être traité comme une panne de disponibilité ; un défaut d'accueil doit désormais être confirmé par des contrôles espacés.
+
 Le [patch Python](patches/2026-12-08-laura-readiness.patch) ajoute un contrôle après chaque consultation, avant acceptation d'une demande et chaque minute hors consultation lorsque l'IA est active.
 
 Le contrôle revient à l'accueil après fermeture de la fenêtre de fin, vérifie la session, l'absence de fenêtre bloquante et l'utilisation possible du contrôle de statut. Lorsqu'une vraie demande est déjà affichée, il vérifie que le bouton d'acceptation est utilisable avec un clic Playwright en mode `trial` : aucune fausse demande n'est créée et le test n'accepte personne. La demande existante est préservée, sans rechargement. Une consultation encore affichée n'est pas considérée comme un accueil prêt.
