@@ -1,0 +1,746 @@
+--- /dev/null
++++ b/agent/diagnostics.py
+@@ -0,0 +1,275 @@
++"""Local flight recorder. Browser operations stay on the Playwright owner thread."""
++from __future__ import annotations
++
++import faulthandler
++import hashlib
++import json
++import logging
++from logging.handlers import RotatingFileHandler
++import os
++from pathlib import Path
++import re
++import threading
++import time
++from datetime import datetime, timezone
++from urllib.parse import urlsplit, urlunsplit
++import uuid
++
++from . import config
++
++log = logging.getLogger('diagnostics')
++
++
++def _number(name, default, low, high):
++    try:
++        return min(high, max(low, float(os.environ.get(name, default))))
++    except (ValueError, TypeError):
++        return default
++
++
++def _url(value):
++    try:
++        p = urlsplit(value)
++        return urlunsplit((p.scheme, p.hostname or '', p.path, '', ''))
++    except ValueError:
++        return '[invalid URL]'
++
++
++class Recorder:
++    def __init__(self, root=None, *, clock=time.time, monotonic=time.monotonic,
++                 interval=None, idle_interval=None, retention_days=None, max_bytes=None,
++                 watchdog=True):
++        self.root = Path(root or config.DATA / 'diagnostics')
++        self.captures = self.root / 'captures'
++        if self.root.is_symlink() or self.captures.is_symlink():
++            raise ValueError('Diagnostic directory must not be a symlink')
++        self.captures.mkdir(parents=True, exist_ok=True)
++        for path in (self.root, self.captures):
++            path.chmod(0o700)
++        self.clock, self.monotonic = clock, monotonic
++        self.interval = interval if interval is not None else _number('DIAGNOSTICS_INTERVAL_SECONDS', 20, 5, 600)
++        self.idle_interval = idle_interval if idle_interval is not None else _number('DIAGNOSTICS_IDLE_SECONDS', 120, 20, 3600)
++        self.retention_days = retention_days if retention_days is not None else _number('DIAGNOSTICS_RETENTION_DAYS', 7, 1, 30)
++        self.max_bytes = max_bytes if max_bytes is not None else int(_number('DIAGNOSTICS_MAX_MB', 512, 16, 4096) * 1024**2)
++        self.run_id = uuid.uuid4().hex[:12]
++        self.context = {}
++        self.lock = threading.RLock()
++        self.last_capture = float('-inf')
++        self.last_pulse = self.monotonic()
++        self.last_failed_capture = float('-inf')
++        self.pending_capture = None
++        self.stall_reported = False
++        self.last_messages = None
++        self.last_states = {}
++        self.latest_observation = {}
++        self.latest_heartbeat = {}
++        self.last_modal = None
++        self.capture_failures = 0
++        self.stop_event = threading.Event()
++        self.logger = logging.getLogger('flight.' + self.run_id)
++        self.logger.setLevel(logging.INFO)
++        self.logger.propagate = False
++        self.handler = RotatingFileHandler(self.root / 'events.jsonl', maxBytes=5*1024**2, backupCount=5, encoding='utf-8')
++        self.handler.setFormatter(logging.Formatter('%(message)s'))
++        self.logger.addHandler(self.handler)
++        self.log_day = datetime.fromtimestamp(self.clock(), timezone.utc).date()
++        event_path = self.root / 'events.jsonl'
++        if event_path.stat().st_size and datetime.fromtimestamp(event_path.stat().st_mtime, timezone.utc).date() != self.log_day:
++            self.handler.doRollover()
++        (self.root / 'events.jsonl').chmod(0o600)
++        self.prune()
++        self._write('recorder_started', interval_seconds=self.interval, idle_seconds=self.idle_interval,
++                    retention_days=self.retention_days, capture_budget_bytes=self.max_bytes)
++        self.thread = None
++        if watchdog:
++            self.thread = threading.Thread(target=self._watchdog, name='laura-diagnostic-watchdog', daemon=True)
++            self.thread.start()
++
++    def _safe(self, value):
++        if isinstance(value, dict):
++            return {str(k): self._safe(v) for k, v in value.items()}
++        if isinstance(value, (list, tuple)):
++            return [self._safe(v) for v in value[:100]]
++        if not isinstance(value, str):
++            return value
++        for name in ('API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY', 'VT_PASSWORD'):
++            secret = getattr(config, name, '')
++            if secret:
++                value = value.replace(secret, '[REDACTED]')
++        value = re.sub(r'https?://[^\s<>"\']+', lambda m: _url(m.group()), value)
++        return value[:32000]
++
++    def _write(self, event, **fields):
++        with self.lock:
++            day = datetime.fromtimestamp(self.clock(), timezone.utc).date()
++            if day != self.log_day:
++                self.handler.doRollover()
++                self.log_day = day
++            row = {'at': datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
++                   'run_id': self.run_id, **self.context, 'event': event, **fields}
++            self.logger.info(json.dumps(self._safe(row), ensure_ascii=False, default=str))
++
++    def pulse(self):
++        now = self.monotonic()
++        if self.stall_reported:
++            self._write('main_loop_resumed', gap_seconds=round(now-self.last_pulse, 3))
++        self.last_pulse = now
++        self.stall_reported = False
++
++    def _check_stall(self):
++        gap = self.monotonic() - self.last_pulse
++        if gap < 60 or self.stall_reported:
++            return
++        self.stall_reported = True
++        path = self.root / 'stacks.log'
++        with self.lock:
++            if path.exists() and path.stat().st_size > 1024**2:
++                path.replace(self.root / 'stacks.previous.log')
++            with path.open('a', encoding='utf-8') as f:
++                path.chmod(0o600)
++                f.write(datetime.fromtimestamp(self.clock(), timezone.utc).isoformat() + '\n')
++                f.flush()
++                faulthandler.dump_traceback(file=f, all_threads=True)
++            self._write('main_loop_stalled', gap_seconds=round(gap, 3), stacks='stacks.log',
++                        screenshot_available=False)
++
++    def _watchdog(self):
++        while not self.stop_event.wait(5):
++            try:
++                self._check_stall()
++            except Exception:
++                log.warning('diagnostic watchdog unavailable', exc_info=False)
++
++    def prune(self, reserve=0):
++        """Only managed capture files, never follow links or touch other agent data."""
++        files = [p for p in self.captures.iterdir() if not p.is_symlink() and p.is_file() and p.suffix in ('.jpg', '.json')]
++        cutoff = self.clock() - self.retention_days * 86400
++        for p in list(self.root.glob('events.jsonl.*')) + list(self.root.glob('stacks*.log')):
++            if not p.is_symlink() and p.is_file() and p.stat().st_mtime < cutoff:
++                p.unlink(missing_ok=True)
++        for p in files:
++            if p.stat().st_mtime < cutoff:
++                p.unlink(missing_ok=True)
++        files = sorted((p for p in files if p.exists()), key=lambda p: p.name)
++        total = sum(p.stat().st_size for p in files)
++        while files and total + reserve > self.max_bytes:
++            stem = files[0].stem
++            group = [p for p in files if p.stem == stem]
++            for p in group:
++                total -= p.stat().st_size
++                p.unlink(missing_ok=True)
++                files.remove(p)
++
++    def _capture(self, page, reason, force=False):
++        now = self.monotonic()
++        if force:
++            self.pending_capture = reason
++        force = force or self.pending_capture is not None
++        reason = self.pending_capture or reason
++        raw_url = page.url
++        path = urlsplit(raw_url).path.lower()
++        in_chat = '/chat' in path and 'chat-history' not in path
++        interval = self.interval if in_chat else self.idle_interval
++        if now-self.last_capture < (2 if force else interval) or now-self.last_failed_capture < 10:
++            return
++        self.pending_capture = None
++        self.last_capture = now  # throttle skipped pages and capture errors too
++        allowed_host = urlsplit(config.SITE).hostname
++        if urlsplit(raw_url).hostname != allowed_host or re.search(r'connexion|login|paiement|checkout|password|reset', path):
++            self._write('capture_skipped', reason='sensitive_or_external_page', url=_url(raw_url))
++            self.prune()
++            return
++        try:
++            if page.locator('input[type="password"]').count():
++                self._write('capture_skipped', reason='password_form', url=_url(raw_url))
++                self.prune()
++                return
++            body = page.locator('body').inner_text(timeout=1200)
++            modals = []
++            for modal in page.locator('dialog[open], [role="dialog"], astro-island[opts*="ModalWrapper"]').all()[:10]:
++                if modal.is_visible():
++                    text = modal.inner_text(timeout=500).strip()
++                    if text:
++                        modals.append(text[:4000])
++            if modals != self.last_modal:
++                self.last_modal = modals
++                self._write('visible_modals_changed', modals=modals, url=_url(raw_url))
++            mask = page.locator('input[type="password"], input[type="email"], input[autocomplete^="cc-"]')
++            jpg = page.screenshot(type='jpeg', quality=60, full_page=False, timeout=2500, mask=[mask])
++            name = datetime.fromtimestamp(self.clock(), timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + '-' + self.run_id + '-' + uuid.uuid4().hex[:6]
++            meta = self._safe({'at': datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
++                              'run_id': self.run_id, **self.context, 'reason': reason, 'url': _url(raw_url),
++                              'visible_page_text': body, 'modals': modals, 'screenshot': name+'.jpg',
++                              'parser_observation': self.latest_observation, 'heartbeat': self.latest_heartbeat})
++            encoded = json.dumps(meta, ensure_ascii=False, default=str).encode('utf-8')
++            size = len(jpg) + len(encoded)
++            if size > self.max_bytes:
++                self._write('capture_skipped', reason='capture_exceeds_budget', bytes=size)
++                return
++            self.prune(reserve=size)
++            for suffix, data in (('.jpg', jpg), ('.json', encoded)):
++                dest = self.captures / (name+suffix)
++                dest.write_bytes(data)
++                dest.chmod(0o600)
++            self._write('capture_saved', reason=reason, image='captures/'+name+'.jpg', metadata='captures/'+name+'.json')
++        except Exception as e:
++            self.capture_failures += 1
++            self.last_failed_capture = now
++            self._write('capture_failed', reason=reason, error_type=type(e).__name__)
++
++    def observe(self, page, event, *, capture=False, **fields):
++        self.pulse()
++        if event == 'consultation_start':
++            self.context = {k: fields[k] for k in ('consultation_id', 'pseudo') if k in fields}
++            self.last_messages = None
++            self.latest_observation = {}
++        if event == 'heartbeat':
++            self.latest_heartbeat = fields
++        if event == 'chat_read':
++            self.latest_observation = fields
++        changed = False
++        if event == 'chat_read':
++            fingerprint = hashlib.sha256(json.dumps(fields.get('messages'), ensure_ascii=False).encode()).hexdigest()
++            changed = fingerprint != self.last_messages
++            self.last_messages = fingerprint
++        if event == 'chat_state':
++            fingerprint = json.dumps(fields, sort_keys=True)
++            changed = fingerprint != self.last_states.get(event)
++            self.last_states[event] = fingerprint
++        path = urlsplit(page.url).path
++        interval = self.interval if '/chat' in path and 'chat-history' not in path else self.idle_interval
++        heartbeat_due = event == 'heartbeat' and self.monotonic()-self.last_capture >= interval
++        if event not in ('heartbeat', 'chat_read', 'chat_state') or changed or heartbeat_due:
++            self._write(event, url=_url(page.url), **fields)
++        self._capture(page, event, force=capture or changed)
++        if event == 'consultation_end':
++            self.context = {}
++
++    def close(self):
++        self.stop_event.set()
++        if self.thread:
++            self.thread.join(timeout=1)
++        self._write('recorder_stopped')
++        self.handler.close()
++        self.logger.removeHandler(self.handler)
++
++
++def create():
++    if os.environ.get('DIAGNOSTICS_ENABLED', 'true').strip().lower() in ('false', '0', 'no'):
++        return None
++    try:
++        return Recorder()
++    except Exception as e:
++        log.warning('diagnostic recorder unavailable (%s)', type(e).__name__)
++        return None
++
++
++def trace(vt, event, *, capture=False, **fields):
++    """Recorder failures never change the consultation behavior or publish anything."""
++    recorder = getattr(vt, 'diagnostics', None)
++    if recorder is None:
++        return
++    try:
++        recorder.observe(vt.page, event, capture=capture, **fields)
++    except Exception as e:
++        log.warning('diagnostic observation failed (%s)', type(e).__name__)
+--- a/agent/platform.py
++++ b/agent/platform.py
+@@ -13,6 +13,7 @@
+ from playwright.sync_api import BrowserContext, Page, sync_playwright
+ 
+ from .config import HEADLESS, PROFILE_DIR, SITE, VT_EMAIL, VT_PASSWORD
++from . import diagnostics
+ 
+ log = logging.getLogger("platform")
+ 
+@@ -51,11 +52,20 @@
+             viewport={"width": 1366, "height": 900}, args=["--disable-dev-shm-usage"])
+         self.page: Page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+         self.page.set_default_timeout(30000)
++        self.diagnostics = diagnostics.create()
++        diagnostics.trace(self, 'browser_start', capture=True)
+ 
+     def close(self):
+         try:
++            diagnostics.trace(self, 'browser_closing', capture=True)
+             self.ctx.close()
+         finally:
++            recorder = getattr(self, 'diagnostics', None)
++            if recorder:
++                try:
++                    recorder.close()
++                except Exception:
++                    pass
+             self._pw.stop()
+ 
+     # ── Connexion et statut ──
+@@ -142,10 +152,13 @@
+         return m.group(1).strip() if m else None
+ 
+     def accept(self) -> bool:
++        diagnostics.trace(self, 'accept_attempt', capture=True)
+         ok = self._click_text(SEL["accept"])
+         self.page.wait_for_timeout(2500)
+         self._click_text(SEL["banner_ok"])
+-        return ok and "/chat" in self.page.url
++        accepted = ok and "/chat" in self.page.url
++        diagnostics.trace(self, 'accept_result', capture=True, accepted=accepted)
++        return accepted
+ 
+     # ── Conversation en cours ──
+     def chat_ended(self) -> bool:
+@@ -157,7 +170,13 @@
+ 
+     def in_chat(self) -> bool:
+         # Une nouvelle demande affichée prouve que la plateforme a fini la consultation, même si sa fenêtre de fin change de texte.
+-        return self.on_chat_page() and not self.chat_ended() and not self.incoming_pseudo()
++        on_page = self.on_chat_page()
++        ended = self.chat_ended() if on_page else False
++        incoming = self.incoming_pseudo() if on_page and not ended else None
++        result = on_page and not ended and not incoming
++        diagnostics.trace(self, 'chat_state', on_chat_url=on_page, end_detected=ended,
++                          incoming_pseudo=incoming, considered_in_chat=bool(result))
++        return result
+ 
+     def chat_pseudo(self) -> str | None:
+         """Pseudo de la cliente du chat ouvert (la ligne sous « Quitter la consultation »)."""
+@@ -170,14 +189,17 @@
+ 
+     def dismiss_end(self) -> None:
+         """Ferme la fenêtre de fin (« J'ai compris ») pour revenir à l'accueil proprement."""
++        diagnostics.trace(self, 'dismiss_end_attempt', capture=True)
+         try:
+             for el in self.page.get_by_text(SEL["ended_ok"]).all():
+                 if el.is_visible():
+                     el.click(timeout=3000)
+                     self.page.wait_for_timeout(800)
++                    diagnostics.trace(self, 'dismiss_end_clicked', capture=True)
+                     return
+         except Exception as e:
+             log.info("fenêtre de fin non fermée : %s", e)
++            diagnostics.trace(self, 'dismiss_end_error', capture=True, error_type=type(e).__name__, error=str(e)[:1500])
+ 
+     def read_chat(self) -> tuple[list[str], int | None]:
+         """Messages affichés (dans l'ordre) et secondes restantes au minuteur."""
+@@ -202,13 +224,17 @@
+                 cur.append(line)
+         if cur:
+             msgs.append(" ".join(cur))
++        diagnostics.trace(self, 'chat_read', messages=[s[:1600] for s in msgs[-80:]],
++                          parsed_count=len(msgs), remaining_seconds=remaining)
+         return msgs, remaining
+ 
+     def send(self, message: str) -> bool:
++        diagnostics.trace(self, 'send_attempt', capture=True, intended_text=message, delivery_confirmed=False)
+         box = self.page.locator(SEL["chat_input"])
+         if not box.count():
+             boxes = [b for b in self.page.locator("textarea").all() if b.is_visible()]
+             if not boxes:
++                diagnostics.trace(self, 'send_no_input', capture=True, delivery_confirmed=False)
+                 return False
+             box = boxes[-1]
+         else:
+@@ -219,9 +245,13 @@
+             self.page.wait_for_timeout(250)
+             box.press("Enter")
+             self.page.wait_for_timeout(700)
++            diagnostics.trace(self, 'send_enter_pressed', capture=True, intended_text=message,
++                              delivery_confirmed=False, acknowledgement='not_checked_by_current_sender')
+             return True
+         except Exception as e:
+             log.warning("envoi impossible : %s%s", str(e).splitlines()[0], f" ; fenêtre ouverte : « {self._modal_text()} »")
++            diagnostics.trace(self, 'send_error', capture=True, intended_text=message,
++                              delivery_confirmed=False, error_type=type(e).__name__, error=str(e)[:1500], modal=self._modal_text())
+             return False
+ 
+     def _modal_text(self) -> str:
+--- a/agent/conversation.py
++++ b/agent/conversation.py
+@@ -7,7 +7,7 @@
+ import time
+ from datetime import datetime
+ 
+-from . import archive, brain, control, llm, memory, persona_store, telemetry
++from . import archive, brain, control, diagnostics, llm, memory, persona_store, telemetry
+ from .brain import Msg, Profile
+ from .config import WARN_SECONDS
+ from .platform import VoyanceTchat
+@@ -324,6 +324,7 @@
+             telemetry.write('UPDATE telemetry_consultations SET taken_over=1 WHERE id=?',
+                             (telemetry.state().get('consultation_id'),))
+             log.info("IA stoppée par Laura : elle reprend la consultation avec %s", self.pseudo)
++            diagnostics.trace(self.vt, 'human_takeover', capture=True)
+             self._beat(force=True)
+         return self.taken_over
+ 
+@@ -341,6 +342,11 @@
+                 hist.append(Msg("laura", body))
+             else:
+                 hist.append(Msg("client", body))
++        if hist[:min(len(hist), len(self.history))] != self.history[:min(len(hist), len(self.history))]:
++            diagnostics.trace(self.vt, 'history_prefix_changed', capture=True,
++                              before=[{'sender': m.sender, 'body': m.body[:1600]} for m in self.history[-80:]],
++                              after=[{'sender': m.sender, 'body': m.body[:1600]} for m in hist[-80:]],
++                              old_count=len(self.history), new_count=len(hist))
+         for m in hist[len(self.history):]:
+             if m.sender == "client":
+                 new_client = True
+@@ -355,9 +361,12 @@
+     def _send(self, text: str) -> bool:
+         text = brain.strip_periods(text)
+         if self._taken() or not text or not self.vt.in_chat():  # vérifié juste avant chaque envoi
++            diagnostics.trace(self.vt, 'publication_skipped', capture=True, intended_text=text,
++                              taken_over=self.taken_over, empty=not bool(text))
+             return False
+         with telemetry.span('publication_transport'):
+             sent = self.vt.send(text)
++        diagnostics.trace(self.vt, 'publication_result', transport_reported_success=sent, delivery_confirmed=False)
+         if sent:
+             self.sent.append(text)
+             self.last_sent_at = time.time()
+@@ -383,6 +392,8 @@
+             return bool(new) and not all(brain.is_trivial(x) for x in new)
+ 
+         def stop(i: int) -> bool:
++            diagnostics.trace(self.vt, 'reply_interrupted', capture=True, sent_parts=i,
++                              generated_parts=len(parts), unsent_parts=parts[i:])
+             log.info("la cliente écrit : réponse interrompue après %d/%d message(s)", i, len(parts))
+             self.interrupted_at = time.time()  # son nouveau message attend depuis (au moins) maintenant
+             self.unsent = parts[i:]  # gardé : la réponse suivante en reprend l'essentiel si c'est toujours juste
+@@ -414,6 +425,8 @@
+     @telemetry.consultation
+     def run(self):
+         log.info("consultation avec %s", self.pseudo)
++        diagnostics.trace(self.vt, 'consultation_start', capture=True, consultation_id=self.conv_id,
++                          pseudo=self.pseudo, resumed=self.resumed)
+         self._beat(force=True)
+         # Historique du client : déjà lu pendant la notification, sinon maintenant (second onglet).
+         history = self.client_history if self.client_history is not None else self.vt.client_history(self.pseudo)
+@@ -436,6 +449,8 @@
+         followed_up = 0.0  # dernière bulle après laquelle la relance de silence a déjà été tentée
+         waiting_since = None  # premier message de la cliente encore sans réponse (le temps déjà attendu compte)
+         while self.vt.in_chat():
++            diagnostics.trace(self.vt, 'heartbeat', paused=control.is_paused(), taken_over=self.taken_over,
++                              client_messages=self._client_count(), history_count=len(self.history))
+             self._beat()
+             if self._taken():
+                 # Laura répond elle-même : on ne lit plus (ses messages ne sont pas ceux de la cliente) et on n'écrit plus.
+@@ -465,9 +480,14 @@
+                 for_ai = unanswered_last(self.history, answered_upto)
+                 answered_before, answered_upto = answered_upto, n_client
+                 try:
++                    diagnostics.trace(self.vt, 'generation_start', capture=True, phase='main',
++                                      answered_before=answered_before, observed_client_count=n_client)
+                     telemetry.state()['kind'] = 'regeneration' if redone else 'main'
+                     kind, parts = generate_reply(for_ai, self.profile, unsent=self.unsent)
++                    diagnostics.trace(self.vt, 'generation_result', capture=True, kind=kind,
++                                      generated_parts=parts, publication_state='not_sent')
+                 except Exception as e:
++                    diagnostics.trace(self.vt, 'generation_error', capture=True, error_type=type(e).__name__)
+                     log.error("génération impossible : %s", e)
+                     kind, parts = "error", ["Petit souci de connexion de mon côté, je reviens vers vous tout de suite 😌"]
+                 log.info("réponse (%s) : %d message(s)%s", kind, len(parts), " (avec la fin non envoyée)" if self.unsent else "")
+@@ -502,7 +522,10 @@
+                 # Elle ne dit rien depuis 20 s après notre dernière bulle : l'IA donne ce qu'elle a annoncé, ou ne dit rien.
+                 followed_up = self.last_sent_at  # une seule fois par silence
+                 try:
++                    diagnostics.trace(self.vt, 'generation_start', capture=True, phase='silence')
+                     _, parts = generate_reply(self.history, self.profile, silence=True)
++                    diagnostics.trace(self.vt, 'generation_result', capture=True, phase='silence',
++                                      generated_parts=parts, publication_state='not_sent')
+                 except Exception as e:
+                     log.warning("relance après silence indisponible : %s", e)
+                     parts = []
+@@ -513,6 +536,7 @@
+                     followed_up = self.last_sent_at  # pas de deuxième relance d'affilée
+             time.sleep(1.0)
+         memory.finish(self.conv_id)
++        diagnostics.trace(self.vt, 'consultation_end', capture=True, taken_over=self.taken_over)
+         souvenirs_manager.after_consultation(self.pseudo, self.conv_id, history)  # consolidée en tâche de fond (sauf mode brut)
+         control.write_state(paused=control.is_paused(), consultation=None)
+         log.info("consultation terminée avec %s%s", self.pseudo, " (reprise par Laura)" if self.taken_over else "")
+--- a/agent/main.py
++++ b/agent/main.py
+@@ -3,11 +3,12 @@
+ Lancement : python -m agent.main
+ """
+ import logging
++from logging.handlers import RotatingFileHandler
+ import signal
+ import sys
+ import time
+ 
+-from . import control, memory, souvenirs
++from . import control, diagnostics, memory, souvenirs
+ from .souvenirs import manager as souvenirs_manager
+ from .config import _PROVIDER_RAW, AI_MODEL, AI_PROVIDER, API_KEY, API_KEY_NAME, AUTO_ONLINE, LOG_PATH, VT_EMAIL, VT_PASSWORD
+ from .conversation import Consultation
+@@ -17,7 +18,7 @@
+ HISTORY_BUDGET_S = 15.0  # la plateforme laisse 60 s pour accepter une demande
+ 
+ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s",
+-                    handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(LOG_PATH, encoding="utf-8")])
++                    handlers=[logging.StreamHandler(sys.stdout), RotatingFileHandler(LOG_PATH, maxBytes=5*1024**2, backupCount=5, encoding="utf-8")])
+ log = logging.getLogger("agent")
+ 
+ 
+@@ -55,10 +56,12 @@
+         try:
+             vt = VoyanceTchat()
+             vt.ensure_logged_in()
++            diagnostics.trace(vt, 'login_ready', capture=True)
+             log.info("connecté, statut : %s", vt.status())
+             last_check, last_beat, last_credits = 0.0, 0.0, 0.0
+             while not stop["now"]:
+                 paused = control.is_paused()
++                diagnostics.trace(vt, 'heartbeat', paused=paused, loop='waiting')
+                 if time.time() - last_beat > 10:
+                     last_beat = time.time()
+                     control.write_state(paused=paused, consultation=None)
+@@ -68,6 +71,7 @@
+                     # 60 s pour accepter : on lit d'abord l'historique du client (15 s au plus), puis on accepte.
+                     seen = time.time()
+                     log.info("demande entrante de %s", pseudo)
++                    diagnostics.trace(vt, 'incoming_request', capture=True, incoming_pseudo=pseudo)
+                     history = vt.client_history(pseudo, budget_s=HISTORY_BUDGET_S)
+                     log.info("historique lu en %.1f s : %d consultation(s) passée(s)", time.time() - seen, history.get("visits", 0))
+                     if vt.accept():
+@@ -105,6 +109,8 @@
+                     gains.record(vt.credits())
+                 time.sleep(1.0)
+         except Exception as e:
++            if vt:
++                diagnostics.trace(vt, 'agent_error', capture=True, error_type=type(e).__name__, error=str(e)[:1500])
+             log.exception("erreur, redémarrage dans 20 s : %s", e)
+             time.sleep(20)
+         finally:
+--- /dev/null
++++ b/tests/test_diagnostics.py
+@@ -0,0 +1,194 @@
++"""Bounded local evidence collection, with synthetic page data only."""
++from tests import test_control  # initializes isolated DATA_DIR
++import json
++import os
++import time
++from pathlib import Path
++import pytest
++from agent import config, conversation, diagnostics, memory
++from agent.brain import Msg
++from agent.platform import VoyanceTchat
++
++
++class Clock:
++    def __init__(self):
++        self.t = time.time()
++    def __call__(self):
++        return self.t
++    def advance(self, seconds):
++        self.t += seconds
++
++
++class Page:
++    url = config.SITE + '/chat/synthetic?token=never-store-this'
++    text = 'Minutes gratuites\n00:36:11\nRe'
++    password = False
++    modals = []
++    failed = False
++    def __init__(self):
++        self.screenshots = []
++    def locator(self, selector):
++        page = self
++        class Locator:
++            def count(self):
++                return int(page.password) if selector == 'input[type="password"]' else 0
++            def inner_text(self, **kw):
++                return page.text
++            def all(self):
++                if selector.startswith('dialog'):
++                    return [type('Modal', (), {'is_visible': lambda self: True, 'inner_text': lambda self, **kw: value})() for value in page.modals]
++                return []
++        return Locator()
++    def inner_text(self, selector):
++        return self.text
++    def screenshot(self, **kw):
++        self.screenshots.append(kw)
++        if self.failed:
++            raise TimeoutError('screen failed')
++        return b'JPEG-SYNTHETIC'
++
++
++@pytest.fixture
++def factory(tmp_path):
++    instances = []
++    def make(**kw):
++        clock = Clock()
++        rec = diagnostics.Recorder(tmp_path / str(len(instances)), clock=clock, monotonic=clock, watchdog=False, **kw)
++        instances.append(rec)
++        return rec, clock
++    yield make
++    for rec in instances:
++        rec.close()
++
++
++def events(rec):
++    return [json.loads(line) for line in (rec.root / 'events.jsonl').read_text(encoding='utf-8').splitlines()]
++
++
++def test_periodic_capture_without_message_or_click(factory):
++    rec, clock = factory()
++    page = Page()
++    rec.observe(page, 'heartbeat', paused=True)
++    clock.advance(19)
++    rec.observe(page, 'heartbeat', paused=True)
++    assert len(page.screenshots) == 1
++    clock.advance(1)
++    rec.observe(page, 'heartbeat', paused=True)
++    assert len(page.screenshots) == 2
++    assert all(s['type'] == 'jpeg' and s['full_page'] is False and s['mask'] for s in page.screenshots)
++    assert len(list(rec.captures.glob('*.json'))) == 2
++    assert sum(e['event'] == 'heartbeat' for e in events(rec)) == 2
++    assert 'never-store-this' not in ''.join(p.read_text(encoding='utf-8') for p in rec.captures.glob('*.json'))
++
++
++def test_idle_interval_and_forced_error_capture(factory):
++    rec, clock = factory()
++    page = Page()
++    page.url = config.SITE + '/utilisateur'
++    rec.observe(page, 'heartbeat')
++    clock.advance(20)
++    rec.observe(page, 'heartbeat')
++    assert len(page.screenshots) == 1
++    rec.observe(page, 'send_error', capture=True, delivery_confirmed=False)
++    assert len(page.screenshots) == 2
++    rec.observe(page, 'send_error', capture=True)
++    assert len(page.screenshots) == 2, 'Burst errors are bounded to one image per two seconds'
++
++
++def test_login_and_password_forms_never_captured(factory):
++    for sensitive_url, password in ((config.SITE+'/connexion', False), ('https://bank.invalid/', False), (config.SITE+'/chat/demo', True)):
++        rec, _ = factory()
++        page = Page()
++        page.url, page.password = sensitive_url, password
++        rec.observe(page, 'send_error', capture=True)
++        assert not page.screenshots
++        assert not list(rec.captures.iterdir())
++        assert any(e['event'] == 'capture_skipped' for e in events(rec))
++
++
++def test_secrets_redacted_and_drafts_not_marked_delivered(factory, monkeypatch):
++    rec, _ = factory()
++    monkeypatch.setattr(config, 'API_KEY', 'private-key-for-test')
++    monkeypatch.setattr(config, 'VT_PASSWORD', 'private-pass-for-test')
++    page = Page()
++    page.text = 'Text private-key-for-test private-pass-for-test'
++    rec.observe(page, 'consultation_start', consultation_id=35, pseudo='synthetic')
++    rec.observe(page, 'generation_result', generated_parts=['private-key-for-test'], publication_state='not_sent')
++    rec.observe(page, 'send_enter_pressed', delivery_confirmed=False)
++    text = (rec.root / 'events.jsonl').read_text(encoding='utf-8')
++    text += ''.join(p.read_text(encoding='utf-8') for p in rec.captures.glob('*.json'))
++    assert 'private-key-for-test' not in text and 'private-pass-for-test' not in text
++    assert '[REDACTED]' in text
++    assert all(e.get('consultation_id') == 35 for e in events(rec) if e['event'] in ('generation_result', 'send_enter_pressed'))
++    assert next(e for e in events(rec) if e['event'] == 'send_enter_pressed')['delivery_confirmed'] is False
++
++
++def test_retention_and_budget_never_touch_other_agent_data(factory):
++    rec, clock = factory(retention_days=1, max_bytes=600)
++    outside = rec.root.parent / 'memory.sqlite3'
++    outside.write_bytes(b'preserve')
++    for stem in ('a', 'b', 'c'):
++        (rec.captures / (stem+'.jpg')).write_bytes(b'x'*200)
++        (rec.captures / (stem+'.json')).write_bytes(b'x'*100)
++    old = rec.captures / 'old.jpg'
++    old.write_bytes(b'old')
++    os.utime(old, (clock()-172800, clock()-172800))
++    rec.prune(reserve=200)
++    assert not old.exists()
++    assert sum(p.stat().st_size for p in rec.captures.iterdir()) + 200 <= 600
++    assert outside.read_bytes() == b'preserve'
++    assert {p.stem for p in rec.captures.glob('*.jpg')} == {p.stem for p in rec.captures.glob('*.json')}
++
++
++def test_capture_failure_does_not_break_recorder_or_spam(factory):
++    rec, clock = factory()
++    page = Page()
++    page.failed = True
++    rec.observe(page, 'send_error', capture=True)
++    clock.advance(3)
++    rec.observe(page, 'send_error', capture=True)
++    assert len(page.screenshots) == 1
++    assert rec.capture_failures == 1
++    page.failed = False
++    clock.advance(10)
++    rec.observe(page, 'send_error', capture=True)
++    assert len(list(rec.captures.glob('*.jpg'))) == 1
++
++
++def test_watchdog_records_stall_and_recovery(factory):
++    rec, clock = factory()
++    clock.advance(61)
++    rec._check_stall()
++    rec._check_stall()
++    assert sum(e['event'] == 'main_loop_stalled' for e in events(rec)) == 1
++    assert (rec.root / 'stacks.log').stat().st_size > 0
++    rec.pulse()
++    assert any(e['event'] == 'main_loop_resumed' for e in events(rec))
++
++
++def test_same_length_history_mutation_and_modal_have_evidence(factory, monkeypatch):
++    rec, _ = factory()
++    page = Page()
++    page.text = "Minutes gratuites\n00:36:11\nRe\nVous avez manqué une demande de tchat de Camille à 01:11\nJ'ai compris"
++    page.modals = ["Vous avez manqué une demande de tchat de Camille à 01:11"]
++    vt = VoyanceTchat.__new__(VoyanceTchat)
++    vt.page, vt.diagnostics = page, rec
++    consultation = conversation.Consultation.__new__(conversation.Consultation)
++    consultation.vt, consultation.sent, consultation.history = vt, ['Re'], [Msg('laura', 'Re')]
++    consultation.conv_id, consultation.pseudo = 0, 'synthetic'
++    monkeypatch.setattr(memory, 'add', lambda *args: None)
++    consultation._refresh()
++    mutation = next(e for e in events(rec) if e['event'] == 'history_prefix_changed')
++    assert mutation['old_count'] == mutation['new_count'] == 1
++    assert mutation['before'][0]['sender'] == 'laura' and mutation['after'][0]['sender'] == 'client'
++    assert any(e['event'] == 'visible_modals_changed' and e['modals'] for e in events(rec))
++    meta = json.loads(next(rec.captures.glob('*.json')).read_text(encoding='utf-8'))
++    assert 'Camille' in meta['visible_page_text'] and meta['parser_observation']['parsed_count'] == 1
++
++
++def test_observation_failure_cannot_stop_a_consultation():
++    class Broken:
++        def observe(self, *args, **kw):
++            raise OSError('disk unavailable')
++    vt = type('VT', (), {'diagnostics': Broken(), 'page': Page()})()
++    diagnostics.trace(vt, 'send_attempt', capture=True)
