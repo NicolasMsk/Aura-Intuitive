@@ -1,0 +1,262 @@
+--- a/agent/platform.py
++++ b/agent/platform.py
+@@ -37,6 +37,7 @@
+     "chat_input": "textarea[placeholder='Type something...']",
+     "timer": re.compile(r"(\d{2}):(\d{2}):(\d{2})\s*\n+\s*Temps restant"),
+     "msg_time": re.compile(r"^\d{2}:\d{2}:\d{2}$"),
++    "missed_request": re.compile(r"Vous avez manqu[ée] une demande de tchat", re.I),
+     "history_path": "/utilisateur/historique-chat",
+     "history_link": "a[href^='/user/chat-history/']",
+     # « il y a 2 h », « 07 sept. », « 04 avr. 24 », « 15:51 07 oct. 24 », « hier… »
+@@ -213,9 +214,12 @@
+         result = on_page and not ended and not incoming
+         if result and not control.is_paused():
+             modal = self._modal_text()
+-            if re.search(r'Vous avez manqu[ée] une demande de tchat', modal, re.I):
+-                diagnostics.trace(self, 'chat_blocked_notice', capture=True, modal=modal)
+-                raise RuntimeError('chat_blocked_by_missed_request')
++            if SEL['missed_request'].search(modal):
++                self._dismiss_missed_request()
++                if self.incoming_pseudo() or self.chat_ended():
++                    return False
++                if SEL['missed_request'].search(self._modal_text()):
++                    self._confirm_chat_ui_failure('missed_request_notice')
+             # A stale /chat URL is not sufficient evidence of a live consultation.
+             # Observe the platform countdown without imposing a maximum chat duration.
+             match = SEL['timer'].search(self.page.inner_text('body'))
+@@ -228,14 +232,71 @@
+                 age = now-previous[1]
+                 limit = 30 if remaining is None else 10 if remaining == (0, 0, 0) else 90
+                 if age >= limit:
+-                    diagnostics.trace(self, 'chat_countdown_stalled', capture=True,
+-                                      remaining=remaining, unchanged_seconds=age)
+-                    raise RuntimeError('chat_countdown_missing_or_stalled')
++                    if getattr(self, '_countdown_warning', 'not_warned') != remaining:
++                        diagnostics.trace(self, 'chat_countdown_suspect', capture=True,
++                                          remaining=remaining, unchanged_seconds=age)
++                        self._countdown_warning = remaining
++                    self._confirm_chat_ui_failure('countdown_stalled')
++            if previous is None or previous[0] != remaining:
++                self._countdown_warning = 'not_warned'
++                if not SEL['missed_request'].search(self._modal_text()):
++                    self._chat_ui_failure = None
+         else:
+             self._chat_countdown = None
++            self._chat_ui_failure = None
+         diagnostics.trace(self, 'chat_state', on_chat_url=on_page, end_detected=ended,
+                           incoming_pseudo=incoming, considered_in_chat=bool(result))
+         return result
++
++    def _chat_input_operable(self):
++        """Actionability only: never focuses, types or sends a message."""
++        try:
++            for box in self.page.locator(SEL['chat_input']).all():
++                if box.is_visible() and box.is_enabled():
++                    box.click(trial=True, timeout=800)
++                    return True
++        except Exception:
++            pass
++        return False
++
++    def _confirm_chat_ui_failure(self, reason):
++        if control.is_paused() or self.incoming_pseudo() or self.chat_ended():
++            self._chat_ui_failure = None
++            return
++        if self._chat_input_operable():
++            self._chat_ui_failure = None
++            return
++        now = time.monotonic()
++        previous = getattr(self, '_chat_ui_failure', None)
++        if previous is None:
++            self._chat_ui_failure = now
++            diagnostics.trace(self, 'chat_ui_suspect', capture=True, reason=reason)
++        elif now-previous >= 15:
++            if control.is_paused() or self.incoming_pseudo() or self.chat_ended() or self._chat_input_operable():
++                self._chat_ui_failure = None
++                return
++            # A timer or a notification alone never disables a functioning chat.
++            diagnostics.trace(self, 'chat_ui_unavailable', capture=True, reason=reason,
++                              unavailable_seconds=now-previous)
++            raise RuntimeError('chat_ui_confirmed_unavailable')
++
++    def _dismiss_missed_request(self):
++        now = time.monotonic()
++        if now-getattr(self, '_missed_close_attempt', float('-inf')) < 5:
++            return
++        self._missed_close_attempt = now
++        diagnostics.trace(self, 'missed_notice_recovery', capture=True)
++        try:
++            for modal in reversed(self.page.locator('dialog[open], [role="dialog"], astro-island[opts*="ModalWrapper"]').all()):
++                if modal.is_visible() and SEL['missed_request'].search(modal.inner_text(timeout=500)):
++                    for button in modal.get_by_text(SEL['ended_ok']).all():
++                        if button.is_visible():
++                            button.click(timeout=1500)
++                            self.page.wait_for_timeout(200)
++                            diagnostics.trace(self, 'missed_notice_closed', capture=True)
++                            return
++        except Exception as e:
++            diagnostics.trace(self, 'missed_notice_close_failed', error_type=type(e).__name__)
+ 
+     def chat_pseudo(self) -> str | None:
+         """Pseudo de la cliente du chat ouvert (la ligne sous « Quitter la consultation »)."""
+@@ -268,6 +329,10 @@
+         if m:
+             remaining = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+         seg = text.split("Minutes gratuites", 1)[-1]
++        if SEL['missed_request'].search(self._modal_text()):
++            notice = SEL['missed_request'].search(seg)
++            if notice:
++                seg = seg[:notice.start()]
+         end = SEL["ended_cut"].search(seg)
+         if end:  # texte de la fenêtre de fin : ce n'est pas un message du client
+             seg = seg[:end.start()]
+@@ -316,7 +381,7 @@
+     def _modal_text(self) -> str:
+         """Texte de la fenêtre qui recouvre le chat (pour voir dans le journal ce que la plateforme affiche)."""
+         try:
+-            for el in reversed(self.page.locator("astro-island[opts*='ModalWrapper']").all()):
++            for el in reversed(self.page.locator('dialog[open], [role="dialog"], astro-island[opts*="ModalWrapper"]').all()):
+                 text = " ".join(el.inner_text(timeout=1000).split())
+                 if text and el.is_visible():
+                     return text[:200]
+--- a/tests/test_readiness.py
++++ b/tests/test_readiness.py
+@@ -107,9 +107,13 @@
+ 
+ 
+ def test_visible_missed_notification_cannot_trigger_llm(monkeypatch):
++    now = [100.0]
++    monkeypatch.setattr(platform.time, 'monotonic', lambda: now[0])
+     vt = vt_on(LIVE)
+     monkeypatch.setattr(vt, '_modal_text', lambda: 'Vous avez manqué une demande de tchat de Synthetic')
+-    with pytest.raises(RuntimeError, match='chat_blocked'):
++    assert vt.in_chat()  # a transient notice is not an immediate global stop
++    now[0] += 16
++    with pytest.raises(RuntimeError, match='confirmed_unavailable'):
+         vt.in_chat()
+     control.set_paused(True)
+     assert vt.in_chat()  # a human keeps control; no navigation or offline change
+@@ -165,7 +169,9 @@
+     vt = vt_on(text)
+     assert vt.in_chat()
+     now[0] += seconds
+-    with pytest.raises(RuntimeError, match='countdown'):
++    assert vt.in_chat()  # first suspicious clock + unusable input observation
++    now[0] += 16
++    with pytest.raises(RuntimeError, match='confirmed_unavailable'):
+         vt.in_chat()
+ 
+ 
+--- /dev/null
++++ b/tests/test_chat_guard.py
+@@ -0,0 +1,97 @@
++from tests import test_control
++from tests.test_platform import vt_on, LIVE
++from agent import control, platform
++import pytest
++
++
++@pytest.fixture(autouse=True)
++def active_clock(monkeypatch):
++    control.set_paused(False)
++    now = [100.0]
++    monkeypatch.setattr(platform.time, 'monotonic', lambda: now[0])
++    return now
++
++
++@pytest.mark.parametrize('text', [LIVE, LIVE.replace('00:04:12', '00:00:00'), LIVE.replace('00:04:12\nTemps restant', '')])
++def test_usable_chat_is_never_stopped_by_clock_alone(text, active_clock, monkeypatch):
++    vt = vt_on(text)
++    monkeypatch.setattr(vt, '_chat_input_operable', lambda: True)
++    assert vt.in_chat()
++    for _ in range(30):
++        active_clock[0] += 60
++        assert vt.in_chat()
++        assert not control.is_paused()
++
++
++def test_client_keeps_writing_with_a_frozen_timer(active_clock, monkeypatch):
++    vt = vt_on(LIVE)
++    monkeypatch.setattr(vt, '_chat_input_operable', lambda: True)
++    assert vt.in_chat()
++    for index in range(15):
++        active_clock[0] += 20
++        vt.page.text += f'\n10:00:{index:02}\nMessage fictif {index}'
++        assert vt.in_chat()
++    assert not control.is_paused()
++
++
++def test_transient_input_failure_does_not_accumulate(active_clock, monkeypatch):
++    vt = vt_on(LIVE)
++    usable = [False]
++    monkeypatch.setattr(vt, '_chat_input_operable', lambda: usable[0])
++    assert vt.in_chat()
++    active_clock[0] += 91
++    assert vt.in_chat()
++    active_clock[0] += 10
++    usable[0] = True
++    assert vt.in_chat() and vt._chat_ui_failure is None
++    active_clock[0] += 100
++    usable[0] = False
++    assert vt.in_chat()  # a fresh observation, not an instant fault
++
++
++def test_missed_notice_alone_does_not_stop_usable_chat(active_clock, monkeypatch):
++    vt = vt_on(LIVE)
++    monkeypatch.setattr(vt, '_modal_text', lambda: 'Vous avez manqué une demande de tchat de Synthetic')
++    monkeypatch.setattr(vt, '_chat_input_operable', lambda: True)
++    assert vt.in_chat()
++    active_clock[0] += 600
++    assert vt.in_chat() and not control.is_paused()
++
++
++def test_known_notice_never_becomes_a_customer_message(monkeypatch):
++    notice = "Vous avez manqué une demande de tchat de Synthetic\nJ'ai compris"
++    vt = vt_on("Minutes gratuites\n10:00:00\nBonjour\n"+notice)
++    monkeypatch.setattr(vt, '_modal_text', lambda: notice)
++    assert vt.read_chat()[0] == ['Bonjour']
++
++
++def test_known_notice_is_recovered_without_ending_chat(active_clock, monkeypatch):
++    vt = vt_on(LIVE)
++    visible = [True]
++    monkeypatch.setattr(vt, '_modal_text', lambda: 'Vous avez manqué une demande de tchat' if visible[0] else '?')
++    monkeypatch.setattr(vt, '_dismiss_missed_request', lambda: visible.__setitem__(0, False))
++    assert vt.in_chat() and not visible[0] and not control.is_paused()
++
++
++def test_manual_pause_does_not_attempt_notice_recovery(monkeypatch):
++    control.set_paused(True)
++    vt = vt_on(LIVE)
++    monkeypatch.setattr(vt, '_modal_text', lambda: 'Vous avez manqué une demande de tchat')
++    monkeypatch.setattr(vt, '_dismiss_missed_request', lambda: pytest.fail('must not operate human chat'))
++    assert vt.in_chat()
++
++
++@pytest.mark.parametrize('context', ['incoming', 'pause', 'end'])
++def test_context_change_during_final_ui_probe_cancels_fault(context, active_clock, monkeypatch):
++    vt = vt_on(LIVE)
++    changed = [False]
++    vt._chat_ui_failure = active_clock[0]-20
++    def probe():
++        changed[0] = True
++        if context == 'pause': control.set_paused(True)
++        return False
++    monkeypatch.setattr(vt, '_chat_input_operable', probe)
++    monkeypatch.setattr(vt, 'incoming_pseudo', lambda: 'Synthetic' if changed[0] and context == 'incoming' else None)
++    monkeypatch.setattr(vt, 'chat_ended', lambda: changed[0] and context == 'end')
++    vt._confirm_chat_ui_failure('countdown_stalled')
++    assert vt._chat_ui_failure is None
+--- a/tests/test_diagnostics.py
++++ b/tests/test_diagnostics.py
+@@ -169,8 +169,8 @@
+ def test_same_length_history_mutation_and_modal_have_evidence(factory, monkeypatch):
+     rec, _ = factory()
+     page = Page()
+-    page.text = "Minutes gratuites\n00:36:11\nRe\nVous avez manqué une demande de tchat de Camille à 01:11\nJ'ai compris"
+-    page.modals = ["Vous avez manqué une demande de tchat de Camille à 01:11"]
++    page.text = "Minutes gratuites\n00:36:11\nRe\nFenêtre inconnue avec Camille"
++    page.modals = ["Fenêtre inconnue avec Camille"]
+     vt = VoyanceTchat.__new__(VoyanceTchat)
+     vt.page, vt.diagnostics = page, rec
+     consultation = conversation.Consultation.__new__(conversation.Consultation)
