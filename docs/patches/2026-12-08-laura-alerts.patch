@@ -1,0 +1,330 @@
+--- /dev/null
++++ b/agent/alerts.py
+@@ -0,0 +1,137 @@
++"""Private operational email outbox, independent from the browser thread."""
++from __future__ import annotations
++
++from datetime import datetime
++from contextlib import contextmanager
++import hashlib
++import json
++import logging
++import os
++import re
++import sqlite3
++import threading
++import time
++import urllib.error
++import urllib.request
++from zoneinfo import ZoneInfo
++
++from . import config
++
++log = logging.getLogger('alerts')
++DB = config.DATA / 'alerts.sqlite3'
++
++
++def settings():
++    recipients = tuple(dict.fromkeys(x.strip() for x in os.environ.get('ALERT_EMAIL_TO', '').split(',') if x.strip()))
++    sender = os.environ.get('EMAIL_FROM', '').strip()
++    key = os.environ.get('RESEND_API_KEY', '').strip()
++    if not key or not sender or not recipients:
++        return None
++    if any(not re.fullmatch(r'[^\s@,]+@[^\s@,]+\.[^\s@,]+', x) for x in recipients):
++        return None
++    return sender, recipients, key
++
++
++@contextmanager
++def connect():
++    db = sqlite3.connect(DB, timeout=5)
++    db.row_factory = sqlite3.Row
++    db.execute('''CREATE TABLE IF NOT EXISTS email_outbox (
++        id TEXT PRIMARY KEY, incident TEXT NOT NULL, created REAL NOT NULL,
++        payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
++        attempts INTEGER NOT NULL DEFAULT 0, next_attempt REAL NOT NULL DEFAULT 0,
++        provider_id TEXT, last_error TEXT)''')
++    DB.chmod(0o600)
++    try:
++        with db:
++            yield db
++    finally:
++        db.close()
++
++
++def enqueue(incident, reason, *, offline_confirmed=None, test=False):
++    """One stable message per incident and recipient, surviving process restarts."""
++    try:
++        configured = settings()
++        if not configured:
++            log.error('Alerte mail indisponible : configuration manquante')
++            return False
++        sender, recipients, _ = configured
++        # Codes only: never copy exceptions, customer text, screenshots or secret URLs.
++        code = reason if re.fullmatch(r'[A-Za-z0-9_:.-]{1,120}', reason) else 'incident_technique'
++        at = time.time()
++        stamp = datetime.fromtimestamp(at, ZoneInfo('Europe/Paris')).strftime('%d/%m/%Y à %H:%M:%S (%Z)')
++        state = ('Le site confirme le statut Hors ligne.' if offline_confirmed is True else
++                 'Le passage hors ligne n’est pas confirmé : le bot réessaie.' if offline_confirmed is False else
++                 'La boucle du bot ne répond plus. Le statut du site doit être vérifié.')
++        body = (f'Une anomalie a été détectée sur le bot Laura le {stamp}.\n\n'
++                f'Incident : {code}\n{state}\n\n'
++                'Pour une mise en sécurité, l’IA reste en pause jusqu’à une relance manuelle avec contrôle de disponibilité.\n'
++                'Vérifie Laura avant de la relancer. Les journaux et captures restent sur Scaleway.\n'
++                'Aucune donnée de consultation n’est jointe à ce message.\n\nAura Intuitive')
++        if test:
++            body = ('Ceci est un test de configuration des alertes de Laura. Aucun nouvel incident n’est signalé.\n'
++                    'Tu recevras un mail à cette adresse si le bot détecte un blocage ou se met en sécurité.\n\nAura Intuitive')
++        with connect() as db:
++            for recipient in recipients:
++                identifier = hashlib.sha256((incident+'|'+recipient).encode()).hexdigest()
++                payload = {'from': sender, 'to': [recipient], 'subject': '[Aura] '+('TEST des alertes — bot Laura' if test else 'Alerte technique — bot Laura'), 'text': body}
++                db.execute('INSERT OR IGNORE INTO email_outbox (id,incident,created,payload) VALUES (?,?,?,?)',
++                           (identifier, incident, at, json.dumps(payload, ensure_ascii=False)))
++        return True
++    except Exception as e:
++        log.error('Alerte mail non enregistree (%s)', type(e).__name__)
++        return False
++
++
++def deliver_due(*, opener=urllib.request.urlopen):
++    configured = settings()
++    if not configured:
++        return
++    with connect() as db:
++        rows = db.execute("SELECT * FROM email_outbox WHERE status='pending' AND next_attempt<=? ORDER BY created LIMIT 2", (time.time(),)).fetchall()
++        for row in rows:
++            attempts = row['attempts']+1
++            # Provider idempotency expires after 24h. Never retry this payload beyond 23h.
++            if time.time()-row['created'] >= 23*3600:
++                db.execute("UPDATE email_outbox SET status='failed',last_error='retry_window_expired' WHERE id=?", (row['id'],))
++                db.commit()
++                continue
++            request = urllib.request.Request('https://api.resend.com/emails', data=row['payload'].encode('utf-8'),
++                headers={'Authorization': 'Bearer '+configured[2], 'Content-Type': 'application/json',
++                         'Idempotency-Key': 'laura-alert/'+row['id'], 'User-Agent': 'Laura-Alerts/1.0'}, method='POST')
++            try:
++                with opener(request, timeout=8) as response:
++                    result = json.loads(response.read(65536))
++                if not isinstance(result.get('id'), str) or not result['id']:
++                    raise ValueError('missing_provider_id')
++                db.execute("UPDATE email_outbox SET status='accepted',provider_id=?,attempts=?,last_error=NULL WHERE id=?",
++                           (result['id'], attempts, row['id']))
++                log.info('Alerte acceptee par le fournisseur (%s)', row['id'][:12])
++            except Exception as e:
++                http_code = e.code if isinstance(e, urllib.error.HTTPError) else None
++                permanent = http_code is not None and 400 <= http_code < 500 and http_code not in (408, 409, 429)
++                failed = permanent or attempts >= 6
++                error = 'http_'+str(http_code) if http_code else type(e).__name__
++                db.execute('UPDATE email_outbox SET status=?,attempts=?,next_attempt=?,last_error=? WHERE id=?',
++                           ('failed' if failed else 'pending', attempts, time.time()+min(900, 60*2**(attempts-1)), error, row['id']))
++                log.error('Envoi alerte %s (%s)', 'abandonne' if failed else 'a reprendre', error)
++            db.commit()
++        db.execute("DELETE FROM email_outbox WHERE status!='pending' AND created<?", (time.time()-30*86400,))
++
++
++def start(stop):
++    def worker():
++        wait = threading.Event()
++        while not stop['now']:
++            try:
++                deliver_due()
++            except Exception as e:
++                log.error('Worker alertes indisponible (%s)', type(e).__name__)
++            for _ in range(5):
++                if stop['now']:
++                    return
++                wait.wait(1)
++    thread = threading.Thread(target=worker, name='laura-email-alerts', daemon=True)
++    thread.start()
++    return thread
+--- a/agent/diagnostics.py
++++ b/agent/diagnostics.py
+@@ -92,8 +92,8 @@
+             return [self._safe(v) for v in value[:100]]
+         if not isinstance(value, str):
+             return value
+-        for name in ('API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY', 'VT_PASSWORD'):
+-            secret = getattr(config, name, '')
++        for name in ('API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY', 'VT_PASSWORD', 'RESEND_API_KEY'):
++            secret = getattr(config, name, '') or os.environ.get(name, '')
+             if secret:
+                 value = value.replace(secret, '[REDACTED]')
+         value = re.sub(r'https?://[^\s<>"\']+', lambda m: _url(m.group()), value)
+@@ -132,6 +132,8 @@
+                 faulthandler.dump_traceback(file=f, all_threads=True)
+             self._write('main_loop_stalled', gap_seconds=round(gap, 3), stacks='stacks.log',
+                         screenshot_available=False)
++            from . import alerts
++            alerts.enqueue('loop-stalled-'+self.run_id, 'main_loop_stalled')
+ 
+     def _watchdog(self):
+         while not self.stop_event.wait(5):
+--- a/agent/readiness.py
++++ b/agent/readiness.py
+@@ -1,8 +1,9 @@
+ """Fail closed when the platform cannot be proven ready. Never accepts a request."""
+ import logging
+ import time
++import uuid
+ 
+-from . import config, control, diagnostics
++from . import alerts, config, control, diagnostics
+ 
+ log = logging.getLogger('readiness')
+ FAULT = config.DATA / 'availability-fault.json'
+@@ -14,7 +15,11 @@
+ 
+ def take_offline(vt, reason):
+     """Latch before browser I/O; offline is only confirmed by a subsequent read."""
+-    control._write(FAULT, {'reason': reason, 'at': time.time(), 'offline_confirmed': False})
++    previous = fault()
++    data = {'reason': reason, 'at': previous.get('at', time.time()),
++            'incident_id': previous.get('incident_id') or uuid.uuid4().hex,
++            'offline_confirmed': False}
++    control._write(FAULT, data)
+     control.set_paused(True)
+     diagnostics.trace(vt, 'availability_fault', capture=True, reason=reason)
+     confirmed, status = False, 'inconnu'
+@@ -27,12 +32,12 @@
+         confirmed = status.casefold() == 'hors ligne'
+     except Exception as e:
+         diagnostics.trace(vt, 'offline_error', capture=True, error_type=type(e).__name__)
+-    data = fault()
+     data.update(offline_confirmed=confirmed, last_attempt=time.time())
+     control._write(FAULT, data)
+     control.write_state(availability={'ready': False, **data}, platform_status=status)
+     diagnostics.trace(vt, 'offline_result', capture=True, confirmed=confirmed, status=status)
+     log.error('Disponibilite bloquee : %s ; hors ligne confirme=%s', reason, confirmed)
++    alerts.enqueue(data['incident_id'], reason, offline_confirmed=confirmed)
+     return False
+ 
+ 
+--- a/agent/main.py
++++ b/agent/main.py
+@@ -8,7 +8,7 @@
+ import sys
+ import time
+ 
+-from . import control, diagnostics, memory, readiness, souvenirs
++from . import alerts, control, diagnostics, memory, readiness, souvenirs
+ from .souvenirs import manager as souvenirs_manager
+ from .config import _PROVIDER_RAW, AI_MODEL, AI_PROVIDER, API_KEY, API_KEY_NAME, AUTO_ONLINE, LOG_PATH, VT_EMAIL, VT_PASSWORD
+ from .conversation import Consultation
+@@ -46,6 +46,7 @@
+     stop = {"now": False}
+     signal.signal(signal.SIGTERM, lambda *_: stop.update(now=True))
+     signal.signal(signal.SIGINT, lambda *_: stop.update(now=True))
++    alerts.start(stop)
+     log.info("mémoire : mode %s", souvenirs.MODE)
+     souvenirs_manager.start_worker(stop)  # consolidation des souvenirs et purge à 12 mois (inactive en mode brut)
+ 
+--- /dev/null
++++ b/tests/test_alerts.py
+@@ -0,0 +1,96 @@
++from tests import test_control
++from agent import alerts, readiness
++from tests.test_readiness import VT
++import json
++import urllib.error
++import pytest
++
++
++@pytest.fixture(autouse=True)
++def isolated(tmp_path, monkeypatch):
++    monkeypatch.setattr(alerts, 'DB', tmp_path / 'alerts.sqlite3')
++    monkeypatch.setattr(readiness, 'FAULT', tmp_path / 'fault.json')
++    monkeypatch.setenv('RESEND_API_KEY', 'secret-test-only')
++    monkeypatch.setenv('EMAIL_FROM', 'Aura <aura@example.test>')
++    monkeypatch.setenv('ALERT_EMAIL_TO', 'first@example.test,second@example.test')
++
++
++def rows():
++    with alerts.connect() as db:
++        return [dict(row) for row in db.execute('SELECT * FROM email_outbox ORDER BY id')]
++
++
++class Response:
++    def __init__(self, value=None): self.value = value or {'id': 'test-mail'}
++    def __enter__(self): return self
++    def __exit__(self, *args): pass
++    def read(self, n): return json.dumps(self.value).encode()
++
++
++def test_two_private_emails_once_per_incident():
++    assert alerts.enqueue('same', 'browser_blocked', offline_confirmed=False)
++    assert alerts.enqueue('same', 'browser_blocked', offline_confirmed=True)
++    assert len(rows()) == 2
++    requests = []
++    def send(request, timeout): requests.append(request); assert timeout == 8; return Response()
++    alerts.deliver_due(opener=send)
++    alerts.deliver_due(opener=send)
++    assert len(requests) == 2
++    assert {row['status'] for row in rows()} == {'accepted'}
++    for request in requests:
++        payload = json.loads(request.data)
++        assert payload['from'] == 'Aura <aura@example.test>' and len(payload['to']) == 1
++        assert 'attachments' not in payload and 'secret-test-only' not in payload['text']
++        assert request.get_header('Idempotency-key').startswith('laura-alert/')
++
++
++def test_retry_keeps_exact_payload_and_idempotency_after_reopen(monkeypatch):
++    alerts.enqueue('incident', 'browser_blocked')
++    seen = []
++    def fail(request, timeout): seen.append((request.data, request.get_header('Idempotency-key'))); raise TimeoutError('secret')
++    alerts.deliver_due(opener=fail)
++    assert all(row['status'] == 'pending' and row['attempts'] == 1 for row in rows())
++    with alerts.connect() as db: db.execute('UPDATE email_outbox SET next_attempt=0')
++    def send(request, timeout): assert (request.data, request.get_header('Idempotency-key')) in seen; return Response()
++    alerts.deliver_due(opener=send)
++    assert all(row['status'] == 'accepted' for row in rows())
++
++
++def test_permanent_failure_and_expired_window_do_not_send_again():
++    alerts.enqueue('incident', 'check_failed:TimeoutError')
++    def denied(request, timeout): raise urllib.error.HTTPError(request.full_url, 401, 'no', {}, None)
++    alerts.deliver_due(opener=denied)
++    assert all(row['status'] == 'failed' and row['last_error'] == 'http_401' for row in rows())
++    alerts.enqueue('expired', 'browser_blocked')
++    with alerts.connect() as db: db.execute("UPDATE email_outbox SET created=0 WHERE status='pending'")
++    def no_send(*args, **kw): pytest.fail('must not send beyond provider deduplication window')
++    alerts.deliver_due(opener=no_send)
++    assert all(row['status'] == 'failed' for row in rows())
++
++
++def test_retry_exhaustion_and_missing_provider_id():
++    alerts.enqueue('incident', 'browser_blocked')
++    with alerts.connect() as db: db.execute('UPDATE email_outbox SET attempts=5')
++    alerts.deliver_due(opener=lambda *a, **k: Response({'error': 'no id'}))
++    assert all(row['status'] == 'failed' and row['attempts'] == 6 for row in rows())
++
++
++def test_untrusted_text_never_enters_mail():
++    alerts.enqueue('incident', 'customer details and secret URL ?')
++    assert all('incident_technique' in row['payload'] and 'customer details' not in row['payload'] for row in rows())
++
++
++def test_missing_config_and_disk_error_do_not_break_safety(monkeypatch):
++    monkeypatch.delenv('RESEND_API_KEY')
++    assert not alerts.enqueue('incident', 'browser_blocked')
++    monkeypatch.setenv('RESEND_API_KEY', 'secret-test')
++    monkeypatch.setattr(alerts, 'DB', alerts.DB.parent / 'absent' / 'alerts.sqlite3')
++    assert not readiness.take_offline(VT(), 'browser_blocked')
++    assert readiness.fault()['offline_confirmed']
++
++
++def test_safety_retries_preserve_incident_and_single_notification():
++    readiness.take_offline(VT(), 'blocked')
++    incident = readiness.fault()['incident_id']
++    readiness.take_offline(VT(), 'blocked')
++    assert readiness.fault()['incident_id'] == incident and len(rows()) == 2
+--- a/tests/test_resume.py
++++ b/tests/test_resume.py
+@@ -102,6 +102,7 @@
+     for name, value in {"AI_PROVIDER": "grok", "VT_EMAIL": "x", "VT_PASSWORD": "x", "API_KEY": "x"}.items():
+         monkeypatch.setattr(main, name, value)
+     monkeypatch.setattr(main, "VoyanceTchat", lambda: vt)
++    monkeypatch.setattr(main.alerts, "start", lambda stop: None)
+     monkeypatch.setattr(main, "Consultation", FakeConsultation)
+     monkeypatch.setattr(main.memory, "recent_sent", lambda pseudo: ["Coucou Laetitia"])
+     monkeypatch.setattr(main.control, "is_paused", lambda: seq[0] if len(seq) == 1 else seq.pop(0))
