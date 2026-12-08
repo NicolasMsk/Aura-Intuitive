@@ -1,0 +1,436 @@
+--- /dev/null
++++ b/agent/readiness.py
+@@ -0,0 +1,82 @@
++"""Fail closed when the platform cannot be proven ready. Never accepts a request."""
++import logging
++import time
++
++from . import config, control, diagnostics
++
++log = logging.getLogger('readiness')
++FAULT = config.DATA / 'availability-fault.json'
++
++
++def fault():
++    return control._read(FAULT)
++
++
++def take_offline(vt, reason):
++    """Latch before browser I/O; offline is only confirmed by a subsequent read."""
++    control._write(FAULT, {'reason': reason, 'at': time.time(), 'offline_confirmed': False})
++    control.set_paused(True)
++    diagnostics.trace(vt, 'availability_fault', capture=True, reason=reason)
++    confirmed, status = False, 'inconnu'
++    try:
++        # A stale chat can hide the status control. Do not click 'leave consultation'.
++        if vt.on_chat_page():
++            vt.goto('/')
++        vt.set_status('Hors ligne')
++        status = vt.status()
++        confirmed = status.casefold() == 'hors ligne'
++    except Exception as e:
++        diagnostics.trace(vt, 'offline_error', capture=True, error_type=type(e).__name__)
++    data = fault()
++    data.update(offline_confirmed=confirmed, last_attempt=time.time())
++    control._write(FAULT, data)
++    control.write_state(availability={'ready': False, **data}, platform_status=status)
++    diagnostics.trace(vt, 'offline_result', capture=True, confirmed=confirmed, status=status)
++    log.error('Disponibilite bloquee : %s ; hors ligne confirme=%s', reason, confirmed)
++    return False
++
++
++def check(vt, *, return_home=False, auto_online=True):
++    """One recovery attempt, then latch. A human pause never becomes auto-online."""
++    try:
++        diagnostics.trace(vt, 'availability_check', capture=True, return_home=return_home)
++        if return_home:
++            vt.dismiss_end()
++            if not vt.incoming_pseudo():
++                vt.goto('/')
++        last_reason = 'not_checked'
++        for attempt in range(2):
++            ok, last_reason = vt.ready_for_request()
++            if ok:
++                # Check immediately before changing status, including a pause during recovery.
++                if auto_online and not control.is_paused() and not vt.incoming_pseudo():
++                    if vt.set_status('En ligne').casefold() != 'en ligne':
++                        raise RuntimeError('online_status_not_confirmed')
++                    ok, last_reason = vt.ready_for_request()
++                    if not ok:
++                        raise RuntimeError(last_reason)
++                # A previous safety fault is only cleared after explicit manual resume.
++                if fault() and control.is_paused():
++                    return False
++                FAULT.unlink(missing_ok=True)
++                control.write_state(availability={'ready': True, 'checked_at': time.time()},
++                                    platform_status=vt.status())
++                diagnostics.trace(vt, 'availability_ready', capture=True, attempt=attempt)
++                return True
++            diagnostics.trace(vt, 'availability_not_ready', capture=True, reason=last_reason, attempt=attempt)
++            if attempt == 0:
++                # Preserve a real incoming request; reloading it could lose the customer.
++                if vt.incoming_pseudo():
++                    break
++                vt.dismiss_end()
++                vt.goto('/')
++                vt.ensure_logged_in()
++        return take_offline(vt, last_reason)
++    except Exception as e:
++        return take_offline(vt, 'check_failed:' + type(e).__name__)
++
++
++def maintain_fault(vt):
++    data = fault()
++    if data and not data.get('offline_confirmed') and time.time()-data.get('last_attempt', 0) >= 15:
++        take_offline(vt, data.get('reason', 'unknown'))
+--- a/agent/platform.py
++++ b/agent/platform.py
+@@ -13,7 +13,7 @@
+ from playwright.sync_api import BrowserContext, Page, sync_playwright
+ 
+ from .config import HEADLESS, PROFILE_DIR, SITE, VT_EMAIL, VT_PASSWORD
+-from . import diagnostics
++from . import control, diagnostics
+ 
+ log = logging.getLogger("platform")
+ 
+@@ -160,6 +160,34 @@
+         diagnostics.trace(self, 'accept_result', capture=True, accepted=accepted)
+         return accepted
+ 
++    def ready_for_request(self) -> tuple[bool, str]:
++        """Probe actual controls without accepting a customer or toggling status."""
++        if self.incoming_pseudo():
++            try:
++                button = self.page.get_by_text(SEL['accept'], exact=True)
++                visible = [el for el in button.all() if el.is_visible()]
++                if len(visible) != 1:
++                    return False, 'incoming_accept_control_missing'
++                visible[0].click(trial=True, timeout=2500)
++                return True, 'incoming_accept_control_usable'
++            except Exception:
++                return False, 'incoming_accept_control_blocked'
++        if self.on_chat_page():
++            return False, 'still_on_chat_page'
++        if self.status().casefold() not in ('en ligne', 'hors ligne', 'occupé'):
++            return False, 'session_or_status_unknown'
++        for modal in self.page.locator('dialog[open], [role="dialog"], astro-island[opts*="ModalWrapper"]').all():
++            if modal.is_visible() and modal.inner_text(timeout=1000).strip():
++                return False, 'blocking_modal'
++        button = self._status_button()
++        if button is None:
++            return False, 'status_control_missing'
++        try:
++            button.click(trial=True, timeout=2500)
++        except Exception:
++            return False, 'status_control_blocked'
++        return True, 'waiting_controls_usable'
++
+     # ── Conversation en cours ──
+     def chat_ended(self) -> bool:
+         """Fenêtre « Consultation terminée » (fin par le client ou crédit épuisé) : l'adresse, elle, ne change pas."""
+@@ -174,6 +202,28 @@
+         ended = self.chat_ended() if on_page else False
+         incoming = self.incoming_pseudo() if on_page and not ended else None
+         result = on_page and not ended and not incoming
++        if result and not control.is_paused():
++            modal = self._modal_text()
++            if re.search(r'Vous avez manqu[ée] une demande de tchat', modal, re.I):
++                diagnostics.trace(self, 'chat_blocked_notice', capture=True, modal=modal)
++                raise RuntimeError('chat_blocked_by_missed_request')
++            # A stale /chat URL is not sufficient evidence of a live consultation.
++            # Observe the platform countdown without imposing a maximum chat duration.
++            match = SEL['timer'].search(self.page.inner_text('body'))
++            remaining = tuple(map(int, match.groups())) if match else None
++            now = time.monotonic()
++            previous = getattr(self, '_chat_countdown', None)
++            if previous is None or previous[0] != remaining:
++                self._chat_countdown = (remaining, now)
++            else:
++                age = now-previous[1]
++                limit = 30 if remaining is None else 10 if remaining == (0, 0, 0) else 90
++                if age >= limit:
++                    diagnostics.trace(self, 'chat_countdown_stalled', capture=True,
++                                      remaining=remaining, unchanged_seconds=age)
++                    raise RuntimeError('chat_countdown_missing_or_stalled')
++        else:
++            self._chat_countdown = None
+         diagnostics.trace(self, 'chat_state', on_chat_url=on_page, end_detected=ended,
+                           incoming_pseudo=incoming, considered_in_chat=bool(result))
+         return result
+--- a/agent/main.py
++++ b/agent/main.py
+@@ -8,7 +8,7 @@
+ import sys
+ import time
+ 
+-from . import control, diagnostics, memory, souvenirs
++from . import control, diagnostics, memory, readiness, souvenirs
+ from .souvenirs import manager as souvenirs_manager
+ from .config import _PROVIDER_RAW, AI_MODEL, AI_PROVIDER, API_KEY, API_KEY_NAME, AUTO_ONLINE, LOG_PATH, VT_EMAIL, VT_PASSWORD
+ from .conversation import Consultation
+@@ -29,11 +29,9 @@
+         laura_has.add(consultation.pseudo)
+ 
+ 
+-def after_consultation(vt) -> None:
++def after_consultation(vt) -> bool:
+     """Fin de consultation : fenêtre de fin fermée, retour à l'accueil (sauf demande déjà affichée : recharger la ferait disparaître)."""
+-    vt.dismiss_end()
+-    if not vt.incoming_pseudo():
+-        vt.goto("/")
++    return readiness.check(vt, return_home=True, auto_online=AUTO_ONLINE)
+ 
+ 
+ def main():
+@@ -58,22 +56,33 @@
+             vt.ensure_logged_in()
+             diagnostics.trace(vt, 'login_ready', capture=True)
+             log.info("connecté, statut : %s", vt.status())
++            if not vt.on_chat_page() and not readiness.fault():
++                readiness.check(vt, auto_online=False)
+             last_check, last_beat, last_credits = 0.0, 0.0, 0.0
+             while not stop["now"]:
+                 paused = control.is_paused()
+                 diagnostics.trace(vt, 'heartbeat', paused=paused, loop='waiting')
++                if readiness.fault():
++                    if paused:
++                        readiness.maintain_fault(vt)
++                    elif not readiness.check(vt, return_home=True, auto_online=AUTO_ONLINE):
++                        continue
+                 if time.time() - last_beat > 10:
+                     last_beat = time.time()
+                     control.write_state(paused=paused, consultation=None)
+                 # IA stoppée par Laura : on ne prend aucune demande et on ne touche pas au statut.
+                 pseudo = None if paused else vt.incoming_pseudo()
+                 if pseudo:
++                    if not readiness.check(vt, auto_online=False):
++                        continue
+                     # 60 s pour accepter : on lit d'abord l'historique du client (15 s au plus), puis on accepte.
+                     seen = time.time()
+                     log.info("demande entrante de %s", pseudo)
+                     diagnostics.trace(vt, 'incoming_request', capture=True, incoming_pseudo=pseudo)
+                     history = vt.client_history(pseudo, budget_s=HISTORY_BUDGET_S)
+                     log.info("historique lu en %.1f s : %d consultation(s) passée(s)", time.time() - seen, history.get("visits", 0))
++                    if control.is_paused():
++                        continue
+                     if vt.accept():
+                         log.info("accepté %.1f s après la notification", time.time() - seen)
+                         run_consultation(vt, Consultation(vt, pseudo, history), laura_has)
+@@ -98,11 +107,7 @@
+                 if time.time() - last_check > 60 and not paused and not vt.on_chat_page():
+                     last_check = time.time()
+                     vt.ensure_logged_in()
+-                    status = vt.status()
+-                    if AUTO_ONLINE and status.lower() != "en ligne":
+-                        status = vt.set_status("En ligne")
+-                        log.info("statut → %s", status)
+-                    control.write_state(platform_status=status)
++                    readiness.check(vt, auto_online=AUTO_ONLINE)
+                 # Toutes les heures et après chaque consultation : solde de crédits de Laura (lu dans l'en-tête, hors chat).
+                 if time.time() - last_credits > 3600 and not vt.on_chat_page():
+                     last_credits = time.time()
+@@ -111,6 +116,8 @@
+         except Exception as e:
+             if vt:
+                 diagnostics.trace(vt, 'agent_error', capture=True, error_type=type(e).__name__, error=str(e)[:1500])
++                if not control.is_paused():
++                    readiness.take_offline(vt, 'agent_error:' + type(e).__name__)
+             log.exception("erreur, redémarrage dans 20 s : %s", e)
+             time.sleep(20)
+         finally:
+--- /dev/null
++++ b/tests/test_readiness.py
+@@ -0,0 +1,173 @@
++from tests import test_control  # isolate data before importing main
++from agent import control, readiness
++from agent.platform import VoyanceTchat
++from agent import platform
++from tests.test_platform import vt_on, LIVE
++
++import pytest
++
++
++class VT:
++    def __init__(self, checks=((True, 'ok'),), incoming=None, chat=False):
++        self.checks = iter(checks)
++        self.incoming, self.chat = incoming, chat
++        self.current = 'Hors Ligne'
++        self.targets, self.went, self.dismissed = [], [], 0
++    def ready_for_request(self): return next(self.checks)
++    def incoming_pseudo(self): return self.incoming
++    def on_chat_page(self): return self.chat
++    def goto(self, path): self.went.append(path); self.chat = False
++    def dismiss_end(self): self.dismissed += 1
++    def ensure_logged_in(self): pass
++    def status(self): return self.current
++    def set_status(self, target): self.targets.append(target); self.current = target; return target
++
++
++@pytest.fixture(autouse=True)
++def isolated_fault(tmp_path, monkeypatch):
++    monkeypatch.setattr(readiness, 'FAULT', tmp_path / 'fault.json')
++    control.set_paused(False)
++
++
++def test_post_consultation_recovers_and_confirms_online():
++    vt = VT(checks=[(False, 'modal'), (True, 'ok'), (True, 'ok')])
++    assert readiness.check(vt, return_home=True)
++    assert vt.dismissed == 2 and vt.went == ['/', '/']
++    assert vt.targets == ['En ligne'] and not readiness.fault()
++    assert control._read(control.STATE)['availability']['ready']
++
++
++def test_failed_recovery_goes_offline_and_latches():
++    vt = VT(checks=[(False, 'blocked'), (False, 'blocked')])
++    assert not readiness.check(vt, return_home=True)
++    assert control.is_paused() and readiness.fault()['offline_confirmed']
++    assert vt.targets == ['Hors ligne']
++    # A subsequent process sees the same persisted fault.
++    assert control._read(readiness.FAULT)['reason'] == 'blocked'
++
++
++def test_unknown_offline_is_not_reported_as_confirmed(monkeypatch):
++    vt = VT()
++    monkeypatch.setattr(vt, 'set_status', lambda target: 'inconnu')
++    vt.current = 'En Ligne'
++    readiness.take_offline(vt, 'browser_blocked')
++    assert control.is_paused() and not readiness.fault()['offline_confirmed']
++    now = readiness.fault()['last_attempt'] + 16
++    monkeypatch.setattr(readiness.time, 'time', lambda: now)
++    # Restore a working control; the retry can confirm the status.
++    monkeypatch.setattr(vt, 'set_status', lambda target: setattr(vt, 'current', target) or target)
++    readiness.maintain_fault(vt)
++    assert readiness.fault()['offline_confirmed']
++
++
++def test_paused_human_never_put_online():
++    control.set_paused(True)
++    vt = VT()
++    assert readiness.check(vt, return_home=True)
++    assert not vt.targets and control.is_paused()
++
++
++def test_fault_requires_manual_resume():
++    readiness.take_offline(VT(), 'blocked')
++    vt = VT()
++    assert not readiness.check(vt) and readiness.fault()
++    control.set_paused(False)
++    vt = VT(checks=[(True, 'ok'), (True, 'ok')])
++    assert readiness.check(vt) and not readiness.fault()
++
++
++def test_incoming_request_is_not_lost_or_accepted():
++    vt = VT(incoming='Synthetic')
++    assert readiness.check(vt, return_home=True)
++    assert not vt.went and not vt.targets
++
++
++def test_blocked_acceptance_does_not_reload_or_retry_accept():
++    vt = VT(checks=[(False, 'incoming_accept_control_blocked')], incoming='Synthetic')
++    assert not readiness.check(vt)
++    assert not vt.went and vt.targets == ['Hors ligne']
++
++
++def test_check_exception_latches_instead_of_autorestart(monkeypatch):
++    vt = VT()
++    monkeypatch.setattr(vt, 'ready_for_request', lambda: (_ for _ in ()).throw(TimeoutError()))
++    assert not readiness.check(vt)
++    assert control.is_paused() and readiness.fault()['reason'] == 'check_failed:TimeoutError'
++
++
++def test_visible_missed_notification_cannot_trigger_llm(monkeypatch):
++    vt = vt_on(LIVE)
++    monkeypatch.setattr(vt, '_modal_text', lambda: 'Vous avez manqué une demande de tchat de Synthetic')
++    with pytest.raises(RuntimeError, match='chat_blocked'):
++        vt.in_chat()
++    control.set_paused(True)
++    assert vt.in_chat()  # a human keeps control; no navigation or offline change
++
++
++class Element:
++    def __init__(self, blocked=False): self.blocked, self.clicks = blocked, []
++    def click(self, **kw):
++        self.clicks.append(kw)
++        if self.blocked: raise TimeoutError()
++    def is_visible(self): return True
++    def inner_text(self, **kw): return 'Modal'
++
++
++class Collection:
++    def __init__(self, items): self.items = items
++    def all(self): return self.items
++
++
++def test_platform_probe_uses_trial_click_only(monkeypatch):
++    vt = vt_on('')
++    vt.page.url = 'https://www.voyancetchat.fr/'
++    button = Element()
++    monkeypatch.setattr(vt, 'status', lambda: 'En Ligne')
++    monkeypatch.setattr(vt, '_status_button', lambda: button)
++    assert vt.ready_for_request()[0]
++    assert button.clicks == [{'trial': True, 'timeout': 2500}]
++    button.blocked = True
++    assert vt.ready_for_request() == (False, 'status_control_blocked')
++
++
++def test_platform_probe_keeps_active_chat_and_unknown_status_safe(monkeypatch):
++    vt = vt_on(LIVE)
++    assert vt.ready_for_request() == (False, 'still_on_chat_page')
++    vt.page.url = 'https://www.voyancetchat.fr/'
++    assert vt.ready_for_request() == (False, 'session_or_status_unknown')
++
++
++def test_platform_probe_incoming_accept_button(monkeypatch):
++    vt = vt_on('Voulez-vous tchatter avec Synthetic ?')
++    button = Element()
++    vt.page.get_by_text = lambda *a, **k: Collection([button])
++    assert vt.ready_for_request()[0]
++    assert button.clicks[0]['trial'] is True
++    button.blocked = True
++    assert not vt.ready_for_request()[0]
++
++
++@pytest.mark.parametrize('text,seconds', [(LIVE, 91), ('Minutes gratuites', 31), (LIVE.replace('00:04:12', '00:00:00'), 11)])
++def test_stale_chat_cannot_stay_active_forever(monkeypatch, text, seconds):
++    now = [100.0]
++    monkeypatch.setattr(platform.time, 'monotonic', lambda: now[0])
++    vt = vt_on(text)
++    assert vt.in_chat()
++    now[0] += seconds
++    with pytest.raises(RuntimeError, match='countdown'):
++        vt.in_chat()
++
++
++def test_progressing_timer_and_human_pause_reset_watch(monkeypatch):
++    now = [100.0]
++    monkeypatch.setattr(platform.time, 'monotonic', lambda: now[0])
++    vt = vt_on(LIVE)
++    assert vt.in_chat()
++    now[0] += 89
++    vt.page.text = LIVE.replace('00:04:12', '00:02:43')
++    assert vt.in_chat()
++    control.set_paused(True)
++    now[0] += 500
++    assert vt.in_chat()
++    control.set_paused(False)
++    assert vt.in_chat()
+--- a/tests/test_resume.py
++++ b/tests/test_resume.py
+@@ -73,6 +73,7 @@
+ 
+     def ensure_logged_in(self): pass
+     def status(self): return "inconnu"
++    def ready_for_request(self): return True, 'test_controls_usable'
+     def set_status(self, *_): return "inconnu"
+     def incoming_pseudo(self): return None
+     def on_chat_page(self): return self.open_chat or self.ended
+@@ -105,7 +106,7 @@
+     monkeypatch.setattr(main.memory, "recent_sent", lambda pseudo: ["Coucou Laetitia"])
+     monkeypatch.setattr(main.control, "is_paused", lambda: seq[0] if len(seq) == 1 else seq.pop(0))
+     monkeypatch.setattr(main.control, "write_state", lambda **k: None)
+-    monkeypatch.setattr(main.control, "_read", lambda path: {"consultation": prev_state} if prev_state else {})
++    monkeypatch.setattr(main.control, "_read", lambda path: {"consultation": prev_state} if prev_state and path == main.control.STATE else {})
+     ticks = {"n": 0}
+ 
+     def sleep(_):

@@ -38,4 +38,4 @@ Validation supplémentaire dans Chromium, en conteneur sans réseau, sans secret
 
 Sources installées avec sauvegarde et vérification des empreintes le 8 décembre 2026. Image `agent` reconstruite, ancienne image conservée sous `vt-agent-agent:before-diagnostics-20261208`. Sources précédentes : `/opt/vt-agent/backups/diagnostics-20261208-043546`.
 
-**Activation en attente : le conteneur courant n'a pas été redémarré.** La consultation Teu est encore signalée comme reprise par une humaine et la pause est conservée. Confirmer sa fin avant le redémarrage du service `agent` uniquement. Ni le fichier `control.json`, ni les historiques, ni la consultation humaine n'ont été modifiés. Les captures régulières ne seront produites par le bot réel qu'après ce redémarrage.
+Activé le 8 décembre 2026 à 06 h 05 (Paris), après confirmation que la consultation était terminée. Seul le service `agent` a été redémarré, avec conservation de la pause manuelle. Premières captures réelles et fichiers associés vérifiés sur le serveur ; aucune copie de données client dans Git. Le navigateur a retrouvé l'accueil et le statut affiché était « Hors Ligne ».
