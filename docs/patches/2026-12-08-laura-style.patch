@@ -1,0 +1,177 @@
+--- a/agent/brain.py
++++ b/agent/brain.py
+@@ -88,21 +88,65 @@
+     return bool(TU_RE.search(norm(text)))
+ 
+ 
+-VOUS_RE = re.compile(r"\b(votre|vos|vous (etes|avez|allez|devez|pouvez|voulez|verrez|meritez|inquietez|ai|invite|offre|souhaite|propose|accompagne)|dites[- ](lui|moi)|ne vous|je vous|(pour|avec|a) vous)\b")
++VOUS_RE = re.compile(r"\b(votre|vos|vous (etes|avez|allez|devez|pouvez|voulez|verrez|meritez|inquietez|ai|invite|offre|souhaite|propose|accompagne)|dites[- ](lui|moi)|ne vous|je vous|(pour|avec|a) vous(?! deux| 2\b))\b")
+ 
+ 
+ def addresses_with_vous(text: str) -> bool:
+-    """La réponse vouvoie-t-elle la personne ? (« vous deux » ou « entre vous » ne comptent pas)."""
++    """La réponse vouvoie-t-elle la personne ? (« vous deux », « pour vous deux » ou « entre vous » ne comptent pas)."""
+     return bool(VOUS_RE.search(norm(text)))
+ 
+ 
++# Comment la cliente s'adresse à Laura (« tu penses », « stp » contre « vous pensez », « svp »), et non un mot isolé :
++# « c'est pas toi c'est moi », cité d'un ex, faisait tutoyer une cliente qui vouvoyait (consultation du 06/12).
++# Sur 346 vraies consultations de Laura, compter ces formes retrouve son choix 9 fois sur 10, contre 8 sur 10 avec « un seul tu suffit ».
++CLIENT_TU_RE = re.compile(r"\b(tu (vois|penses|peux|sens|crois|ressens|me|m'|as|es|pourrais|regardes?|sais|dis|vas)"
++                          r"|[a-z]{2,}-tu|t'as|t'es|stp|dis[- ]moi|merci a toi|ma laura)\b")
++CLIENT_VOUS_RE = re.compile(r"\b((vous|vs) (voyez|pensez|pouvez|sentez|croyez|ressentez|me|m'|avez|etes|pourriez|regardez|savez|dites)"
++                            r"|(?!rendez-)[a-z]{2,}-vous|(pouvez|voyez|pensez|sentez|croyez|pourriez|savez) vous|svp|s'il vous plait|merci a vous)\b")
++
++
++def address_signals(texts: list[str]) -> tuple[int, int]:
++    """(formes de tutoiement, formes de vouvoiement) que la cliente adresse à Laura."""
++    t = [norm(x) for x in texts]
++    return sum(len(CLIENT_TU_RE.findall(x)) for x in t), sum(len(CLIENT_VOUS_RE.findall(x)) for x in t)
++
++
++def laura_address(bodies: list[str]) -> str | None:
++    """« tu » ou « vous » : la forme que Laura a employée le plus dans ces messages (None : aucune)."""
++    tu = sum(addresses_with_tu(b) for b in bodies)
++    vous = sum(addresses_with_vous(b) for b in bodies)
++    return "tu" if tu > vous else "vous" if vous > tu else None
++
++
+ def client_tutoie(history: list[Msg]) -> bool:
+-    return any(m.sender == "client" and re.search(r"\b(tu|toi|ton|ta|tes|t'as|t'es|stp)\b", m.body, re.I) for m in history)
++    tu, vous = address_signals([m.body for m in history if m.sender == "client"])
++    return tu > vous
++
++
++def past_tutoie(messages: list[dict]) -> bool:
++    """Échanges précédents : la forme que Laura employait avec elle ; à défaut, la façon dont la cliente lui parlait."""
++    laura = laura_address([m["body"] for m in messages if m["sender"] == "laura"])
++    if laura:
++        return laura == "tu"
++    tu, vous = address_signals([m["body"] for m in messages if m["sender"] == "client"])
++    return tu > vous
+ 
+ 
+ def uses_tu(history: list[Msg], p: Profile) -> bool:
+-    """Tutoiement seulement si la cliente tutoie (maintenant ou lors d'échanges précédents), jamais à cause du nombre de visites."""
+-    return client_tutoie(history) or p.tutoie
++    """Un seul choix tenu toute la consultation, comme Laura : une fois qu'elle a dit « vous » ou « tu », elle s'y tient.
++    Seule bascule permise : du vous au tu, quand la cliente la tutoie franchement (jamais l'inverse, jamais d'aller-retour).
++    Avant toute forme employée : la façon dont la cliente lui parle maintenant, sinon ses échanges précédents. Jamais le nombre de visites."""
++    ours = [m.body for m in history if m.sender == "laura"]
++    tu, vous = address_signals([m.body for m in history if m.sender == "client"])
++    said = next((f for f in (laura_address([b]) for b in reversed(ours)) if f), None)  # sa dernière forme employée
++    if said == "tu":
++        return True
++    if said == "vous":
++        # Juste après un accueil au vous, un tutoiement net suffit ; plus tard il en faut deux.
++        return tu > vous and (tu >= 2 or sum(addresses_with_vous(b) for b in ours) <= 1)
++    if tu != vous:
++        return tu > vous
++    return p.tutoie
+ 
+ 
+ # ── Type du dernier message ──
+--- a/agent/conversation.py
++++ b/agent/conversation.py
+@@ -53,9 +53,11 @@
+     for c in old[:archive.KEEP - len(recent)]:
+         when = datetime.fromisoformat(c["date"]).strftime("%d/%m/%Y") if c.get("date") else "date inconnue"
+         lines.append(_conv_text(f"[Conversation du {when}]" + (f"\nNote de Laura : {c['note']}" if c.get("note") else ""), c["messages"]))
+-    tutoie = history.get("tutoie", False) or any(
+-        m["sender"] == "client" and brain.client_tutoie([Msg("client", m["body"])])
+-        for c in [x["messages"] for x in local] + [x["messages"] for x in arch.get("conversations", [])] for m in c)
++    # Tutoiement : la forme que la vraie Laura employait avec elle (archive de ses consultations) ; à défaut, tous leurs échanges
++    # (site, mémoire locale, archive). Pas un « toi » cité, et pas un tutoiement que l'agent aurait pris à tort.
++    archived = [m for x in arch.get("conversations", []) for m in x["messages"]]
++    real = brain.laura_address([m["body"] for m in archived if m["sender"] == "laura"])
++    tutoie = real == "tu" if real else brain.past_tutoie([m for c in live + [x["messages"] for x in local] for m in c] + archived)
+     # MEMOIRE_MODE=structure : fiche de souvenirs sourcés à la place de l'historique brut déjà consolidé (None = brut, comme avant).
+     structured = souvenirs_manager.memory_for_profile(pseudo, history, visits, tutoie, hours, conv_id)
+     return Profile(pseudo=pseudo, visits=visits, hours_since_last=hours, tutoie=tutoie,
+@@ -145,8 +147,12 @@
+             + "\nSi c'est toujours juste après ce qu'elle vient d'écrire, reprends-en l'essentiel avec d'autres mots dans ta réponse ; sinon laisse-le.")
+ 
+ 
+-REPLY_RULE = ("La conversation réelle suit. Écris maintenant la réponse de Laura à ce que la personne vient d'écrire : 1 à 3 messages (jamais plus de 3), "
+-              "séparés par une ligne vide. Ne redis pas ce que tu as déjà écrit plus haut : réponds à ce qu'elle vient d'ajouter. "
++REPLY_RULE = ("La conversation réelle suit. Écris maintenant la réponse de Laura à ce que la personne vient d'écrire. "
++              "Le plus souvent UN seul message, comme Laura (près d'une réponse sur deux chez elle) : à une question simple, à une réaction "
++              "ou à une confirmation, elle répond en une seule bulle qui contient déjà son ressenti (« Oui il a de très forts sentiments pour vous », "
++              "« Non je ne vois pas d'énergie tierce ») ; jamais un « Oui clairement » seul suivi d'une bulle d'explication. "
++              "Deux bulles quand il y a vraiment plus à dire, trois au plus pour une lecture complète (quand elle vient de donner un prénom) ; "
++              "plusieurs messages sont séparés par une ligne vide. Ne redis pas ce que tu as déjà écrit plus haut : réponds à ce qu'elle vient d'ajouter. "
+               "La demande actuelle choisit le sujet : les souvenirs servent uniquement de contexte, jamais de nouvelle question. "
+               "Ne relance pas un ancien sujet ou une ancienne personne qu'elle n'a pas demandé de regarder dans cette consultation. "
+               "Si elle raconte ce qu'elle vit, dit ce qu'elle cherche (des conseils, être rassurée) ou contredit ce que tu avais vu, "
+--- a/agent/platform.py
++++ b/agent/platform.py
+@@ -508,8 +508,8 @@
+         finally:
+             tab.close()
+             self.page.bring_to_front()
+-        out["tutoie"] = any(re.search(r"\b(tu|toi|ton|ta|tes|t'as|t'es|stp)\b", m["body"], re.I)
+-                            for c in out["conversations"] for m in c if m["sender"] == "client")
++        from .brain import past_tutoie  # même règle que la consultation : la forme de Laura, pas un « toi » cité
++        out["tutoie"] = past_tutoie([m for c in out["conversations"] for m in c])
+         return out
+ 
+     @staticmethod
+--- a/tests/test_brain.py
++++ b/tests/test_brain.py
+@@ -116,7 +116,8 @@
+ 
+ 
+ def test_rafales_courtes():
+-    """Au plus 3 bulles d'affilée (rien n'est perdu : la suite est reliée à la 3e) ; consigne : 1 à 3 messages, pas de redite, question permise."""
++    """Au plus 3 bulles d'affilée (rien n'est perdu : la suite est reliée à la 3e) ; consigne : le plus souvent un seul message (comme Laura),
++    trois au plus, pas de redite, question permise."""
+     parts = brain.split_parts("Je vois\n\nIl est dans la fuite\n\nMais pour moi\n\nIl revient\n\nAvec des écrits")
+     assert parts == ["Je vois", "Il est dans la fuite", "Mais pour moi, il revient, avec des écrits"], parts
+     assert brain.split_parts("Oui\n\nIl pense à vous") == ["Oui", "Il pense à vous"]
+@@ -131,7 +132,45 @@
+         conversation.llm.complete = old
+     assert len(out) == 3, out
+     final = seen["m"][0]["content"]
+-    assert "1 à 3 messages (jamais plus de 3)" in final and "Ne redis pas ce que tu as déjà écrit" in final and "question courte" in final
++    assert "Le plus souvent UN seul message" in final and "trois au plus" in final
++    assert "Ne redis pas ce que tu as déjà écrit" in final and "question courte" in final
++
++
++def test_tutoiement_coherent():
++    """Un seul choix tenu toute la consultation (vraie consultation du 06/12 : « c'est pas toi c'est moi », cité d'un ex,
++    faisait tutoyer une cliente qui vouvoyait). Seule bascule : du vous au tu, quand elle tutoie franchement Laura."""
++    citation = [C("Il m'a dit c'est pas toi c'est moi, le grand classique. Vous pensez qu'il va revenir ?")]
++    assert brain.uses_tu(citation, Profile()) is False
++    assert brain.uses_tu([C("Comment perçois-tu ses intentions ?")], Profile()) is True
++    assert brain.uses_tu([C("Bonjour, il va revenir ?")], Profile(tutoie=True)) is True       # habituée : ses échanges passés
++    assert brain.uses_tu([C("Pouvez-vous regarder svp ?")], Profile(tutoie=True)) is False   # elle vouvoie aujourd'hui
++    assert brain.uses_tu([C("On a rendez-vous samedi, il va venir ?")], Profile(tutoie=True)) is True
++    # Une fois au vous, un « tu » isolé plus tard ne fait pas basculer ; deux tutoiements nets, si.
++    h = [L("Bonjour enchantée 😌"), L("Comment puis-je vous aider ?"), C("Est-ce que Paul va revenir ?"),
++         L("Je ressens qu'il pense à vous"), L("Vous allez avoir des nouvelles"), C("Ah oui tu penses ?")]
++    assert brain.uses_tu(h, Profile()) is False
++    assert brain.uses_tu(h + [L("Oui je maintiens pour vous"), C("Merci ! tu peux regarder pour mon travail stp")], Profile()) is True
++    # Juste après l'accueil au vous, un tutoiement net suffit.
++    assert brain.uses_tu([L("Comment puis-je vous aider ?"), C("tu peux regarder pour lui ?")], Profile()) is True
++    # Jamais de retour au vous une fois le tu employé.
++    assert brain.uses_tu([L("Coucouuu"), L("Alors t'as des nouvelles ?"), C("Pouvez-vous regarder svp, merci à vous")], Profile()) is True
++    # « vous deux » parle du couple : ce n'est pas un vouvoiement dans une réponse qui tutoie.
++    assert not brain.addresses_with_vous("Ça va bien se passer pour vous deux") and brain.addresses_with_vous("Je vous écoute")
++    # Échanges passés : la forme que Laura employait, pas un « toi » cité par la cliente.
++    past = [{"sender": "client", "body": "Il m'a dit c'est pas toi c'est moi"}, {"sender": "laura", "body": "Je ressens qu'il pense à vous"}]
++    assert brain.past_tutoie(past) is False
++    assert brain.past_tutoie([{"sender": "laura", "body": "T'inquiète il pense à toi"}]) is True
++    assert brain.past_tutoie([{"sender": "client", "body": "Tu vois quoi pour lui stp ?"}]) is True
++    # Profil : la vraie Laura (archive) passe avant un tutoiement que l'agent aurait pris à tort dans une consultation récente.
++    from unittest import mock
++    bot_tu = [{"started_at": 1, "ended_at": 2, "messages": [{"sender": "client", "body": "Vous pensez qu'il revient ?"},
++                                                            {"sender": "laura", "body": "Oui t'inquiète il pense à toi"}]}]
++    arch = {"visits": 3, "conversations": [{"date": "2026-10-01", "note": "", "messages": [{"sender": "laura", "body": "Je ressens qu'il pense à vous"}]}]}
++    with mock.patch.object(conversation.memory, "past", lambda *a, **k: bot_tu), mock.patch.object(conversation.memory, "count", lambda *a, **k: 1):
++        with mock.patch.object(conversation.archive, "lookup", lambda *a: arch):
++            assert conversation.build_profile("cliente.y", {}, -1).tutoie is False
++        with mock.patch.object(conversation.archive, "lookup", lambda *a: {}):
++            assert conversation.build_profile("cliente.y", {}, -1).tutoie is True  # sans archive : leurs échanges récents
+ 
+ 
+ def test_generation_sans_reseau(monkeypatch=None):
