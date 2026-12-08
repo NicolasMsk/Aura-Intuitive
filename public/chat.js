@@ -238,7 +238,7 @@
     const key = selected + JSON.stringify(data);
     if (key !== roomListKey) {
       roomListKey = key; const list = $('rooms'); const fragment = document.createDocumentFragment();
-      if (!data.length) { const empty = document.createElement('p'); empty.className = 'sidebar-empty'; empty.textContent = 'Vos conversations apparaîtront ici.'; fragment.append(empty); }
+      if (!data.length && admin) { const empty = document.createElement('p'); empty.className = 'sidebar-empty'; empty.textContent = 'Vos conversations apparaîtront ici.'; fragment.append(empty); }
       for (const room of data) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'chat-room'; b.setAttribute('aria-pressed', String(room.id === selected));
         const title = document.createElement('span'); title.className = 'room-title'; title.textContent = admin ? room.name : 'Avec Aura';
@@ -266,7 +266,7 @@
       $('presenceDot').classList.toggle('busy', lauraStatus === 'busy');
       $('status').textContent = !status.enabled ? 'Le chat ouvrira prochainement.'
         : admin ? { online: 'Vous êtes en ligne : le site l’annonce à vos clients.', busy: 'Vous êtes affichée « en consultation ».', offline: 'Vous êtes hors ligne.' }[lauraStatus]
-        : { online: 'Aura est en ligne', busy: 'Aura est en consultation. Préparez votre conversation : elle vous accueille dès qu’elle est libre.', offline: 'Aura est hors ligne pour le moment. Votre historique reste accessible.' }[lauraStatus];
+        : { online: 'Aura est en ligne', busy: 'Aura est en consultation. Préparez votre conversation : elle vous accueille dès qu’elle est libre.', offline: 'Aura est hors ligne pour le moment.' }[lauraStatus];
       if (!status.enabled) { if (current) updateControls(); return; }
       if (!admin) { $('newRoom').hidden = !online; $('loginGate').hidden = true; }
       const id = selected, version = selectedVersion;
