@@ -1,0 +1,374 @@
+--- a/agent/main.py
++++ b/agent/main.py
+@@ -15,7 +15,7 @@
+ from . import gains
+ from .platform import VoyanceTchat
+ 
+-HISTORY_BUDGET_S = 15.0  # la plateforme laisse 60 s pour accepter une demande
++HISTORY_BUDGET_S = 5.0  # historique borné APRES acceptation, jamais sur le délai de la demande
+ 
+ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s",
+                     handlers=[logging.StreamHandler(sys.stdout), RotatingFileHandler(LOG_PATH, maxBytes=5*1024**2, backupCount=5, encoding="utf-8")])
+@@ -32,6 +32,29 @@
+ def after_consultation(vt) -> bool:
+     """Fin de consultation : fenêtre de fin fermée, retour à l'accueil (sauf demande déjà affichée : recharger la ferait disparaître)."""
+     return readiness.check(vt, return_home=True, auto_online=AUTO_ONLINE)
++
++
++def accept_and_run(vt, pseudo, laura_has):
++    """Accept first. Ancillary context loading must never consume the request deadline."""
++    if control.is_paused():
++        return False
++    seen = time.perf_counter()
++    if not vt.accept():
++        diagnostics.trace(vt, 'accept_failed', capture=True, incoming_pseudo=pseudo)
++        log.warning('acceptation impossible : %s', pseudo)
++        return False
++    log.info('demande de %s acceptee en %.1f s ; historique ensuite', pseudo, time.perf_counter()-seen)
++    control.write_state(paused=control.is_paused(), consultation={'pseudo':pseudo,'since':time.time(),'taken_over':False})
++    history = {}
++    if not control.is_paused():
++        try:
++            history = vt.client_history(pseudo, budget_s=HISTORY_BUDGET_S)
++        except Exception as e:
++            diagnostics.trace(vt, 'history_after_accept_failed', error_type=type(e).__name__)
++            log.warning('historique indisponible apres acceptation (%s)', type(e).__name__)
++    run_consultation(vt, Consultation(vt, pseudo, history), laura_has)
++    after_consultation(vt)
++    return True
+ 
+ 
+ def main():
+@@ -74,22 +97,9 @@
+                 # IA stoppée par Laura : on ne prend aucune demande et on ne touche pas au statut.
+                 pseudo = None if paused else vt.incoming_pseudo()
+                 if pseudo:
+-                    if not readiness.check(vt, auto_online=False):
+-                        continue
+-                    # 60 s pour accepter : on lit d'abord l'historique du client (15 s au plus), puis on accepte.
+-                    seen = time.time()
+                     log.info("demande entrante de %s", pseudo)
+                     diagnostics.trace(vt, 'incoming_request', capture=True, incoming_pseudo=pseudo)
+-                    history = vt.client_history(pseudo, budget_s=HISTORY_BUDGET_S)
+-                    log.info("historique lu en %.1f s : %d consultation(s) passée(s)", time.time() - seen, history.get("visits", 0))
+-                    if control.is_paused():
+-                        continue
+-                    if vt.accept():
+-                        log.info("accepté %.1f s après la notification", time.time() - seen)
+-                        run_consultation(vt, Consultation(vt, pseudo, history), laura_has)
+-                    else:
+-                        log.warning("acceptation impossible (notification disparue ?)")
+-                    after_consultation(vt)
++                    accept_and_run(vt, pseudo, laura_has)
+                     last_check, last_beat, last_credits = 0.0, 0.0, 0.0
+                 elif vt.in_chat():
+                     # Consultation ouverte que l'agent ne mène pas (redémarrage pendant le chat, fin mal lue) : la cliente attend.
+@@ -104,6 +114,8 @@
+                         last_check, last_beat, last_credits = 0.0, 0.0, 0.0
+                 elif vt.on_chat_page() and vt.chat_ended():
+                     after_consultation(vt)  # fenêtre de fin restée ouverte : on la ferme et on revient à l'accueil
++                elif not paused:
++                    vt.recover_idle_notice()
+                 # Toutes les minutes : session valide et statut « En ligne » (sauf IA stoppée ; pendant un chat, pas de bouton de statut).
+                 if time.time() - last_check > 60 and not paused and not vt.on_chat_page():
+                     last_check = time.time()
+--- a/agent/readiness.py
++++ b/agent/readiness.py
+@@ -91,7 +91,10 @@
+             context = activity(vt)
+             if context:
+                 return defer(vt, context)
+-            vt.goto('/')
++            if not vt.on_menu():
++                vt.goto('/')
++            else:
++                diagnostics.trace(vt, 'menu_preserved_after_end', capture=True)
+         last_reason = 'not_checked'
+         for attempt in range(2):
+             ok, last_reason = vt.ready_for_request()
+@@ -132,7 +135,8 @@
+                 context = activity(vt)
+                 if context:
+                     return defer(vt, context)
+-                vt.goto('/')
++                if not vt.on_menu():
++                    vt.goto('/')
+                 context = activity(vt)
+                 if context:
+                     return defer(vt, context)
+--- a/agent/platform.py
++++ b/agent/platform.py
+@@ -9,6 +9,8 @@
+ import logging
+ import re
+ import time
++from collections import deque
++from urllib.parse import urlsplit
+ 
+ from playwright.sync_api import BrowserContext, Page, sync_playwright
+ 
+@@ -24,7 +26,7 @@
+     "login_button": "Se connecter",
+     "cookies_accept": "Accepter",
+     "status_label": re.compile(r"^\s*(En Ligne|Hors Ligne|Occupé)\s*$", re.I),
+-    "incoming": re.compile(r"Voulez-vous t?chatter avec (.+?) \?", re.I),
++    "incoming": re.compile(r"Voulez[-\s]vous\s+t?chatter\s+avec\s+(.+?)\s*\?", re.I),
+     "accept": "D'accord",
+     "banner_ok": "J’ai compris",
+     # Fin par la cliente, ou crédit épuisé : « Crédits insuffisants / La consultation a été automatiquement terminée » (vu le 05/12).
+@@ -54,6 +56,10 @@
+         self.page: Page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+         self.page.set_default_timeout(30000)
+         self.diagnostics = diagnostics.create()
++        try:
++            self._install_request_observer()
++        except Exception as e:
++            log.warning('observateur de demandes indisponible (%s)', type(e).__name__)
+         diagnostics.trace(self, 'browser_start', capture=True)
+ 
+     def close(self):
+@@ -71,14 +77,17 @@
+ 
+     # ── Connexion et statut ──
+     def goto(self, path: str):
++        started = time.monotonic()
++        diagnostics.trace(self, 'navigation_start', target_path=path)
+         self.page.goto(SITE + path, wait_until="commit")
+         self.page.wait_for_timeout(2500)
++        diagnostics.trace(self, 'navigation_end', target_path=path, elapsed_ms=round((time.monotonic()-started)*1000))
+ 
+     def _click_text(self, text: str, exact: bool = True) -> bool:
+         for el in self.page.get_by_text(text, exact=exact).all():
+             try:
+                 if el.is_visible():
+-                    el.click()
++                    el.click(timeout=2000)
+                     return True
+             except Exception:
+                 pass
+@@ -86,6 +95,10 @@
+ 
+     def on_chat_page(self) -> bool:
+         return "/chat" in self.page.url and "chat-history" not in self.page.url
++
++    def on_menu(self):
++        url = urlsplit(self.page.url)
++        return url.hostname == urlsplit(SITE).hostname and url.path in ('', '/')
+ 
+     def ensure_logged_in(self):
+         if "voyancetchat.fr" not in self.page.url:
+@@ -151,19 +164,71 @@
+     # ── Demande entrante ──
+     def incoming_pseudo(self) -> str | None:
+         try:
+-            m = SEL["incoming"].search(self.page.inner_text("body"))
++            text = self.page.inner_text("body")
++            self._flush_request_observer()
++            m = SEL["incoming"].search(' '.join(text.split()))
+         except Exception:
+             return None
+         return m.group(1).strip() if m else None
+ 
+     def accept(self) -> bool:
+         diagnostics.trace(self, 'accept_attempt', capture=True)
++        if control.is_paused():
++            return False
+         ok = self._click_text(SEL["accept"])
+-        self.page.wait_for_timeout(2500)
++        if not ok:
++            diagnostics.trace(self, 'accept_result', capture=True, accepted=False, reason='no_usable_accept_button')
++            return False
++        try:
++            self.page.wait_for_url(re.compile(re.escape(SITE)+r'/chat(?:[/?#]|$)'), wait_until='commit', timeout=5000)
++        except Exception:
++            pass
+         self._click_text(SEL["banner_ok"])
+-        accepted = ok and "/chat" in self.page.url
++        accepted = ok and self.on_chat_page() and not self.chat_ended()
+         diagnostics.trace(self, 'accept_result', capture=True, accepted=accepted)
+         return accepted
++
++    def _install_request_observer(self):
++        """Record transient browser notices before the Python polling loop can miss them."""
++        self._request_events = deque(maxlen=50)
++        def receive(source, value):
++            if not isinstance(value, dict) or value.get('kind') not in ('incoming','missed','ended','cleared'):
++                return
++            data = {'notice_kind':value['kind'], 'text':str(value.get('text',''))[:500], 'browser_at':value.get('at')}
++            self._request_events.append(data)
++            recorder = getattr(self, 'diagnostics', None)
++            if recorder:
++                try:
++                    recorder._write('browser_notice', **data)
++                    recorder.pending_capture = 'browser_notice'
++                except Exception:
++                    pass
++        self.page.expose_binding('__lauraNotice', receive)
++        script = r"""(() => {
++          if (window.__lauraObserver) return;
++          window.__lauraObserver = true;
++          let previous = '';
++          const scan = () => {
++            if (!document.body || typeof window.__lauraNotice !== 'function') return;
++            const text = document.body.innerText.replace(/\s+/g,' ');
++            const incoming = text.match(/Voulez[-\s]vous\s+t?chatter\s+avec\s+(.+?)\s*\?/i);
++            const missed = text.match(/Vous avez manqu[ée] une demande de tchat[^.]*\.?/i);
++            const ended = text.match(/La consultation a été automatiquement terminée|Consultation terminée|a mis fin à la consultation/);
++            const kind = incoming ? 'incoming' : missed ? 'missed' : ended ? 'ended' : 'cleared';
++            const detail = incoming ? incoming[0] : missed ? missed[0] : ended ? ended[0] : '';
++            const key = kind+'|'+detail;
++            if (key !== previous) {previous=key; window.__lauraNotice({kind,text:detail,at:Date.now()}).catch(()=>{});}
++          };
++          const start = () => {new MutationObserver(scan).observe(document.body,{subtree:true,childList:true,characterData:true});scan();};
++          if(document.body) start(); else document.addEventListener('DOMContentLoaded',start,{once:true});
++        })();"""
++        self.page.add_init_script(script)
++        self.page.evaluate(script)
++
++    def _flush_request_observer(self):
++        queue = getattr(self, '_request_events', ())
++        while queue:
++            diagnostics.trace(self, 'browser_notice_observed', capture=True, **queue.popleft())
+ 
+     def ready_for_request(self) -> tuple[bool, str]:
+         """Probe actual controls without accepting a customer or toggling status."""
+@@ -280,6 +345,13 @@
+                               unavailable_seconds=now-previous)
+             raise RuntimeError('chat_ui_confirmed_unavailable')
+ 
++    def recover_idle_notice(self):
++        """Close only a known expired-request notice; preserve requests and human control."""
++        if control.is_paused() or self.on_chat_page() or self.incoming_pseudo():
++            return
++        if SEL['missed_request'].search(self._modal_text()):
++            self._dismiss_missed_request()
++
+     def _dismiss_missed_request(self):
+         now = time.monotonic()
+         if now-getattr(self, '_missed_close_attempt', float('-inf')) < 5:
+--- a/tests/test_readiness.py
++++ b/tests/test_readiness.py
+@@ -16,6 +16,7 @@
+     def ready_for_request(self): return next(self.checks)
+     def incoming_pseudo(self): return self.incoming
+     def on_chat_page(self): return self.chat
++    def on_menu(self): return False
+     def chat_ended(self): return False
+     def goto(self, path): self.went.append(path); self.chat = False
+     def dismiss_end(self): self.dismissed += 1
+--- a/tests/test_resume.py
++++ b/tests/test_resume.py
+@@ -77,6 +77,8 @@
+     def set_status(self, *_): return "inconnu"
+     def incoming_pseudo(self): return None
+     def on_chat_page(self): return self.open_chat or self.ended
++    def recover_idle_notice(self): pass
++    def on_menu(self): return False
+     def in_chat(self): return self.open_chat
+     def chat_ended(self): return self.ended
+     def chat_pseudo(self): return "Laetitia59"
+--- /dev/null
++++ b/tests/test_request_reset.py
+@@ -0,0 +1,102 @@
++from tests import test_control
++from tests.test_readiness import VT
++from agent import control, main, readiness
++from tests.test_platform import vt_on
++import pytest
++
++
++@pytest.fixture(autouse=True)
++def isolated(tmp_path, monkeypatch):
++    control.set_paused(False)
++    monkeypatch.setattr(readiness, 'FAULT', tmp_path/'fault.json')
++
++
++def test_end_auto_returned_to_menu_is_not_reloaded():
++    vt = VT(checks=[(True,'ok')])
++    vt.on_menu = lambda: True
++    assert readiness.check(vt, return_home=True, auto_online=False)
++    assert vt.dismissed == 1 and not vt.went
++
++
++def test_end_still_on_old_page_goes_back_once():
++    vt = VT(checks=[(True,'ok')])
++    assert readiness.check(vt, return_home=True, auto_online=False)
++    assert vt.went == ['/']
++
++
++def test_next_request_after_end_close_is_not_reloaded_or_stopped():
++    vt = VT()
++    def close(): vt.incoming = 'Next'
++    vt.dismiss_end = close
++    assert readiness.check(vt, return_home=True)
++    assert not vt.went and not vt.targets and not control.is_paused()
++
++
++def test_active_consultation_is_never_redirected():
++    vt = VT(chat=True)
++    assert readiness.check(vt, return_home=True)
++    assert not vt.went and not vt.dismissed
++
++
++@pytest.mark.parametrize('question', ['Voulez-vous tchatter avec Marie ?', 'Voulez-vous tchatter avec\nMarie\n?', 'Voulez-vous chatter avec Marie\u00a0?', 'Voulez vous tchatter avec Marie?'])
++def test_request_question_whitespace_variants(question):
++    assert vt_on(question).incoming_pseudo() == 'Marie'
++
++
++class RequestVT:
++    def __init__(self, accept=True, history_error=False):
++        self.calls, self.accepted, self.accept_ok, self.history_error = [],False,accept,history_error
++    def accept(self): self.calls.append('accept'); self.accepted=self.accept_ok; return self.accept_ok
++    def client_history(self, pseudo, budget_s):
++        assert self.accepted and budget_s == 5
++        self.calls.append('history')
++        if self.history_error: raise TimeoutError()
++        return {'visits':1}
++
++
++def install_consultation(monkeypatch, vt):
++    monkeypatch.setattr(main,'Consultation',lambda *args,**kw: object())
++    monkeypatch.setattr(main,'run_consultation',lambda *args: vt.calls.append('conversation'))
++    monkeypatch.setattr(main,'after_consultation',lambda *args: vt.calls.append('cleanup'))
++
++
++def test_accept_is_before_history_and_cleanup(monkeypatch):
++    vt=RequestVT()
++    install_consultation(monkeypatch,vt)
++    assert main.accept_and_run(vt,'Synthetic',set())
++    assert vt.calls == ['accept','history','conversation','cleanup']
++
++
++def test_history_failure_does_not_cancel_accepted_chat(monkeypatch):
++    vt=RequestVT(history_error=True)
++    install_consultation(monkeypatch,vt)
++    assert main.accept_and_run(vt,'Synthetic',set())
++    assert vt.calls == ['accept','history','conversation','cleanup']
++
++
++def test_accept_failure_never_loads_history_or_redirects(monkeypatch):
++    vt=RequestVT(accept=False)
++    install_consultation(monkeypatch,vt)
++    assert not main.accept_and_run(vt,'Synthetic',set())
++    assert vt.calls == ['accept']
++
++
++def test_manual_pause_does_not_accept(monkeypatch):
++    control.set_paused(True)
++    vt=RequestVT()
++    assert not main.accept_and_run(vt,'Synthetic',set())
++    assert not vt.calls
++
++
++@pytest.mark.parametrize('paused,chat,incoming,expected', [(False,False,None,1),(True,False,None,0),(False,True,None,0),(False,False,'Next',0)])
++def test_idle_notice_preserves_human_and_new_requests(paused,chat,incoming,expected):
++    from agent.platform import VoyanceTchat
++    vt=VoyanceTchat.__new__(VoyanceTchat)
++    vt.on_chat_page=lambda:chat
++    vt.incoming_pseudo=lambda:incoming
++    vt._modal_text=lambda:'Vous avez manqué une demande de tchat'
++    calls=[]
++    vt._dismiss_missed_request=lambda:calls.append('close')
++    control.set_paused(paused)
++    vt.recover_idle_notice()
++    assert len(calls)==expected
