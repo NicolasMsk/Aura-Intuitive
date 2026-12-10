@@ -49,10 +49,20 @@ async function backend() {
       assert.equal(call.opts.method,'GET'); assert.equal(call.opts.body,undefined);
       assert.equal(call.opts.redirect,'error');
     }
+    // Plateforme : Stella passe par l'onglet /stella/ du même lien ; Laura reste à la racine.
+    r = await request('/analytics?period=week&site=stella');
+    assert.equal(r.status,200); assert.equal(forwarded.at(-1).url,`https://laura.test/${secret}/stella/api/analytics?period=week`);
+    await request('/analytics?period=day&site=laura');
+    assert.equal(forwarded.at(-1).url,`https://laura.test/${secret}/api/analytics?period=day`);
+    await request('/credits?site=stella');
+    assert.equal(forwarded.at(-1).url,`https://laura.test/${secret}/stella/api/credits`);
+    await request('/credits');
+    assert.equal(forwarded.at(-1).url,`https://laura.test/${secret}/api/credits`);
     const before=forwarded.length;
-    for (const query of ['?period=bad','?period=day&period=week','?period[other]=day','?period=day&path=/pause']) {
+    for (const query of ['?period=bad','?period=day&period=week','?period[other]=day','?period=day&path=/pause','?site=autre','?period=day&site=stella&site=laura','?site=../pause']) {
       assert.equal((await request('/analytics'+query)).status,400);
     }
+    for (const query of ['?site=autre','?site=stella&x=1']) assert.equal((await request('/credits'+query)).status,400);
     for (const [path,method] of [['/analytics','POST'],['/pause','POST'],['/resume','POST'],['/state','GET'],['/analytics/anything','GET']]) {
       assert.equal((await request(path,method)).status,404);
     }
@@ -108,6 +118,18 @@ async function frontend(){
   assert.equal(elements.analyticsData.hidden,true,'Never retain misleading stale numbers on failure');
   elements.refresh.onclick();requests[5].reply({},401);await flush();
   assert.equal(location.href,'/admin');
+  // Filtre Plateforme : Stella seule, puis les deux (le détail demande de choisir une plateforme, sans requête).
+  elements.platform.value='stella';elements.platform.onchange();
+  assert.equal(requests[6].url,'/api/admin/persona/laura/analytics?period=day&site=stella');
+  requests[6].reply(data);await flush();
+  assert.equal(elements.analyticsData.hidden,false);assert.equal(elements.pickNote.hidden,true);
+  assert.ok(elements.detailTitle.textContent.endsWith('de Stella'));
+  elements.platform.value='all';elements.platform.onchange();await flush();
+  assert.equal(requests.length,7);
+  assert.equal(elements.analyticsData.hidden,true);assert.equal(elements.pickNote.hidden,false);
+  const page=html.replace(/\s+/g,' ');
+  assert.ok(/<option value="all" selected>Les deux<\/option>/.test(page),'Both platforms by default');
+  assert.ok(page.includes("'&site=stella'")&&page.includes('id="overview"'));
 }
 
 (async()=>{await backend();await frontend();console.log('Laura Analytics: admin authentication, read-only relay, secret handling, unavailable/empty data and period changes passed.');})()

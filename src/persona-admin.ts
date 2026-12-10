@@ -31,13 +31,20 @@ async function relayLaura(req: Request, res: Response): Promise<void> {
     : req.method === 'POST' ? /^(\/activate\/[\w-]{1,60}|\/reset|\/test|\/memoire\/(simuler|voir|profil|memoriser))?$/.test(path) : false;
   if (!allowed) { res.status(404).json({ error: 'Introuvable.' }); return; }
   const period = req.query.period ?? 'month';
-  if (analytics && (typeof period !== 'string' || !['day', 'week', 'month'].includes(period) || Object.keys(req.query).some((key) => key !== 'period'))) {
+  // Plateforme (Analytics et gains seulement) : laura = Voyance Tchat, stella = monsitevoyance (onglet /stella/ du même lien).
+  const site = req.query.site ?? 'laura';
+  const stats = analytics || path === '/credits';
+  if (stats && (typeof site !== 'string' || !['laura', 'stella'].includes(site) || Object.keys(req.query).some((key) => key !== 'period' && key !== 'site'))) {
+    res.status(400).json({ error: 'Plateforme invalide.' }); return;
+  }
+  if (analytics && (typeof period !== 'string' || !['day', 'week', 'month'].includes(period))) {
     res.status(400).json({ error: 'Période invalide.' }); return;
   }
+  const siteBase = site === 'stella' ? `${base}/stella` : base;
   try {
     const post = req.method === 'POST';
-    // Crédits : solde de Laura relevé toutes les heures par l'agent (lecture seule).
-    const r = await fetch(analytics ? `${base}/api/analytics?period=${encodeURIComponent(String(period))}` : path === '/credits' ? `${base}/api/credits` : `${base}/api/persona${path}`, {
+    // Crédits : solde de gains relevé toutes les heures par l'agent de chaque site (lecture seule).
+    const r = await fetch(analytics ? `${siteBase}/api/analytics?period=${encodeURIComponent(String(period))}` : path === '/credits' ? `${siteBase}/api/credits` : `${base}/api/persona${path}`, {
       method: req.method,
       headers: post ? { 'Content-Type': 'application/json' } : undefined,
       body: post ? JSON.stringify(req.body ?? {}) : undefined,
