@@ -1,142 +1,91 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Analytics Laura · Admin Aura</title>
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Gains et coûts · Admin Aura</title>
 <style>
 :root{color-scheme:dark;--bg:#0e060a;--panel:#1a0d13;--ink:#e8d5c4;--muted:#b29c97;--line:#463039;--accent:#d4a76a}
-[hidden]{display:none!important}nav{flex-wrap:wrap}.total td{font-weight:650}.notice{margin:20px 0}.notice p{margin:8px 0}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:28px 20px 60px}a{color:var(--accent)}nav{display:flex;gap:20px;margin-bottom:32px}h1{font-size:32px;margin:0}h2{font-size:20px;margin:28px 0 12px}.muted{color:var(--muted);font-size:14px}.top{display:flex;gap:20px;align-items:center;justify-content:space-between;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:20px 0}.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}.value{display:block;font-size:26px;font-weight:650;margin-top:8px}.scroll{overflow:auto;border:1px solid var(--line);border-radius:12px}table{width:100%;border-collapse:collapse;white-space:nowrap;background:var(--panel);font-size:14px}th,td{text-align:right;padding:12px 16px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{color:var(--muted);font-weight:500}select,button{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}button{cursor:pointer}a:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}#status{min-height:24px}caption{text-align:left;padding:10px 16px;color:var(--muted)}
+[hidden]{display:none!important}*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:880px;margin:auto;padding:28px 20px 60px}a{color:var(--accent)}
+nav{display:flex;gap:20px;flex-wrap:wrap;margin-bottom:28px}
+h1{font-size:28px;margin:0}h2{font-size:18px;margin:0 0 14px}.muted{color:var(--muted);font-size:14px;margin:6px 0 0}
+.filters{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:20px 0 8px}
+select,button{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit}button{cursor:pointer}
+a:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.block{border:1px solid var(--line);border-radius:14px;padding:20px;margin-top:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.card{background:var(--panel);border-radius:12px;padding:16px;font-size:14px;color:var(--muted)}
+.value{display:block;font-size:26px;font-weight:650;color:var(--ink);margin-top:6px}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:15px}
+th,td{text-align:right;padding:10px 12px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:500}.total td{font-weight:650}#status{min-height:24px}
 </style></head><body><main>
-<nav aria-label="Admin Aura"><a href="/admin">← Admin Aura</a><a href="/laura-analytics" aria-current="page">Analytics Laura et Stella</a><a href="/persona?bot=laura">Tester Laura</a></nav>
-<div class="top"><div><h1>Analytics de Laura et Stella</h1><p class="muted">Admin Aura · Gains, coûts, tokens et délais des voyantes IA : Laura (Voyance Tchat) et Stella (monsitevoyance)</p></div><div><label for="platform">Plateforme </label><select id="platform"><option value="all" selected>Les deux</option><option value="laura">Laura · Voyance Tchat</option><option value="stella">Stella · monsitevoyance</option></select> <label for="period">Période </label><select id="period"><option value="day">Aujourd’hui</option><option value="week">Cette semaine</option><option value="month" selected>Ce mois-ci</option></select> <button id="refresh">Actualiser</button></div></div>
-<section id="xai" aria-labelledby="xaiTitle">
-<div class="top"><div><h2 id="xaiTitle">Coûts Grok facturés par xAI</h2><p class="muted">Facture réelle de l’équipe xAI, par modèle et type d’usage. Laura = appels du serveur des voyantes IA (Laura sur Voyance Tchat et Stella sur monsitevoyance, même serveur) ; Aura = site (chat, consultations écrites) et autres appels.</p></div><div><label for="xaiDays">Période </label><select id="xaiDays"><option value="1">Aujourd’hui</option><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select> <button id="xaiRefresh">Actualiser</button></div></div>
-<p id="xaiStatus" role="status" aria-live="polite">Chargement…</p>
-<div id="xaiSetup" class="card notice" hidden><h2>Une clé de gestion xAI est nécessaire</h2><p>La clé Grok du site permet de faire répondre l’IA, pas de lire la facture. Pour afficher les coûts par modèle :</p><ol><li>Sur console.x.ai, ouvre <b>Settings → Management keys</b> et crée une clé avec la lecture de la facturation (billing / usage).</li><li>Dans Railway (projet Aura, variables), ajoute <b>XAI_MANAGEMENT_KEY</b> avec cette clé.</li><li>Railway redéploie tout seul : recharge cette page.</li></ol></div>
-<div id="xaiData" hidden>
-<section id="xaiCards" class="grid" aria-label="Totaux facturés"></section>
-<h3>Par modèle et type d’usage</h3><div class="scroll"><table><thead><tr><th>Modèle · usage</th><th>Laura USD</th><th>Aura USD</th><th>Total USD</th><th>Unités (tokens…)</th><th>Requêtes</th></tr></thead><tbody id="xaiModels"></tbody></table></div>
-<h3>Par jour</h3><div class="scroll"><table><thead><tr><th>Date</th><th>Laura USD</th><th>Aura USD</th><th>Total USD</th><th>Requêtes</th></tr></thead><tbody id="xaiDaily"></tbody></table></div>
+<nav aria-label="Admin Aura"><a href="/admin">← Admin Aura</a><a href="/laura-analytics" aria-current="page">Gains et coûts</a><a href="/persona?bot=laura">Tester Laura</a></nav>
+<h1>Gains et coûts</h1>
+<div class="filters">
+<label>Plateforme <select id="platform"><option value="laura" selected>Laura · Voyance Tchat</option><option value="stella">Stella · monsitevoyance</option><option value="all">Les deux</option></select></label>
+<label>Période <select id="period"><option value="day">Aujourd’hui</option><option value="week">Cette semaine</option><option value="month" selected>Ce mois-ci</option></select></label>
+<button id="refresh" type="button">Actualiser</button>
 </div>
+<p id="status" class="muted" role="status" aria-live="polite">Chargement…</p>
+
+<section class="block" aria-labelledby="sumTitle">
+<h2 id="sumTitle">Résumé</h2>
+<div class="grid" id="cards"></div>
+<p class="muted">Gains en euros, d’après le solde de gains relevé sur le site. Coût de l’IA en dollars.</p>
 </section>
-<section id="gains" aria-labelledby="gainsTitle">
-<h2 id="gainsTitle">Gains et coûts par plateforme</h2>
-<p class="muted">Suit les filtres Plateforme et Période en haut de la page. Gains en euros, d’après le solde de gains relevé sur chaque site toutes les heures et après chaque consultation (Laura depuis le 6 décembre 2026, Stella depuis le 9 décembre 2026) ; une baisse du solde est une demande de paiement, comptée à part, jamais une perte. Coût de l’IA en dollars, tel que renvoyé par l’API à chaque appel. « — » signifie inconnu.</p>
-<p id="gainsStatus" role="status" aria-live="polite">Chargement…</p>
-<div class="scroll"><table><thead><tr><th>Plateforme</th><th>Consultations</th><th>Heures de consultation</th><th>Coût IA réel</th><th>Coût IA / consultation</th><th>Gains</th><th>Paiements demandés</th><th>Solde de gains actuel</th></tr></thead><tbody id="overview"></tbody></table></div>
-<h3>Par jour</h3><div class="scroll"><table><thead id="byDayHead"></thead><tbody id="byDay"></tbody></table></div>
+
+<section class="block" id="perSite" aria-labelledby="siteTitle" hidden>
+<h2 id="siteTitle">Par plateforme</h2>
+<div class="scroll"><table><thead><tr><th>Plateforme</th><th>Consultations</th><th>Gains</th><th>Coût IA</th><th>Solde actuel</th></tr></thead><tbody id="sites"></tbody></table></div>
 </section>
-<h2 id="detailTitle">Mesures détaillées des consultations</h2><p class="muted">Mesurées par chaque bot lui-même (Laura depuis le 6 décembre 2026, Stella depuis le 9 décembre 2026) : elles apparaissent après sa première consultation.</p>
-<p id="pickNote" class="card notice" hidden>Choisis une plateforme en haut de la page (Laura ou Stella) pour voir le détail de ses consultations : tokens, délais, coûts par type d’appel.</p>
-<p id="status" role="status" aria-live="polite">Chargement…</p>
-<section id="unavailable" class="card notice" hidden><h2>Suivi des coûts indisponible</h2><p id="unavailableMessage"></p><p class="muted">Les chiffres apparaîtront ici lorsque le serveur de Laura fournira des mesures. Les consultations passées sans suivi ne peuvent pas être reconstituées.</p><a href="/admin">Retour à l’admin Aura</a></section>
-<div id="analyticsData" hidden>
-<p id="emptyMessage" class="card notice" hidden>Aucune mesure de consultation pour cette période. La collecte peut être installée sans qu’un appel ait encore été enregistré ; l’historique antérieur n’est pas reconstitué.</p>
-<p class="muted">USD · périodes calendaires · tests de persona exclus. « — » signifie inconnu. Les coûts réels affichés sont ceux renvoyés par l’API ; une couverture incomplète donne un sous-total.</p>
-<section id="periodCosts" class="grid" aria-label="Coûts calendaires"></section>
-<section id="metrics" class="grid" aria-label="Indicateurs"></section>
-<h2>Tokens moyens par appel</h2><div class="scroll"><table><caption>Chaque moyenne utilise uniquement les valeurs connues. Cache et raisonnement ne sont pas ajoutés au total fourni par l’API.</caption><thead><tr><th>Catégorie</th><th>Moyenne</th><th>Appels renseignés</th></tr></thead><tbody id="tokens"></tbody></table></div>
-<h2>Latence API</h2><div class="scroll"><table><thead><tr><th>Mesure</th><th>P50</th><th>P90</th><th>P95</th><th>P99</th></tr></thead><tbody id="latencies"></tbody></table></div>
-<h2>Étapes du pipeline</h2><p class="muted">Détection : lecture et analyse du chat, pas le délai réseau depuis l’envoi client. Publication : inclut les pauses volontaires entre bulles ; transport : envoi seul. Les étapes peuvent se chevaucher et ne doivent pas être additionnées.</p><div class="scroll"><table><thead><tr><th>Étape</th><th>Échantillons</th><th>P50</th><th>P90</th><th>P95</th><th>P99</th></tr></thead><tbody id="pipeline"></tbody></table></div>
-<h2>Coûts par type d’appel</h2><div class="scroll"><table><thead><tr><th>Type</th><th>Appels</th><th>Réel USD</th><th>Couverture réelle</th><th>Estimation seule USD</th><th>Coût inconnu</th></tr></thead><tbody id="kinds"></tbody></table></div>
-<h2>Coût par jour</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Appels</th><th>Réel USD</th><th>Couverture réelle</th><th>Estimation seule USD</th><th>Coût inconnu</th></tr></thead><tbody id="daily"></tbody></table></div>
-<p id="coverage" class="muted"></p>
-</div>
+
+<section class="block" aria-labelledby="dayTitle">
+<h2 id="dayTitle">Par jour</h2>
+<div class="scroll"><table><thead><tr><th>Date</th><th>Gains</th><th>Coût IA</th></tr></thead><tbody id="days"></tbody></table></div>
+</section>
 <script>
-const $=id=>document.getElementById(id), num=(v,d=1)=>v==null?'—':Number(v).toLocaleString('fr-FR',{maximumFractionDigits:d}), money=v=>v==null?'—':num(v,6)+' $', pct=v=>v==null?'—':num(v*100)+' %', ms=v=>v==null?'—':num(v)+' ms';
-function cell(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
-function rows(id,data){$(id).replaceChildren(...data.map(values=>{const tr=document.createElement('tr');values.forEach(x=>tr.append(cell('td',x)));return tr}))}
-function cards(id,data){$(id).replaceChildren(...data.map(([label,value])=>{const e=cell('div',label);e.className='card';const v=cell('span',value);v.className='value';e.append(v);return e}))}
-const names={main:'Réponse principale',regeneration:'Nouvelle génération',silence:'Silence',end:'Fin de consultation',summary:'Résumé'}, stages={detection:'Détection',burst_wait:'Fin de rafale',context:'Construction du contexte',generation:'Génération / API',validation:'Validation',publication:'Publication avec pauses',publication_transport:'Transport de publication'};
-function costRow(label,r){return [label,r.calls,money(r.actual_cost_usd),r.actual_cost_calls+'/'+r.calls,money(r.estimated_only_usd),r.unknown_cost_calls]}
-let loadRevision=0,controller=null;
-async function load(){
- const revision=++loadRevision;controller?.abort();controller=new AbortController();
- const site=$('platform').value||'laura';
- $('analyticsData').hidden=true;$('unavailable').hidden=true;$('pickNote').hidden=site!=='all';
- $('detailTitle').textContent='Mesures détaillées des consultations'+(site==='stella'?' de Stella':site==='laura'?' de Laura':'');
- if(site==='all'){controller.abort();$('status').textContent='';$('refresh').disabled=false;return}
- $('refresh').disabled=true;$('status').textContent='Chargement…';
- try{const r=await fetch('/api/admin/persona/laura/analytics?period='+encodeURIComponent($('period').value)+(site==='stella'?'&site=stella':''),{credentials:'same-origin',cache:'no-store',signal:controller.signal});
- if(revision!==loadRevision)return;
- if(r.status===401){location.href='/admin';return}
- const d=await r.json();if(revision!==loadRevision)return;
- if(!r.ok)throw Error(d.error||'Les Analytics de Laura sont temporairement indisponibles.');const s=d.summary;
- cards('periodCosts',Object.entries(d.periods).map(([k,v])=>[{day:'Aujourd’hui',week:'Cette semaine',month:'Ce mois-ci'}[k]+' · réel connu',money(v.actual_cost_usd)]));
- cards('metrics',[
- ['Coût réel connu',money(s.actual_cost_usd)],['Estimation, appels sans coût réel',money(s.estimated_only_usd)],['Coût moyen / consultation terminée',money(s.actual_cost_per_consultation)],['Coût / heure de consultation terminée',money(s.actual_cost_per_hour)],['Consultations suivies',num(s.consultations,0)],['Tokens moyens / appel',num(s.avg_tokens.total_tokens)],['Taux de cache (tokens)',pct(s.cache_rate)],['Nouvelles générations',num(s.regenerations,0)],['Réponses générées non envoyées',num(s.generated_unsent,0)],['Réponses partiellement envoyées',num(s.partial,0)],['Requêtes en erreur',pct(s.error_rate)],['Reprises humaines / consultations',pct(s.takeover_rate)],['Réponses en attente d’issue',num(s.pending,0)]]);
- const tokenNames={input_tokens:'Entrée',cached_tokens:'Cache',output_tokens:'Sortie (valeur API)',reasoning_tokens:'Raisonnement',total_tokens:'Total (valeur API)'};
- rows('tokens',Object.entries(s.avg_tokens).map(([k,v])=>[tokenNames[k],num(v),s.token_coverage[k]+'/'+s.calls]));
- rows('latencies',[['Aller-retour API',...Object.values(s.latency_ms).map(ms)]]);
- rows('pipeline',Object.entries(d.pipeline).map(([k,v])=>[stages[k]||k,v.samples,...['p50','p90','p95','p99'].map(p=>ms(v[p]))]));
- rows('kinds',Object.entries(d.by_kind).map(([k,v])=>costRow(names[k]||k,v)));rows('daily',d.daily.map(v=>costRow(v.date,v)));
- $('coverage').textContent='Couverture coût réel : '+s.actual_cost_calls+'/'+s.calls+' appels ; coût inconnu : '+s.unknown_cost_calls+'. Cache renseigné : '+s.cache_coverage_calls+'/'+s.calls+'. Coûts par consultation/heure : '+s.consultation_cost_coverage_calls+'/'+s.consultation_cost_total_calls+' appels renseignés sur '+s.completed_consultations+' consultations terminées de la période. Historique antérieur non reconstitué. Première mesure : '+(d.first_observed_at?new Date(d.first_observed_at*1000).toLocaleString('fr-FR'):'aucune')+'.';
- $('emptyMessage').hidden=s.calls>0;$('analyticsData').hidden=false;
- $('status').textContent='Actualisé à '+new Date().toLocaleTimeString('fr-FR')+' · '+d.timezone+(d.health?.last_error?' · Dernière erreur de télémétrie : '+d.health.last_error:'');
- }catch(e){if(revision!==loadRevision)return;$('analyticsData').hidden=true;$('unavailable').hidden=false;$('unavailableMessage').textContent=e.message;$('status').textContent='Aucun chiffre affiché : les mesures ne sont pas disponibles.'}finally{if(revision===loadRevision)$('refresh').disabled=false}
-}
-$('refresh').onclick=load;$('period').onchange=load;$('platform').onchange=load;load();
-</script>
-<script>
-(()=>{const $=id=>document.getElementById(id), usd=v=>Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:4})+' $', n=v=>Number(v).toLocaleString('fr-FR',{maximumFractionDigits:0});
-function td(t){const e=document.createElement('td');e.textContent=t;return e}
-function fill(id,rows){$(id).replaceChildren(...rows.map(r=>{const tr=document.createElement('tr');r.forEach(x=>tr.append(td(x)));return tr}))}
-function group(rows,key){const m=new Map();for(const r of rows){const k=key(r);const g=m.get(k)||{Laura:0,Aura:0,Toutes:0,usd:0,units:0,requests:0};g[r.app]+=r.usd;g.usd+=r.usd;g.units+=r.units;g.requests+=r.requests;m.set(k,g)}return m}
-async function load(){
- $('xaiRefresh').disabled=true;$('xaiStatus').textContent='Chargement…';
- try{const r=await fetch('/api/admin/xai-usage?days='+$('xaiDays').value,{credentials:'same-origin',cache:'no-store'});const d=await r.json().catch(()=>({}));
-  if(d.code==='XAI_MANAGEMENT_KEY_MISSING'){$('xaiSetup').hidden=false;$('xaiData').hidden=true;$('xaiStatus').textContent='';return}
-  if(!r.ok)throw Error(d.error||('Facturation xAI indisponible ('+r.status+')'));
-  $('xaiSetup').hidden=true;$('xaiData').hidden=false;
-  const tot=group(d.rows,()=>'t').get('t')||{Laura:0,Aura:0,usd:0,requests:0};
-  const cards=[['Total facturé',usd(tot.usd)]].concat(d.byIp?[['Laura (Voyance Tchat)',usd(tot.Laura)],['Aura (site)',usd(tot.Aura)]]:[]).concat([['Requêtes',n(tot.requests)]]);
-  $('xaiCards').replaceChildren(...cards.map(([l,v])=>{const c=document.createElement('div');c.className='card';c.textContent=l;const s=document.createElement('span');s.className='value';s.textContent=v;c.append(s);return c}));
-  const lr=g=>d.byIp?[usd(g.Laura),usd(g.Aura)]:['—','—'];
-  fill('xaiModels',[...group(d.rows,r=>r.description)].sort((a,b)=>b[1].usd-a[1].usd).map(([k,g])=>[k,...lr(g),usd(g.usd),n(g.units),n(g.requests)]));
-  fill('xaiDaily',[...group(d.rows,r=>r.date)].sort((a,b)=>b[0].localeCompare(a[0])).map(([k,g])=>[new Date(k+'T12:00:00').toLocaleDateString('fr-FR'),...lr(g),usd(g.usd),n(g.requests)]));
-  $('xaiStatus').textContent='Facture xAI lue à '+new Date(d.fetchedAt).toLocaleTimeString('fr-FR')+(d.byIp?'':' · séparation Aura / Laura indisponible')+(d.limitReached?' · résultat incomplet (limite xAI atteinte)':'')+(d.rows.length?'':' · aucune dépense sur la période');
- }catch(e){$('xaiStatus').textContent=e.message}finally{$('xaiRefresh').disabled=false}}
-$('xaiRefresh').onclick=load;$('xaiDays').onchange=load;load();})();
-</script><script>
-(()=>{const $=id=>document.getElementById(id), eur=v=>v==null?'—':Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €', usd=v=>v==null?'—':Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' $', pct=(c,g)=>c==null||!g?'—':Math.round(c/g*100)+' %';
-async function get(u){const r=await fetch(u,{credentials:'same-origin',cache:'no-store'});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(d.error||('HTTP '+r.status)),{data:d});return d}
-// Gains et coûts par plateforme : les deux par défaut (avec une ligne Total), ou celle choisie dans le filtre Plateforme.
+const $=id=>document.getElementById(id);
 const SOURCES=[{site:'laura',name:'Laura · Voyance Tchat'},{site:'stella',name:'Stella · monsitevoyance'}];
-const num=(v,d)=>v==null?'—':Number(v).toLocaleString('fr-FR',{maximumFractionDigits:d});
+const eur=v=>v==null?'—':Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+const usd=v=>v==null?'—':Number(v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' $';
+const int=v=>v==null?'—':Number(v).toLocaleString('fr-FR');
 const total=xs=>xs.some(x=>x!=null)?xs.reduce((a,x)=>a+(x||0),0):null;
 const dayOf=(ts,tz)=>new Date(ts*1000).toLocaleDateString('sv-SE',{timeZone:tz||'Europe/Paris'});
-function td(t){const e=document.createElement('td');e.textContent=t;return e}
-function fill(id,rows,lastIsTotal){$(id).replaceChildren(...rows.map((r,i)=>{const tr=document.createElement('tr');if(lastIsTotal&&i===rows.length-1)tr.className='total';r.forEach(x=>tr.append(td(x)));return tr}))}
-async function fetchSource(s,period){
-  const q=s.site==='stella'?'&site=stella':'';
-  const [a,c]=await Promise.allSettled([get('/api/admin/persona/laura/analytics?period='+encodeURIComponent(period)+q),get('/api/admin/persona/laura/credits'+(q?'?'+q.slice(1):''))]);
-  if([a,c].some(x=>x.status==='rejected'&&/401/.test(String(x.reason&&x.reason.message))))location.href='/admin';
-  return {s,a:a.status==='fulfilled'?a.value:null,c:c.status==='fulfilled'?c.value:null};
+const frDate=d=>new Date(d+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'short',day:'numeric',month:'short'});
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+function rows(id,data,lastIsTotal){$(id).replaceChildren(...data.map((r,i)=>{const tr=el('tr','',lastIsTotal&&i===data.length-1?'total':'');r.forEach(x=>tr.append(el('td',x)));return tr}))}
+async function get(url){
+  const r=await fetch(url,{credentials:'same-origin',cache:'no-store'});
+  if(r.status===401){location.href='/admin';throw Error('Connexion admin requise.')}
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||('Erreur '+r.status));return d;
 }
-function gainsIn(c,since){
-  if(!c||!Array.isArray(c.jours))return {gains:null,paiements:null,byDay:{}};
-  const from=dayOf(since,c.timezone), days=c.jours.filter(j=>j.date>=from), byDay={};
-  days.forEach(j=>byDay[j.date]=j.gains);
-  return {gains:c.releves>1?total(days.map(j=>j.gains))??0:null,paiements:c.releves>1?total(days.map(j=>j.paiements))??0:null,byDay};
+async function source(s,period){
+  const q=s.site==='stella'?'site=stella':'';
+  const [a,c]=await Promise.all([get('/api/admin/persona/laura/analytics?period='+encodeURIComponent(period)+(q?'&'+q:'')),get('/api/admin/persona/laura/credits'+(q?'?'+q:''))]);
+  const from=dayOf(a.since||Date.now()/1000,c.timezone), jours=(c.jours||[]).filter(j=>j.date>=from), gainsByDay={}, costByDay={};
+  jours.forEach(j=>gainsByDay[j.date]=j.gains);(a.daily||[]).forEach(d=>costByDay[d.date]=d.actual_cost_usd);
+  return {name:s.name,consultations:a.summary.consultations,cost:a.summary.actual_cost_usd,gains:c.releves>1?total(jours.map(j=>j.gains))??0:null,solde:c.solde,gainsByDay,costByDay};
 }
-let rev=0;
+let revision=0;
 async function load(){
- const mine=++rev, pick=$('platform').value||'all', chosen=pick==='all'?SOURCES:SOURCES.filter(s=>s.site===pick);
- $('gainsStatus').textContent='Chargement…';
- try{
-  const list=await Promise.all(chosen.map(s=>fetchSource(s,$('period').value)));
-  if(mine!==rev)return;
-  const lines=list.map(({s,a,c})=>{const m=a&&a.summary, g=gainsIn(c,a&&a.since?a.since:Date.now()/1000);
-   return {name:s.name,cons:m?m.consultations:null,hours:m?m.consultation_hours:null,cost:m?m.actual_cost_usd:null,per:m?m.actual_cost_per_consultation:null,gains:g.gains,pay:g.paiements,solde:c?c.solde:null,g,a,c}});
-  const out=lines.map(l=>[l.name,num(l.cons,0),num(l.hours,2),usd(l.cost),usd(l.per),eur(l.gains),eur(l.pay),eur(l.solde)]);
-  if(lines.length>1){const cons=total(lines.map(l=>l.cons)), cost=total(lines.map(l=>l.cost));
-   out.push(['Total',num(cons,0),num(total(lines.map(l=>l.hours)),2),usd(cost),usd(cost!=null&&cons?cost/cons:null),eur(total(lines.map(l=>l.gains))),eur(total(lines.map(l=>l.pay))),eur(total(lines.map(l=>l.solde)))])}
-  fill('overview',out,lines.length>1);
-  // Par jour : coût IA et gains de chaque plateforme côte à côte.
-  const head=document.createElement('tr');head.append(Object.assign(document.createElement('th'),{textContent:'Date'}));
-  lines.forEach(l=>{for(const t of ['Coût IA · ','Gains · ']){const th=document.createElement('th');th.textContent=t+l.name;head.append(th)}});$('byDayHead').replaceChildren(head);
-  const dates=new Set();lines.forEach(l=>{(l.a?l.a.daily:[]).forEach(d=>dates.add(d.date));Object.keys(l.g.byDay).forEach(d=>dates.add(d))});
-  fill('byDay',[...dates].sort().reverse().map(date=>[new Date(date+'T12:00:00').toLocaleDateString('fr-FR'),...lines.flatMap(l=>{const d=(l.a?l.a.daily:[]).find(x=>x.date===date);return [usd(d?d.actual_cost_usd:null),eur(l.g.byDay[date]??null)]})]));
-  $('gainsStatus').textContent=lines.map(l=>l.name+' : '+(l.c&&l.c.premier_releve_at?'gains comptés depuis le '+new Date(l.c.premier_releve_at*1000).toLocaleDateString('fr-FR')+(l.c.releve_at?', dernier relevé '+new Date(l.c.releve_at*1000).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}):''):'gains indisponibles')+(l.a?'':' · coûts indisponibles')).join(' · ');
- }catch(e){if(mine===rev)$('gainsStatus').textContent='Gains indisponibles : '+e.message}}
-$('platform').addEventListener('change',load);$('period').addEventListener('change',load);$('refresh').addEventListener('click',load);load();})();
+  const mine=++revision, pick=$('platform').value||'laura', chosen=pick==='all'?SOURCES:SOURCES.filter(s=>s.site===pick);
+  $('refresh').disabled=true;$('status').textContent='Chargement…';
+  try{
+    const list=await Promise.all(chosen.map(s=>source(s,$('period').value)));
+    if(mine!==revision)return;
+    $('cards').replaceChildren(...[['Gains',eur(total(list.map(l=>l.gains)))],['Coût IA',usd(total(list.map(l=>l.cost)))],['Consultations',int(total(list.map(l=>l.consultations)))],['Solde de gains actuel',eur(total(list.map(l=>l.solde)))]]
+      .map(([label,value])=>{const c=el('div',label,'card');c.append(el('span',value,'value'));return c}));
+    $('perSite').hidden=list.length<2;
+    if(list.length>1)rows('sites',[...list.map(l=>[l.name,int(l.consultations),eur(l.gains),usd(l.cost),eur(l.solde)]),
+      ['Total',int(total(list.map(l=>l.consultations))),eur(total(list.map(l=>l.gains))),usd(total(list.map(l=>l.cost))),eur(total(list.map(l=>l.solde)))]],true);
+    const dates=[...new Set(list.flatMap(l=>[...Object.keys(l.gainsByDay),...Object.keys(l.costByDay)]))].sort().reverse();
+    rows('days',dates.map(d=>[frDate(d),eur(total(list.map(l=>l.gainsByDay[d]??null))),usd(total(list.map(l=>l.costByDay[d]??null)))]));
+    $('status').textContent='Actualisé à '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+  }catch(e){
+    if(mine!==revision)return;
+    $('cards').replaceChildren();$('sites').replaceChildren();$('days').replaceChildren();$('perSite').hidden=true;
+    $('status').textContent='Chiffres indisponibles : '+e.message;
+  }finally{if(mine===revision)$('refresh').disabled=false}
+}
+$('refresh').onclick=load;$('period').onchange=load;$('platform').onchange=load;load();
 </script></main></body></html>
