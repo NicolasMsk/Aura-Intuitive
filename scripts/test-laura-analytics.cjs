@@ -105,13 +105,18 @@ async function frontend(){
   // Laura par défaut : ses chiffres seulement, pas de tableau par plateforme.
   assert.deepEqual(requests.map(r=>r.url),['/api/admin/persona/laura/analytics?period=month','/api/admin/persona/laura/credits']);
   assert.equal(requests[0].opts.credentials,'same-origin');
-  answer(0,2,u=>[u.includes('credits')?credits(5,10):stats]);await flush();
+  // Gains du jour et total depuis le premier relevé, même avant le début de la période.
+  const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
+  const withHistory={...credits(5,10),jours:[{date:today,gains:2,paiements:0},{date:'2026-12-06',gains:5,paiements:0},{date:'2026-11-20',gains:100,paiements:0}]};
+  answer(0,2,u=>[u.includes('credits')?withHistory:stats]);await flush();
+  const gain=i=>elements.gainCards.children[i].children[0].textContent;
+  assert.equal(elements.gainCards.children.length,2);assert.equal(gain(0),'2,00 €');assert.equal(gain(1),'107,00 €');
   assert.equal(elements.cards.children.length,4);
-  assert.equal(value(0),'5,00 €');assert.equal(value(1),'0,00 $');assert.equal(value(2),'1');assert.equal(value(3),'10,00 €');
-  assert.equal(elements.perSite.hidden,true);assert.equal(elements.days.children.length,1);
+  assert.equal(value(0),'7,00 €');assert.equal(value(1),'0,00 $');assert.equal(value(2),'1');assert.equal(value(3),'10,00 €');
+  assert.equal(elements.perSite.hidden,true);assert.equal(elements.days.children.length,2);
   // Erreur : aucun ancien chiffre gardé, message clair.
   elements.refresh.onclick();answer(2,4,u=>u.includes('credits')?[credits(5,10)]:[{error:'Serveur indisponible.'},503]);await flush();
-  assert.equal(elements.cards.children.length,0);assert.ok(elements.status.textContent.includes('Serveur indisponible.'));
+  assert.equal(elements.cards.children.length,0);assert.equal(elements.gainCards.children.length,0);assert.ok(elements.status.textContent.includes('Serveur indisponible.'));
   // Stella seule.
   elements.platform.value='stella';elements.platform.onchange();
   assert.deepEqual(requests.slice(4).map(r=>r.url),['/api/admin/persona/laura/analytics?period=month&site=stella','/api/admin/persona/laura/credits?site=stella']);
@@ -122,6 +127,7 @@ async function frontend(){
   assert.equal(requests.length,10);
   answer(6,10,u=>[u.includes('credits')?(u.includes('stella')?credits(3,7):credits(5,10)):stats]);await flush();
   assert.equal(value(0),'8,00 €');assert.equal(value(3),'17,00 €');assert.equal(value(2),'2');
+  assert.equal(gain(0),'0,00 €');assert.equal(gain(1),'8,00 €');
   assert.equal(elements.perSite.hidden,false);assert.equal(elements.sites.children.length,3);
   assert.equal(elements.sites.children[2].className,'total');
   // Une réponse en retard ne remplace pas la plus récente.

@@ -28,6 +28,12 @@ th{color:var(--muted);font-weight:500}.total td{font-weight:650}#status{min-heig
 </div>
 <p id="status" class="muted" role="status" aria-live="polite">Chargement…</p>
 
+<section class="block" aria-labelledby="gainTitle">
+<h2 id="gainTitle">Gains</h2>
+<div class="grid" id="gainCards"></div>
+<p class="muted">Le total compte depuis le premier relevé du solde de chaque plateforme.</p>
+</section>
+
 <section class="block" aria-labelledby="sumTitle">
 <h2 id="sumTitle">Résumé</h2>
 <div class="grid" id="cards"></div>
@@ -64,7 +70,8 @@ async function source(s,period){
   const [a,c]=await Promise.all([get('/api/admin/persona/laura/analytics?period='+encodeURIComponent(period)+(q?'&'+q:'')),get('/api/admin/persona/laura/credits'+(q?'?'+q:''))]);
   const from=dayOf(a.since||Date.now()/1000,c.timezone), jours=(c.jours||[]).filter(j=>j.date>=from), gainsByDay={}, costByDay={};
   jours.forEach(j=>gainsByDay[j.date]=j.gains);(a.daily||[]).forEach(d=>costByDay[d.date]=d.actual_cost_usd);
-  return {name:s.name,consultations:a.summary.consultations,cost:a.summary.actual_cost_usd,gains:c.releves>1?total(jours.map(j=>j.gains))??0:null,solde:c.solde,gainsByDay,costByDay};
+  const all=c.releves>1?(c.jours||[]):null, today=dayOf(Date.now()/1000,c.timezone);
+  return {gainsToday:all?(all.find(j=>j.date===today)?.gains??0):null,gainsAll:all?total(all.map(j=>j.gains))??0:null,name:s.name,consultations:a.summary.consultations,cost:a.summary.actual_cost_usd,gains:c.releves>1?total(jours.map(j=>j.gains))??0:null,solde:c.solde,gainsByDay,costByDay};
 }
 let revision=0;
 async function load(){
@@ -73,7 +80,9 @@ async function load(){
   try{
     const list=await Promise.all(chosen.map(s=>source(s,$('period').value)));
     if(mine!==revision)return;
-    $('cards').replaceChildren(...[['Gains',eur(total(list.map(l=>l.gains)))],['Coût IA',usd(total(list.map(l=>l.cost)))],['Consultations',int(total(list.map(l=>l.consultations)))],['Solde de gains actuel',eur(total(list.map(l=>l.solde)))]]
+    const card=([label,value])=>{const c=el('div',label,'card');c.append(el('span',value,'value'));return c};
+    $('gainCards').replaceChildren(...[['Gains du jour',eur(total(list.map(l=>l.gainsToday)))],['Gains au total',eur(total(list.map(l=>l.gainsAll)))]].map(card));
+    $('cards').replaceChildren(...[['Gains sur la période',eur(total(list.map(l=>l.gains)))],['Coût IA',usd(total(list.map(l=>l.cost)))],['Consultations',int(total(list.map(l=>l.consultations)))],['Solde de gains actuel',eur(total(list.map(l=>l.solde)))]]
       .map(([label,value])=>{const c=el('div',label,'card');c.append(el('span',value,'value'));return c}));
     $('perSite').hidden=list.length<2;
     if(list.length>1)rows('sites',[...list.map(l=>[l.name,int(l.consultations),eur(l.gains),usd(l.cost),eur(l.solde)]),
@@ -83,7 +92,7 @@ async function load(){
     $('status').textContent='Actualisé à '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
   }catch(e){
     if(mine!==revision)return;
-    $('cards').replaceChildren();$('sites').replaceChildren();$('days').replaceChildren();$('perSite').hidden=true;
+    $('gainCards').replaceChildren();$('cards').replaceChildren();$('sites').replaceChildren();$('days').replaceChildren();$('perSite').hidden=true;
     $('status').textContent='Chiffres indisponibles : '+e.message;
   }finally{if(mine===revision)$('refresh').disabled=false}
 }
