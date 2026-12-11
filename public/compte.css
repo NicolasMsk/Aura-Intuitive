@@ -343,6 +343,28 @@ input:disabled{opacity:.6}
   .wallet-have span{font-size:.85rem}
   .wallet-act{align-items:stretch;text-align:center}
   .letter-actions{flex-wrap:wrap;gap:10px}
-  .letter-actions .btn{flex:1 1 auto}
   .entry .value{white-space:nowrap}
+}
+
+/* Espacement régulier entre les blocs de l'espace (avant, ils se touchaient : le conteneur n'avait pas d'écart). */
+#homeView{display:grid;gap:28px;padding-bottom:12px}
+#homeView>.wallet{margin:0}
+#homeView>.greeting{padding-bottom:0}
+@media (max-width:560px){
+  #homeView{gap:20px}
+  #homeView>.greeting{padding-top:4px}
+  .wallet-row{padding:20px 0}
+  .wallet-have{margin-top:2px}
+  .wallet-act{gap:10px}
+  .wallet-more{margin-top:8px;padding-top:18px;text-align:center}
+  .letter{padding:26px 20px 24px}
+  .letter blockquote{margin-top:16px;font-size:1.08rem}
+  .letter-actions{margin-top:22px}
+  .journal-head{margin-bottom:14px}
+  .filters{gap:8px}
+  .journal .entry{margin-top:12px}
+  .prefs-grid{gap:22px;margin-top:16px}
+  .prefs details{padding-top:18px}
+  .logout-row{padding-top:0}
+  footer{padding-top:28px}
 }
