@@ -31,3 +31,13 @@ Sources : [essai Voice et verbes bloques](https://www.twilio.com/docs/usage/tria
 ## Verification realisee
 
 Le 11 decembre 2026 : acces Twilio et ElevenLabs confirmes, modele `grok-4.5` confirme par la liste API xAI. Un extrait reel Grok -> ElevenLabs a ete genere : environ 2,25 s pour la reponse texte, puis 1,28 s jusqu'aux premiers octets audio ; environ 3,53 s au total avant ces octets, hors reconnaissance et telephonie. Une seule mesure ne suffit pas a estimer la latence habituelle d'un appel. Cinq tests sans reseau verifies : erreurs sans fuite de contenu fournisseur, detection du compte Trial et des routages existants, absence d'appel sans credentials, blocage de la synthese sur texte tronque et erreur TTS sans fuite de contenu.
+
+## Comparaison de voix plus douces
+
+Le 11 decembre 2026, trois extraits supplementaires ont ete generes avec `scripts/compare-voices.cjs --generate` : Ophelie, Nathalie et Lola. Le modele `eleven_v4_turbo` a ete confirme dans la liste API du compte. Tous les extraits utilisent le meme texte, la meme stabilite (0,4) et la meme similarite (0,65), sans balise de style ni modification artificielle de vitesse. L'accueil parle de l'assistante vocale d'Aura, invite la personne a prendre son temps et lui demande ce qui l'amene, au lieu de demander quelle fonctionnalite tester.
+
+Les trois fichiers MP3 et leurs metadonnees se trouvent dans `output/voice-test/soft-voices/`. Les reponses API ont bien un contenu audio non vide. Les premiers octets ont ete recus en environ 1,10 s pour Ophelie, 0,36 s pour Nathalie et 0,74 s pour Lola. Ce sont des mesures uniques du service de synthese, sans Grok, transcription, mise en relation ni lecture telephonique. Elles ne constituent pas un classement des performances ou de la qualite sonore.
+
+La preference subjective de douceur et de naturel reste a confirmer par l'utilisateur en ecoutant les fichiers. Le choix de voix du premier script n'est pas modifie automatiquement. Ce comparatif ne consomme aucun appel Grok et ne touche pas a la configuration MSV/Twilio. Il consomme les credits ElevenLabs correspondant aux trois generations lorsqu'il est lance avec `--generate` ; sans cette option, il affiche seulement son usage. Syntaxe Node verifiee et trois generations API reussies.
+
+[Guide des modeles et de leur expressivite](https://elevenlabs.io/docs/overview/capabilities/text-to-speech).
