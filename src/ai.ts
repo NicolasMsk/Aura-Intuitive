@@ -110,13 +110,7 @@ export async function roomGifted(db: SupabaseClient, roomId: string): Promise<bo
 }
 export const randomGiftSeconds = () => 60 * (1 + Math.floor(Math.random() * 2)); // 1 ou 2 minutes, jamais plus
 
-/**
- * Client silencieux : après IDLE_NUDGE_MS sans message, Aura demande s'il est toujours là ;
- * sans réponse IDLE_CLOSE_MS plus tard, la conversation se ferme (pas de reprise possible).
- */
-export const IDLE_NUDGE_MS = Number(process.env.AI_IDLE_NUDGE_MS) || 60 * 1000;
-export const IDLE_CLOSE_MS = Number(process.env.AI_IDLE_CLOSE_MS) || 30 * 1000;
-/** Relances variées (tu / vous) : la liste sert aussi à reconnaître une relance déjà envoyée. */
+/** Anciennes relances « vous êtes toujours là ? » (plus envoyées depuis le 12/12) : gardées pour les reconnaître dans l'historique. */
 export const IDLE_VARIANTS = {
   vous: [
     "Vous êtes toujours là ? Je ne reçois plus vos messages…\n\nÉcrivez-moi pour continuer, sinon notre échange se fermera dans 30 secondes :)",
@@ -135,14 +129,8 @@ export const IDLE_VARIANTS = {
 };
 export const IDLE_MESSAGES = [...IDLE_VARIANTS.vous, ...IDLE_VARIANTS.tu];
 export const isIdleNudge = (m: { sender: string; body: string }) => m.sender === 'laura' && IDLE_MESSAGES.includes(m.body);
-/** Dernière frappe du client par conversation (signalée par le chat) : il écrit, il est donc présent. */
+/** Dernière frappe du client par conversation (signalée par le chat). */
 export const clientTyping = new Map<string, number>();
-const lastActivity = (roomId: string, lastMessageAt: string) => Math.max(Date.parse(lastMessageAt), clientTyping.get(roomId) ?? 0);
-/** Secondes restantes avant la fermeture automatique, ou null si Aura n'a pas encore relancé le client. */
-export function idleSecondsLeft(roomId: string, last: { sender: string; body: string; created_at: string } | undefined): number | null {
-  if (!last || !isIdleNudge(last) || Date.now() - (clientTyping.get(roomId) ?? 0) < 8000) return null;
-  return Math.max(0, Math.ceil((IDLE_CLOSE_MS - (Date.now() - lastActivity(roomId, last.created_at))) / 1000));
-}
 /**
  * Fin du crédit en pleine conversation : on ne coupe pas net. Aura offre 1 minute (une fois par
  * conversation) pour que le client lise tranquillement le dernier message, puis elle lui dit au revoir
@@ -613,22 +601,7 @@ export function startAiWorker(db: SupabaseClient, hooks: {
         if (saidGoodbye.has(turnKey)) return; // plus de nouvelle réponse : la conversation se termine
       }
     }
-    // Client silencieux : relance au bout d'1 minute, puis fermeture 30 s plus tard sans réponse.
-    if (mode === 'auto' && !pending && !sending.has(turnKey) && !busy.has(turnKey) && !typingRooms.has(room.id)) {
-      const idle = Date.now() - lastActivity(room.id, last.created_at);
-      if (isIdleNudge(last)) {
-        if (idle > IDLE_CLOSE_MS) {
-          await stopAiChat(db, turn);
-        }
-        return;
-      }
-      if (idle > IDLE_NUDGE_MS) {
-        const pool = clientTutoie(history) ? IDLE_VARIANTS.tu : IDLE_VARIANTS.vous;
-        const body = pool[last.id.charCodeAt(last.id.length - 1) % pool.length]!;
-        await sendAiMessage(db, turn, body, requestIdFor('ai-idle:' + last.id + ':' + turn.generation));
-        return;
-      }
-    }
+    // Client silencieux : Aura attend, sans relance ni fermeture automatique (demande du 12/12).
     if (!pending || !lastClient) return;
     const replyKey = lastClient.id + ':' + turn.generation;
     if (inFlight.has(replyKey) || sending.has(turnKey) || busy.has(turnKey)) return;

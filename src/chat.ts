@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
-import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping, idleSecondsLeft } from './ai';
+import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping } from './ai';
 import { cancelAiTurn, setAiPaused } from './ai-control';
 
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
@@ -91,7 +91,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   const room=await act(id,actor,'heartbeat');
   const messages=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
   // Aura a relancé un client silencieux : secondes restantes avant la fermeture automatique.
-  const idle_left=room?.state==='active'&&!room.ai_paused?idleSecondsLeft(id,messages[0]):null;
+  const idle_left=null; // plus de fermeture automatique du client silencieux
   return {room,messages:messages.reverse(),typing:!room.ai_paused&&typingRooms.has(id),idle_left,...(actor==='laura'?{ai_mode:aiConfig().mode}:{})};
  };
  const older=async(req:Request,res:Response,id:string)=>{

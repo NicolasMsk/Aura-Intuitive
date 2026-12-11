@@ -70,6 +70,7 @@ async function run() {
   cancelAiTurn('first'); cancelAiTurn('other');
   await workerWhileObserving();
   await workerOneReplyAtATime();
+  await workerSilentClient();
   console.log('AI control: pending delay cancellation, room isolation, rapid resume, stale reply guard, typing ownership, failed control and one reply at a time passed.');
 }
 
@@ -106,6 +107,40 @@ async function workerWhileObserving() {
   assert.ok(sends.length > 0, 'Bot still sends replies while Aura observes with a fresh console heartbeat');
   assert.equal(drafts, 0, 'Opening the console does not switch the automatic worker to draft mode');
   control.cancelAiTurn('observed');
+}
+/** Cliente silencieuse depuis plusieurs minutes : Aura attend, sans « vous êtes toujours là ? » ni fermeture automatique. */
+async function workerSilentClient() {
+  const control = require('../dist/ai-control');
+  const localRequire = createRequire(require.resolve('../dist/ai'));
+  const module = { exports: {} }, calls = [];
+  const room = { id: 'silent', name: 'Camille', state: 'active', ai_paused: false, ai_generation: 0, segment_seconds: 0, remaining_seconds: 1200 };
+  const at = (ago) => new Date(Date.now() - ago).toISOString();
+  const msgs = [{ id: 'c1', sender: 'client', body: 'Il va revenir ?', created_at: at(240000) }, { id: 'l1', sender: 'laura', body: 'Oui je le vois revenir courant janvier', created_at: at(220000) }];
+  const db = {
+    from(table) {
+      const filters = [];
+      const rows = () => table === 'chat_presence' ? [{ id: true, available: true, heartbeat: new Date().toISOString() }]
+        : table === 'chat_rooms' ? [room].filter(r => filters.every(([key, value]) => r[key] === value))
+        : table === 'chat_messages' ? [...msgs].reverse() : [];
+      const q = { select() { return q; }, eq(k,v) { filters.push([k,v]); return q; }, order() { return q; }, limit() { return q; }, in() { return q; }, gt() { return q; }, lt() { return q; }, neq() { return q; },
+        single: async () => ({ data: rows()[0] }), maybeSingle: async () => ({ data: rows()[0] || null }),
+        upsert: async () => ({}), then(resolve, reject) { return Promise.resolve({ data: rows() }).then(resolve, reject); } };
+      return q;
+    },
+    async rpc(name, args) { calls.push([name, args]); return name === 'chat_action' ? { data: { ...room } } : { data: { sent: true } }; },
+  };
+  const sandbox = { module, exports: module.exports,
+    require: name => name === './ai-control' ? { ...control, waitAiTurn: async () => true } : localRequire(name),
+    process: { env: { AI_MODE: 'auto', AI_PROVIDER: 'mock' } }, console: { log() {}, error: console.error },
+    setInterval: () => ({ unref() {} }), setTimeout() {}, clearTimeout() {}, AbortController,
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../dist/ai'), 'utf8'), sandbox);
+  await sandbox.module.exports.startAiWorker(db).tick();
+  for (let i = 0; i < 250; i++) await Promise.resolve();
+  const sent = calls.filter(([n]) => n === 'chat_ai_send_guarded').map(([, a]) => JSON.stringify(a));
+  assert.equal(sent.length, 0, 'No "are you still there" message to a silent client: ' + sent.join(' | '));
+  assert.ok(!calls.some(([n, a]) => n === 'chat_action' && /stop|end/.test(JSON.stringify(a))), 'A silent client is never disconnected');
+  control.cancelAiTurn('silent');
 }
 /** Elle écrit pendant que la réponse se prépare : rien ne part, une seule réponse refaite avec ses deux messages.
  *  Elle écrit pendant les bulles : la réponse finit, puis son message reçoit la sienne (avant, il restait sans réponse). */
