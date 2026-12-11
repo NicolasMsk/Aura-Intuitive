@@ -237,7 +237,8 @@ async function main() {
   const account = await inspectTwilio(env);
   if (account.type === 'Trial' || account.status !== 'active') throw new Error('Compte Twilio complet actif requis pour le flux audio.');
   const log = metrics(config.dbPath), bridge = createBridge(config, providers(config), log);
-  bridge.server.listen(3101, '127.0.0.1', () => console.log('Voice test listening on localhost:3101'));
+  const bind = env.VOICE_TEST_BIND_ADDRESS || '127.0.0.1';
+  bridge.server.listen(3101, bind, () => console.log('Voice test listening on port 3101'));
   let stopping = false;
   const stop = () => { if (stopping) return; stopping = true; bridge.close(); bridge.server.closeIdleConnections(); log.close(); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);

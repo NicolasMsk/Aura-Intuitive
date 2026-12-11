@@ -1,0 +1,4 @@
+﻿# Insert inside the existing HTTPS site block, before the catch-all handle.
+handle /voice-test/* {
+    reverse_proxy voice-test:3101
+}
