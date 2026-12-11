@@ -33,3 +33,7 @@ test('TTS HTTP failure does not expose response content', async () => {
   const fetcher = async url => url.includes('chat/completions') ? { ok: true, json: async () => ({ choices: [{ finish_reason: 'stop', message: { content: 'Bonjour, ceci est un test.' } }] }) } : { ok: false, status: 403, text: async () => 'SECRET' };
   await assert.rejects(() => sample({ XAI_API_KEY: 'test', ELEVENLABS_API_KEY: 'test', VOICE_TEST_VOICE_ID: 'voice' }, [{ id: 'voice', name: 'Test' }], fetcher), { message: 'ElevenLabs TTS : HTTP 403' });
 });
+
+test('invalid voice settings prevent paid generation', async () => {
+  await assert.rejects(() => sample({ XAI_API_KEY: 'test', ELEVENLABS_API_KEY: 'test', VOICE_TEST_VOICE_ID: 'voice', VOICE_TEST_STABILITY: '1.5' }, [{ id: 'voice', name: 'Test' }], () => assert.fail('network called')), /Configuration manquante ou invalide/);
+});

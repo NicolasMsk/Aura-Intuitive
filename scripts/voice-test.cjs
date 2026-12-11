@@ -50,15 +50,22 @@ async function inspectVoices(env, fetcher = fetch) {
 }
 function selectVoice(voices, configuredId) {
   const voice = configuredId ? voices.find(item => item.id === configuredId) :
-    voices.find(item => item.language === 'fr' && item.gender === 'female' && item.name.startsWith('Marie Alice')) ||
+    voices.find(item => item.language === 'fr' && item.gender === 'female' && item.name.startsWith('Nathalie')) ||
     voices.find(item => item.language === 'fr' && item.gender === 'female' && item.states.eleven_flash_v2_5 === 'fine_tuned');
   if (!voice) throw new Error('Voix francaise absente de cette page de resultats : renseigner VOICE_TEST_VOICE_ID.');
   return voice;
+}
+function voiceSettings(env) {
+  const settings = { stability: Number(env.VOICE_TEST_STABILITY || '0.4'), similarity_boost: Number(env.VOICE_TEST_SIMILARITY || '0.65') };
+  if (Object.values(settings).some(value => !Number.isFinite(value) || value < 0 || value > 1)) throw new Error('Configuration manquante ou invalide : reglages vocaux entre 0 et 1.');
+  return settings;
 }
 async function sample(env, voices, fetcher = fetch) {
   need(env, ['XAI_API_KEY', 'ELEVENLABS_API_KEY']);
   const voice = selectVoice(voices, env.VOICE_TEST_VOICE_ID);
   const model = env.VOICE_TEST_GROK_MODEL || 'grok-4.5';
+  const ttsModel = env.VOICE_TEST_TTS_MODEL || 'eleven_v4_turbo';
+  const settings = voiceSettings(env);
   const started = performance.now();
   const data = await requestJson('https://api.x.ai/v1/chat/completions', {
     method: 'POST', headers: { Authorization: 'Bearer ' + env.XAI_API_KEY, 'Content-Type': 'application/json' },
@@ -74,7 +81,7 @@ async function sample(env, voices, fetcher = fetch) {
   const ttsStarted = performance.now();
   const response = await fetcher('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(voice.id) + '/stream?output_format=mp3_44100_128', {
     method: 'POST', signal: AbortSignal.timeout(30000), headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-    body: JSON.stringify({ text, model_id: 'eleven_flash_v2_5', language_code: 'fr', voice_settings: { stability: 0.5, similarity_boost: 0.75 } }),
+    body: JSON.stringify({ text, model_id: ttsModel, language_code: 'fr', voice_settings: settings }),
   });
   if (!response.ok) throw new Error('ElevenLabs TTS : HTTP ' + response.status);
   if (!response.headers.get('content-type')?.includes('audio/')) throw new Error('ElevenLabs ne renvoie pas un contenu audio.');
@@ -94,7 +101,7 @@ async function sample(env, voices, fetcher = fetch) {
   fs.writeFileSync(path.join(output, 'sample.mp3'), Buffer.concat(chunks));
   const result = {
     at: new Date().toISOString(), scope: 'synthetic_voice_sample', model: data.model || model,
-    voice_name: voice.name, tts_model: 'eleven_flash_v2_5', text,
+    voice_name: voice.name, tts_model: ttsModel, voice_settings: settings, text,
     grok_ms: Math.round(grokMs), tts_first_bytes_ms: Math.round(firstAudioMs),
     text_to_first_bytes_ms: Math.round(grokMs + firstAudioMs), total_ms: Math.round(performance.now() - started),
     audio_bytes: bytes, usage: data.usage || null,
@@ -111,7 +118,7 @@ async function main(args = process.argv.slice(2)) {
   console.log(JSON.stringify({ twilio, french_voices: voices.filter(voice => voice.language === 'fr').map(({ name }) => name) }, null, 2));
   if (args.includes('--sample')) console.log(JSON.stringify(await sample(env, voices), null, 2));
 }
-module.exports = { configuration, requestJson, inspectTwilio, selectVoice, sample };
+module.exports = { configuration, requestJson, inspectTwilio, selectVoice, voiceSettings, sample };
 if (require.main === module) main().catch(error => {
   const safe = /^(Configuration manquante|Voix francaise|Reponse Grok|ElevenLabs|Audio |api\.)/.test(error.message || '') ? error.message : 'Erreur reseau ou configuration (' + error.name + ')';
   console.error(safe); process.exitCode = 1;
