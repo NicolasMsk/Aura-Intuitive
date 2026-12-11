@@ -27,6 +27,20 @@ assert.ok(outs.every((o) => JSON.stringify(o) === JSON.stringify(["C'est clair q
 assert.deepEqual(ai.splitParts('Oui pour moi il revient\n\nIl pense à vous\nFaut pas le relancer'), ['Oui pour moi il revient', 'Il pense à vous', 'Faut pas le relancer']);
 assert.deepEqual(ai.splitParts('Oui\n\nIl pense à vous\nFaut pas le relancer.\nIl reviendra\nCourant avril'), ['Oui', 'Il pense à vous', 'Faut pas le relancer, il reviendra, courant avril']);
 assert.equal(ai.splitParts(Array.from({ length: 12 }, (_, i) => 'm' + i).join('\n')).length, 3);
+// Pas de pavé quand il reste de la place : une bulle trop longue est coupée à une fin de phrase.
+const long = "Avec Nathalie collée à toi ça va être un vrai test, reste cool et distant avec Julie sinon ça pète. Tu vas pas pouvoir éviter les regards croisés, je ressens que Sébastien va te tester un peu avec des piques donc fais profil bas toute la soirée";
+const cut = ai.splitParts(long);
+assert.equal(cut.length, 2); assert.ok(cut.every((p) => p.length <= ai.LONG_PART)); assert.equal(cut.join(' '), long);
+assert.deepEqual(ai.splitParts('Oui\n\nNon\n\n' + long).length, 3, 'never more than 3 bubbles');
+const commaOnly = 'a'.repeat(120) + ', ' + 'b'.repeat(120);
+assert.deepEqual(ai.splitParts(commaOnly), ['a'.repeat(120), 'B' + 'b'.repeat(119)]);
+// Une bulle longue attend son temps de frappe (le 11/12 : 286 caractères envoyés 9 s après la précédente).
+const bubble286 = 'x'.repeat(286);
+for (const r of [0, 0.5, 0.999]) {
+  const ms = ai.nextPartDelayMs('Il sent déjà un truc bizarre', bubble286, () => r);
+  assert.ok(ms >= 15000 && ms <= ai.LONG_PART_DELAY_MAX_MS, String(ms));
+}
+assert.ok(ai.nextPartDelayMs('Ok', 'Oui il revient', () => 0.5) <= 9000, 'short bubbles keep the usual pace');
 // Petits messages qui ne font pas refaire une réponse prête ; un vrai message, si.
 for (const t of ['ok', 'Merci beaucoup !', '??', 'Ah oui', '😭😭', 'D’accord']) assert.equal(ai.isTrivial(t), true, t);
 for (const t of ['Il m’a écrit hier soir', 'Et pour mon travail ?', 'non mais il est marié']) assert.equal(ai.isTrivial(t), false, t);
@@ -82,6 +96,14 @@ assert.deepEqual(b.openingLines(P({ visits: 12 })), ['Coucouuu', 'Des nouvelles 
 // Emojis : seulement les siens ; mot inquiétant : alerte e-mail seulement.
 assert.deepEqual(b.lauraEmojis(['Courage 💛', 'je suis avec vous 🙏😌', 'trop bien 😂']), ['Courage', 'je suis avec vous 😌', 'trop bien']);
 assert.deepEqual(b.lauraEmojis(['Ptdrrr 😂😂😂']), ['Ptdrrr 😂😂😂']);
+assert.deepEqual(b.lauraEmojis(['sinon ça pète💥Tu vas pas pouvoir']), ['sinon ça pète Tu vas pas pouvoir'], 'a removed emoji never glues two words');
+// Accueil d'une habituée : ses accueils précédents (à ne pas reprendre) et le dernier sujet, jamais de mot imposé.
+const regular = P({ visits: 12, hoursSinceLast: 30, lastTopic: 'Il m’a pas répondu depuis lundi', openings: ['Coucouuu / Quoi de neuf ??', 'Coucou toi / Alors ?'] });
+const note = ai.momentNote([], regular, 'no');
+assert.match(note, /« Coucouuu \/ Quoi de neuf \?\? » ; « Coucou toi \/ Alors \? »\. N'en reprends aucun/);
+assert.match(note, /La dernière fois, elle t'a parlé de : « Il m’a pas répondu depuis lundi »/);
+assert.ok(!/plutôt « Coucou/.test(note), 'no imposed greeting word');
+assert.ok(!/accueils des dernières fois|dernière fois, elle/.test(ai.momentNote([], P(), 'no')), 'first visit: nothing to vary from');
 assert.ok(DISTRESS_RE.test("j'ai envie de mourir") && !DISTRESS_RE.test('je sombre complètement'));
 assert.equal(b.cleanStockPhrases('Merci pour votre confiance'), '');
 

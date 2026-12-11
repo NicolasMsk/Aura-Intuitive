@@ -216,13 +216,17 @@ export function replyDelayMs(clientText: string, replyText: string, rnd = Math.r
 }
 /** Accusé de réception avant la première lecture (« Super merci », « Allez je regarde ça ») : elle regarde vraiment, 20 à 45 s. */
 const RECEIVED_RE = /^(super merci|allez je regarde|ok je regarde|allez c'est parti)/i;
-/** Pause avant chaque message suivant : frappe, un peu plus longue après « je regarde » ou pour annoncer des cartes (3 à 9 s). */
+/** Une bulle longue attend son temps de frappe (≈ 80 ms par caractère, jusqu'à 25 s) : 286 caractères en 9 s n'étaient pas crédibles (11/12). */
+export const LONG_PART_DELAY_MAX_MS = 25000;
+/** Pause avant chaque message suivant : frappe, un peu plus longue après « je regarde » ou pour annoncer des cartes (3 à 9 s, plus pour une bulle longue). */
 export function nextPartDelayMs(previous: string, part: string, rnd = Math.random): number {
   if (RECEIVED_RE.test(previous.trim())) return 20000 + rnd() * 25000;
   let ms = (1200 + part.length * 112 + rnd() * 2000) * PACE * (0.7 + rnd() * 0.8);
   if (/je (regarde|reviens|me concentre)|je tire/i.test(previous)) ms += 3500 + rnd() * 2500; // « je me concentre un instant » : vraie pause
   if (/\b(cartes?|tirage|je tire|j'ai tir)/i.test(part)) ms += 1000 + rnd() * 1000;
-  return Math.min(PART_DELAY_MAX_MS, Math.max(PART_DELAY_MIN_MS, ms));
+  const max = Math.max(PART_DELAY_MAX_MS, Math.min(LONG_PART_DELAY_MAX_MS, part.length * 80));
+  const min = Math.max(PART_DELAY_MIN_MS, Math.min(max, part.length * 55));
+  return Math.min(max, Math.max(min, ms));
 }
 
 /** Le texte reste celui écrit par l'IA : rien n'est tiré au hasard (ni faute de frappe, ni mot ajouté, ni minuscule forcée).
@@ -241,7 +245,29 @@ export function splitParts(body: string): string[] {
     const rest = parts.slice(k + 1).map((x) => x.charAt(0).toLowerCase() + x.slice(1).replace(/\.$/, ''));
     parts.splice(k, parts.length, [parts[k]!.replace(/\.$/, ''), ...rest].join(', '));
   }
+  // Pas de pavé quand il reste de la place : une bulle trop longue est coupée en deux à une fin de phrase (sinon à une virgule).
+  for (let i = 0; i < parts.length && parts.length < MAX_PARTS; i++) {
+    const halves = halve(parts[i]!);
+    if (halves) { parts.splice(i, 1, ...halves); i--; }
+  }
   return parts.length ? parts : [body.trim()];
+}
+export const LONG_PART = 220;
+function halve(p: string): [string, string] | null {
+  if (p.length <= LONG_PART) return null;
+  const cut = (re: RegExp) => {
+    let best = -1;
+    for (const m of p.matchAll(re)) {
+      const at = m.index! + m[0].length;
+      if (at >= 60 && p.length - at >= 40 && (best < 0 || Math.abs(at - p.length / 2) < Math.abs(best - p.length / 2))) best = at;
+    }
+    return best;
+  };
+  let at = cut(/[.!?…]+\s+(?=\p{Lu})/gu), comma = false;
+  if (at < 0) { at = cut(/,\s+/g); comma = true; }
+  if (at < 0) return null;
+  const a = p.slice(0, at).trim().replace(comma ? /,$/ : /$^/, ''), b = p.slice(at).trim();
+  return [a, comma ? b.charAt(0).toUpperCase() + b.slice(1) : b];
 }
 
 /** Petit message (« ? », « ok », « merci… », emoji) : pas de quoi refaire une réponse déjà prête. */
@@ -317,7 +343,19 @@ export async function clientProfile(db: SupabaseClient, room: Room): Promise<Pro
   }
   const c0 = cons?.[0];
   if (c0 && Date.parse(c0.answered_at || c0.created_at) > lastAt) { lastAt = Date.parse(c0.answered_at || c0.created_at); lastTopic = String(c0.message ?? ''); }
+  // Ses accueils des 3 dernières conversations : ce qu'elle a écrit avant le premier message de la personne.
+  const openings: string[] = [];
+  const recentIds = (rooms ?? []).slice(0, 3).map((r: any) => r.id);
+  const firsts = await Promise.all(recentIds.map((id) => db.from('chat_messages').select('sender,body').eq('room_id', id).order('created_at', { ascending: true }).limit(6)));
+  {
+    for (const { data: list = [] } of firsts) {
+      const k = (list ?? []).findIndex((m: any) => m.sender === 'client');
+      const greet = (list ?? []).slice(0, k < 0 ? 0 : k).filter((m: any) => m.sender === 'laura').map((m: any) => String(m.body).replace(/\s+/g, ' ').trim()).join(' / ');
+      if (greet) openings.push(clip(greet, 120));
+    }
+  }
   return {
+    openings,
     memory,
     visits: (cons?.length ?? 0) + chats.length,
     hoursSinceLast: lastAt ? (Date.now() - lastAt) / 3600000 : null,
@@ -396,13 +434,17 @@ function personNote(history: Msg[], firstName: string, profile: Profile): string
 }
 
 /** Ce qui se passe maintenant, quand le code le sait mieux que le modèle : début de consultation, minutes offertes. */
-function momentNote(history: Msg[], profile: Profile, gift: GiftAnswer): string {
+export function momentNote(history: Msg[], profile: Profile, gift: GiftAnswer): string {
   if (!history.some((m) => m.sender === 'client')) {
     const rel = relationOf(profile);
     const who = isRecent(profile, RE_H) ? `Vous vous êtes parlé il y a moins de ${RE_H} h.`
-      : rel === 'regular' ? `C'est une habituée : vous vous connaissez bien (plutôt « Coucouuuu » que « Bonsoir »). Votre dernier échange date de plus de ${RE_H} h : pas de « Re ».`
+      : rel === 'regular' ? `C'est une habituée : vous vous connaissez bien, salue-la avec complicité. Votre dernier échange date de plus de ${RE_H} h : pas de « Re ».`
         : rel === 'returning' ? `Elle est déjà venue, il y a plus de ${RE_H} h : pas de « Re ».` : "C'est sa première visite.";
-    return `MAINTENANT : la consultation commence et la personne n'a encore rien écrit. ${who} Écris seulement ta salutation d'ouverture, comme Aura (1 ou 2 messages très courts), sans voyance ni prédiction.`;
+    // Ce qu'elle a déjà lu de toi en arrivant : tu ne le redis pas, pour que chaque accueil soit différent.
+    const said = (profile.openings ?? []).filter(Boolean);
+    const vary = said.length ? ` Tes accueils des dernières fois avec elle : ${said.map((o) => `« ${o} »`).join(' ; ')}. N'en reprends aucun, ni les mots ni la tournure.` : '';
+    const topic = rel !== 'new' && profile.lastTopic ? ` La dernière fois, elle t'a parlé de : « ${profile.lastTopic} ». Tu peux y rebondir en lui demandant des nouvelles, sans rien prédire.` : '';
+    return `MAINTENANT : la consultation commence et la personne n'a encore rien écrit. ${who}${vary}${topic} Écris seulement ta salutation d'ouverture, comme Aura (1 ou 2 messages très courts), sans voyance ni prédiction.`;
   }
   return classify(history) === 'minutes' ? `MAINTENANT : ${situation('minutes', gift)}` : '';
 }

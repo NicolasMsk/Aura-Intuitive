@@ -5,7 +5,9 @@
    ═══════════════════════════════════════════════════════ */
 
 export type Msg = { id: string; sender: 'client' | 'laura'; body: string; created_at: string; ai?: boolean };
-export type Profile = { memory: string; visits: number; hoursSinceLast: number | null; lastTopic: string; tutoie?: boolean; style?: string };
+export type Profile = { memory: string; visits: number; hoursSinceLast: number | null; lastTopic: string; tutoie?: boolean; style?: string;
+  /** Ses ouvertures des dernières conversations avec cette personne (la plus récente d'abord) : à ne pas reprendre. */
+  openings?: string[] };
 /** Demande de minutes : secondes offertes à l'instant, « already » (déjà offert dans cette conversation) ou « no » (pas maintenant). */
 export type GiftAnswer = number | 'already' | 'no';
 
@@ -267,7 +269,8 @@ export function lauraEmojis(parts: string[]): string[] {
   let kept = '';
   return parts.map((p) => p.replace(EMOJI_RE, (e) => {
     const base = [...e][0]!;
-    if (!LAURA_EMOJIS.has(base) || (kept && base !== kept)) return '';
+    // Remplacé par une espace : un emoji retiré entre deux mots (« ça pète💥Tu vas ») ne les colle pas.
+    if (!LAURA_EMOJIS.has(base) || (kept && base !== kept)) return ' ';
     kept = base; return e;
   }).replace(/\s{2,}/g, ' ').trim()).filter(Boolean);
 }
