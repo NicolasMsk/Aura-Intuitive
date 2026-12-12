@@ -271,8 +271,8 @@ async function webhookHandler(req: Request, res: Response): Promise<void> {
     const metadataService = (session.metadata?.service ?? '').trim();
     if (metadataService === 'Consultation Ressenti' || metadataService === 'Réponse Oui / Non') {
       service = metadataService;
-    } else if (amountTotal >= 1000 || amountTotal === 500) {
-      // €10+ standard Ressenti, OR €5 promo fidélité (-50%)
+    } else if (amountTotal >= 500) {
+      // Ressenti standard (8 €, anciennement 10 €) ou tarif fidélité à 5 €
       service = 'Consultation Ressenti';
     } else {
       service = 'Réponse Oui / Non';
@@ -404,7 +404,7 @@ app.post('/api/submit', async (req: Request, res: Response): Promise<void> => {
       const metadataService = (session.metadata?.service ?? '').trim();
       const service = (metadataService === 'Consultation Ressenti' || metadataService === 'Réponse Oui / Non')
         ? metadataService
-        : ((amountTotal >= 1000 || amountTotal === 500) ? 'Consultation Ressenti' : 'Réponse Oui / Non');
+        : ((amountTotal >= 500) ? 'Consultation Ressenti' : 'Réponse Oui / Non');
 
       const { error: insertError } = await supabase.from('consultations').insert({
         stripe_session_id: session_id,
@@ -1338,7 +1338,7 @@ function buildConfirmationEmailRessenti(name: string): string {
 
       <!-- Info box -->
       <div style="background:rgba(123,45,63,0.15);border:1px solid rgba(212,167,106,0.3);border-radius:12px;padding:20px;margin:0 0 24px;">
-        <p style="color:#d4a76a;font-size:13px;text-transform:uppercase;letter-spacing:1px;margin:0 0 12px;">🌙 Consultation Ressenti — 10€</p>
+        <p style="color:#d4a76a;font-size:13px;text-transform:uppercase;letter-spacing:1px;margin:0 0 12px;">🌙 Consultation Ressenti — 8€</p>
         <p style="color:#e8d5c4;font-size:14px;margin:0;line-height:1.7;">
           Je vais prendre le temps de me connecter à votre énergie et de vous offrir une guidance détaillée et personnalisée.
           Vous recevrez votre consultation complète par email <strong>sous 8h maximum</strong>.

@@ -162,7 +162,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.post('/rooms/:id/messages',sendLimiter,wrap(async(req,res)=>{await message(req,res,String(req.params.id),'client');}));
  router.post('/rooms/:id/checkout',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
   const minutes=req.body.minutes;
-  if(![5,10,20].includes(minutes)){res.status(400).json({error:'Choisissez 5, 10 ou 20 minutes.'});return;}
+  if(minutes!==10){res.status(400).json({error:'Le chat se prend par 10 minutes.'});return;}
   // Les minutes sont créditées sur le compte, au tarif des packs (table packages).
   const user=(await account!.currentUser(req))!;
   res.json({url:await account!.createCheckout(user,'minutes_'+minutes,{roomId:String(req.params.id),successUrl:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}'})});
@@ -179,7 +179,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   if(session.metadata?.flow==='account'){
    const user=account?await account.currentUser(req):null;
    if(!user||session.metadata.user_id!==user.id){res.status(404).json({error:'Paiement introuvable.'});return;}
-   await account!.fulfill(session);res.json({paid:session.payment_status==='paid',room_id:session.metadata.room_id??null});return;
+   await account!.fulfill(session);res.json({paid:session.payment_status==='paid',room_id:session.metadata.room_id??null,welcome:await account!.welcomeFor(user.id,session.id)});return;
   }
   const r=check(await db.from('chat_rooms').select('id').eq('id',session.metadata?.room_id??'00000000-0000-0000-0000-000000000000').eq('visitor_hash',hash(req)).maybeSingle());
   if(!r){res.status(404).json({error:'Paiement introuvable.'});return;}

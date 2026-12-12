@@ -1158,7 +1158,7 @@
             charts.serviceRevenue = new Chart(document.getElementById('chartServiceRevenue').getContext('2d'), {
                 type: 'doughnut',
                 data: {
-                    labels: ['Ressenti (10 €)', 'Oui/Non (1 €)'],
+                    labels: ['Ressenti (8 €)', 'Oui/Non (1 €)'],
                     datasets: [{ data: [ressenti.reduce((s, c) => s + parseFloat(c.amount || 0), 0), ouiNon.reduce((s, c) => s + parseFloat(c.amount || 0), 0)], backgroundColor: bg, borderColor: border, borderWidth: 2 }]
                 },
                 options: { ...donutOpts, plugins: { ...donutOpts.plugins, tooltip: { ...tooltipStyle, callbacks: { label: ctx => ` ${ctx.label}: ${ctx.parsed.toFixed(2).replace('.', ',')} €` } } } }

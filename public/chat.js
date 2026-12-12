@@ -353,6 +353,7 @@
   function showMinTime(show) { $('minTime').hidden = !show; if (show) $('minTimeBuy').focus(); }
   if (!admin) {
     $('minTimeClose').onclick = () => showMinTime(false);
+    if ($('welcomeGiftClose')) $('welcomeGiftClose').onclick = () => { $('welcomeGift').hidden = true; };
     $('minTimeBuy').onclick = () => { showMinTime(false); showCredit(true); };
     $('minTime').addEventListener('keydown', (e) => { if (e.key === 'Escape') showMinTime(false); });
   }
@@ -432,7 +433,7 @@
   async function init() {
     if (!admin) {
       const payment = new URLSearchParams(location.search).get('payment');
-      if (payment) try { const result = await api('/api/chat/payment', { session_id: payment }); if (!result.paid) showError(new Error('Paiement en attente de confirmation.')); else { window.history.replaceState({}, '', location.pathname + (embedded ? '?embed=1' : '')); openRequested = true; await select(result.room_id); } } catch (e) { showError(e); }
+      if (payment) try { const result = await api('/api/chat/payment', { session_id: payment }); if (!result.paid) showError(new Error('Paiement en attente de confirmation.')); else { window.history.replaceState({}, '', location.pathname + (embedded ? '?embed=1' : '')); openRequested = true; await select(result.room_id); if (result.welcome && $('welcomeGift')) $('welcomeGift').hidden = false; } } catch (e) { showError(e); }
     }
     await refresh(); schedule(); setInterval(drawTimer, 1000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { unread = 0; document.title = baseTitle; refresh().then(schedule); } });

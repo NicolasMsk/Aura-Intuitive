@@ -72,7 +72,7 @@ test('anyone can register; only gifts offered to that address join the new accou
   } finally { await new Promise((r) => server.close(r)); }
 });
 
-test('welcome offer stays after a 10 or 20 minute pack, and goes once the 5 minute pack is bought', async () => {
+test('welcome offer: +3 minutes on the first chat purchase only, and the gift popup only for that payment', async () => {
   const state = { users: [], consultations: [], transactions: [], packages: [], chat_rooms: [] };
   const account = installAccount({ db: fakeDb(state), stripe: {}, resend: { emails: { send: async () => ({ data: { id: 'm' }, error: null }) } },
     appUrl: 'https://aura.test', emailFrom: 'a@aura.test', secure: false });
@@ -85,10 +85,14 @@ test('welcome offer stays after a 10 or 20 minute pack, and goes once the 5 minu
     const uid = (await reg.json()).user.id;
     const me = async () => (await (await fetch(base + '/me', { headers: { cookie } })).json()).welcome_offer;
     assert.equal(await me(), true, 'New account: welcome offer');
-    state.transactions.push({ id: 't1', user_id: uid, kind: 'purchase', package_id: 'minutes_20', amount_cents: 1500 });
-    state.transactions.push({ id: 't2', user_id: uid, kind: 'purchase', package_id: 'minutes_10', amount_cents: 900 });
-    assert.equal(await me(), true, 'Still there after 10 and 20 minute packs');
-    state.transactions.push({ id: 't3', user_id: uid, kind: 'purchase', package_id: 'minutes_5', amount_cents: 500 });
-    assert.equal(await me(), false, 'Gone once the 5 minute pack is bought');
+    state.transactions.push({ id: 't0', user_id: uid, kind: 'purchase', package_id: 'oneshot_ressenti', amount_cents: 800, stripe_session_id: 'cs_ressenti' });
+    assert.equal(await me(), true, 'A Ressenti purchase does not use up the chat welcome offer');
+    assert.equal(await account.welcomeFor(uid, 'cs_ressenti'), false, 'No gift popup before any gift');
+    state.transactions.push({ id: 't1', user_id: uid, kind: 'purchase', package_id: 'minutes_10', amount_cents: 1000, stripe_session_id: 'cs_first' });
+    state.transactions.push({ id: 'g', user_id: uid, kind: 'adjustment', seconds_delta: 180, stripe_session_id: 'bienvenue:' + uid });
+    assert.equal(await me(), false, 'Gone after the first chat purchase');
+    assert.equal(await account.welcomeFor(uid, 'cs_first'), true, 'Gift popup for the first chat payment');
+    state.transactions.push({ id: 't2', user_id: uid, kind: 'purchase', package_id: 'minutes_10', amount_cents: 1000, stripe_session_id: 'cs_second' });
+    assert.equal(await account.welcomeFor(uid, 'cs_second'), false, 'No gift popup on later payments');
   } finally { await new Promise((r) => server.close(r)); }
 });

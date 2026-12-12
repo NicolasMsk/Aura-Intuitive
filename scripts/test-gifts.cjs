@@ -76,7 +76,7 @@ test('gift email: right wording, her page link, name escaped, optional note', as
   const { account, sent } = setup({ users: [], consultations: [] });
   const two = account.giftEmail('<b>Laurie</b>', 'Consultation Ressenti', 2, 'https://aura.test/mes-consultations?t=abc', 'Petit mot\nd’Aura');
   assert.equal(two.subject, 'Aura vous offre 2 consultations ✦');
-  assert.match(two.html, /2 Consultations Ressenti<\/strong> \(valeur 10 € chacune\)/);
+  assert.match(two.html, /2 Consultations Ressenti<\/strong> \(valeur 8 € chacune\)/);
   assert.match(two.html, /mes-consultations\?t=abc/);
   assert.match(two.html, /&lt;b&gt;Laurie&lt;\/b&gt;/);
   assert.match(two.html, /Petit mot<br>d’Aura/);

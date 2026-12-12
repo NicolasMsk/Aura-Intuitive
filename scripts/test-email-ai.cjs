@@ -76,7 +76,7 @@ test('examples are scrubbed, selected by service, and kept separate from current
 
 test('each offer gets its own prompt, its own persona section and only its own past answers', () => {
   const sections = '# Persona\n\n## Traits communs\nVoix chaleureuse.\n\n## Section A — Réponse Oui / Non (1 €)\nTranche net, une haleine.\n\n'
-    + '## Section B — Consultation Ressenti (10 €)\nGuidance développée par pans.\n\n## Synthèse d’usage\nGarde-fous.';
+    + '## Section B — Consultation Ressenti (8 €)\nGuidance développée par pans.\n\n## Synthèse d’usage\nGarde-fous.';
   const p = { ...persona(), persona: sections, examples: [
     ...Array.from({ length: 12 }, (_, i) => ({ id:`yn${i}`, service:'Réponse Oui / Non', lang:'fr', question:'Va-t-il revenir ?', answer:`REPONSE_UN_EURO_${i}` })),
     ...Array.from({ length: 12 }, (_, i) => ({ id:`rs${i}`, service:'Consultation Ressenti', lang:'fr', question:'Que ressent-il ?', answer:`REPONSE_RESSENTI_${i}` })) ] };
@@ -84,7 +84,7 @@ test('each offer gets its own prompt, its own persona section and only its own p
   assert.match(yn[0].content, /OFFRE À TRAITER : RÉPONSE OUI \/ NON À 1 €/);
   assert.match(yn[0].content, /Tranche net/); assert.doesNotMatch(yn[0].content, /Guidance développée par pans/);
   assert.match(yn[0].content, /Voix chaleureuse/); assert.match(yn[0].content, /Garde-fous/);
-  assert.match(rs[0].content, /OFFRE À TRAITER : CONSULTATION RESSENTI À 10 €/);
+  assert.match(rs[0].content, /OFFRE À TRAITER : CONSULTATION RESSENTI À 8 €/);
   assert.match(rs[0].content, /Guidance développée par pans/); assert.doesNotMatch(rs[0].content, /Tranche net/);
   assert.equal((yn[1].content.match(/REPONSE_UN_EURO_/g) || []).length, 8); assert.doesNotMatch(yn[1].content, /REPONSE_RESSENTI_/);
   assert.equal((rs[1].content.match(/REPONSE_RESSENTI_/g) || []).length, 5); assert.doesNotMatch(rs[1].content, /REPONSE_UN_EURO_/);

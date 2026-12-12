@@ -19,6 +19,11 @@
     return json;
   }
 
+  function showGift() {
+    const d = $('#giftDialog'); if (!d) return;
+    if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', '');
+  }
+
   function flash(message, type = 'ok') {
     const el = $('#flash');
     el.textContent = message; el.className = `flash ${type}`; el.hidden = false;
@@ -111,7 +116,7 @@
     const answered = cons.filter((c) => c.status === 'answered' && c.response).sort((a, b) => (b.answered_at || '').localeCompare(a.answered_at || ''))[0];
     const ready = unused('Consultation Ressenti')[0];
     const again = offer('oneshot_ressenti_fidelite') || offer('oneshot_ressenti');
-    const againPrice = again ? (again.id.endsWith('fidelite') ? `${euros(again.price_cents)} au lieu de <s>10 €</s>` : euros(again.price_cents)) : '';
+    const againPrice = again ? (again.id.endsWith('fidelite') ? `${euros(again.price_cents)} au lieu de <s>8 €</s>` : euros(again.price_cents)) : '';
 
     if (waiting) {
       el.innerHTML = `<p class="letter-kicker">Envoyée le ${longDate(waiting.submitted_at || waiting.created_at)}</p><h2>Aura prépare votre réponse</h2>
@@ -138,16 +143,15 @@
     const minutePacks = p.filter((x) => x.kind === 'minutes').sort((a, b) => a.minutes - b.minutes);
     const welcome = !!state.data.welcome_offer;
     // Un seul repère par tuile : l'offre de bienvenue si elle existe, sinon le meilleur tarif.
-    const WELCOME_ID = 'minutes_5', WELCOME_BONUS = 3;
+    const WELCOME_BONUS = 3;
     const offers = minutePacks.map((x) => {
-      const gift = welcome && x.id === WELCOME_ID ? WELCOME_BONUS : 0;
+      const gift = welcome ? WELCOME_BONUS : 0;
       const total = x.minutes + gift;
       return { x, gift, total, ppm: x.price_cents / total };
     });
-    const cheapest = Math.min(...offers.map((o) => o.ppm));
     const ppmText = (c) => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
     const minuteCards = offers.map(({ x, gift, total, ppm }) => {
-      const flag = gift ? 'Offre de bienvenue' : !welcome && ppm === cheapest ? 'Meilleur tarif' : '';
+      const flag = gift ? 'Offre de bienvenue' : '';
       const label = `${total} minutes pour ${euros(x.price_cents)}${gift ? `, dont ${gift} offertes` : ''}, soit ${ppmText(ppm)} la minute`;
       return `<li class="${gift ? 'welcome' : flag ? 'best' : ''}"><button type="button" data-package="${esc(x.id)}" aria-label="${esc(label)}">
         ${flag ? `<span class="tile-flag${gift ? ' tile-flag--welcome' : ''}">${flag}</span>` : ''}
@@ -175,7 +179,7 @@
       const featured = x.id === 'oneshot_ressenti_fidelite';
       return `<li class="${featured ? 'featured' : ''}"><button type="button" data-package="${esc(x.id)}">${featured ? '<span class="tile-flag">Tarif fidélité</span>' : ''}
         <span class="name">${esc(featured ? 'Consultation Ressenti' : x.name)}</span>
-        <span class="price">${featured ? '<s>10 €</s>' : ''}${euros(x.price_cents)}</span>
+        <span class="price">${featured ? '<s>8 €</s>' : ''}${euros(x.price_cents)}</span>
         <span class="desc">${esc(x.description)}</span></button></li>`;
     }).join('');
   }
@@ -349,6 +353,7 @@
     try {
       if (paid) {
         const r = await api('/confirm', { session_id: paid }).catch(() => null);
+        if (r && r.paid && r.welcome) showGift();
         if (r && r.paid) flash(r.consultation ? 'Paiement confirmé. Votre consultation vous attend ci-dessous : écrivez votre question maintenant ou plus tard, quand vous le souhaitez.' : 'Paiement confirmé. Vos minutes sont sur votre compte.');
         else if (r) flash('Votre paiement est en cours de confirmation. Votre solde se mettra à jour dans un instant.', 'error');
       }

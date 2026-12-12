@@ -322,7 +322,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       transactions: ok(transactions),
       chat_sessions: ok(sessions),
       // L'offre de bienvenue reste tant que le pack de 5 minutes n'a pas été acheté, même après un pack de 10 ou 20 minutes.
-      welcome_offer: !(ok(transactions) ?? []).some((t: any) => t.kind === 'purchase' && t.package_id === 'minutes_5'),
+      welcome_offer: !(ok(transactions) ?? []).some((t: any) => t.kind === 'purchase' && String(t.package_id ?? '').startsWith('minutes_')),
     });
   }));
 
@@ -408,7 +408,8 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   }));
 
   /* ── Crédit après paiement (webhook + retour de paiement) ── */
-  const WELCOME_PACKAGE = 'minutes_5', WELCOME_SECONDS = 180;
+  const WELCOME_SECONDS = 180;
+  const isMinutesPack = (id: string) => id.startsWith('minutes_');
   async function fulfill(session: Stripe.Checkout.Session): Promise<{ inserted: boolean; kind?: string } | null> {
     if (session.metadata?.flow !== 'account' || session.payment_status !== 'paid') return null;
     const userId = session.metadata.user_id;
@@ -418,10 +419,10 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       p_session: session.id, p_user: userId, p_package: packageId, p_amount: session.amount_total,
       p_email: session.customer_details?.email ?? null,
     })) as { inserted: boolean; kind: string; balance_seconds?: number };
-    // Offre de bienvenue : premier achat du pack de 5 minutes → +3 minutes (une seule fois par compte, même après un pack de 10 ou 20 minutes).
+    // Offre de bienvenue : premier achat de minutes de chat → +3 minutes (une seule fois par compte).
     let welcome = false;
-    if (result.inserted && packageId === WELCOME_PACKAGE) {
-      const { count } = await db.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('kind', 'purchase').eq('package_id', WELCOME_PACKAGE);
+    if (result.inserted && isMinutesPack(packageId)) {
+      const { count } = await db.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('kind', 'purchase').like('package_id', 'minutes_%');
       if ((count ?? 0) === 1) {
         const ins = await db.from('transactions').insert({ user_id: userId, kind: 'adjustment', seconds_delta: WELCOME_SECONDS, stripe_session_id: 'bienvenue:' + userId });
         if (!ins.error) {
@@ -456,6 +457,14 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     return result;
   }
 
+  /** Ce paiement est-il le premier achat de minutes, celui qui a déclenché le cadeau de bienvenue ? (fenêtre « cadeau ») */
+  async function welcomeFor(userId: string, sessionId: string): Promise<boolean> {
+    const { data: gift } = await db.from('transactions').select('id').eq('user_id', userId).eq('stripe_session_id', 'bienvenue:' + userId).maybeSingle();
+    if (!gift) return false;
+    const { data: first } = await db.from('transactions').select('stripe_session_id').eq('user_id', userId).eq('kind', 'purchase').like('package_id', 'minutes_%').order('created_at', { ascending: true }).limit(1).maybeSingle();
+    return first?.stripe_session_id === sessionId;
+  }
+
   router.post('/confirm', wrap(async (req, res) => {
     const user = await requireUser(req, res); if (!user) return;
     const id = String(req.body.session_id ?? '');
@@ -463,7 +472,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     const session = await stripe.checkout.sessions.retrieve(id);
     if (session.metadata?.user_id !== user.id) { res.status(404).json({ error: 'Paiement introuvable.' }); return; }
     await fulfill(session);
-    res.json({ paid: session.payment_status === 'paid', consultation: session.metadata?.service !== 'account_minutes' });
+    res.json({ paid: session.payment_status === 'paid', consultation: session.metadata?.service !== 'account_minutes', welcome: await welcomeFor(user.id, session.id) });
   }));
 
   /* ── Désinscription en un clic (lien dans chaque e-mail de relance) ── */
@@ -489,7 +498,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       if (!user?.marketing_opt_in) continue;
       await sendMail(user.email, 'Comment les choses ont-elles évolué ? ✦', emailLayout(`Bonjour ${user.name}`,
         `<p>Il y a quelques jours, Aura vous a répondu pour votre ${esc(c.service)}. Si la situation a évolué ou si une nouvelle question vous occupe, elle est là.</p>
-         <p>Pour vous remercier de votre fidélité, votre prochaine <strong>Consultation Ressenti est à 5 €</strong> au lieu de 10 €.</p>`,
+         <p>Pour vous remercier de votre fidélité, votre prochaine <strong>Consultation Ressenti est à 5 €</strong> au lieu de 8 €.</p>`,
         { label: 'Poser ma nouvelle question', url: `${appUrl}/compte` }).replace('Cet e-mail concerne votre compte client.',
         `Vous recevez cet e-mail car vous avez accepté les nouvelles d’Aura Intuitive. <a href="${unsubscribeUrl(user.id)}" style="color:#8a7178">Se désinscrire</a>`));
     }
@@ -559,7 +568,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
   }
 
   function giftEmail(name: string, service: GiftService, count: number, url: string, note = ''): { subject: string; html: string } {
-    const value = service === 'Consultation Ressenti' ? '10 €' : '1 €';
+    const value = service === 'Consultation Ressenti' ? '8 €' : '1 €';
     const what = count === 1 ? `une <strong>${esc(service)}</strong>` : `<strong>${count} ${esc(service === 'Consultation Ressenti' ? 'Consultations Ressenti' : 'Réponses Oui / Non')}</strong>`;
     const html = emailLayout('Un cadeau d’Aura pour vous ✦',
       `<p>Bonjour ${esc(name || '')},</p>
@@ -588,7 +597,7 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     res.status(500).json({ error: 'Une erreur est survenue. Réessayez dans un instant.' });
   });
 
-  return { router, currentUser, fulfill, createCheckout, startRetentionJobs, claimToken, createGifts, giftEmail, sendGiftEmail, walletUrl, availableFor };
+  return { router, currentUser, fulfill, welcomeFor, createCheckout, startRetentionJobs, claimToken, createGifts, giftEmail, sendGiftEmail, walletUrl, availableFor };
 }
 
 export type AccountModule = ReturnType<typeof installAccount>;
