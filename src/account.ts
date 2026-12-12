@@ -10,6 +10,7 @@ import rateLimit from 'express-rate-limit';
 import type Stripe from 'stripe';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Resend } from 'resend';
+import { notifyAdmins, alertHtml } from './admin-notify';
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -244,6 +245,8 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
        <li>commander une consultation par e-mail (Oui / Non ou Ressenti) ;</li>
        <li>retrouver l'historique de vos consultations et de vos paiements.</li></ul>`,
       { label: 'Accéder à mon espace', url: `${appUrl}/compte` }));
+    void notifyAdmins({ db, resend, from: emailFrom }, `Nouvelle inscription : ${user.name}`,
+      alertHtml('Nouvelle inscription', [['Prénom', user.name], ['E-mail', user.email], ['Nouvelles par e-mail', user.marketing_opt_in ? 'oui' : 'non']], appUrl));
     res.json({ user: publicUser(user), gifts });
   }));
 
@@ -435,6 +438,9 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       ]);
       if (user && pk) {
         const isMinutes = pk.kind === 'minutes';
+        void notifyAdmins({ db, resend, from: emailFrom }, `Paiement ${euros(session.amount_total!)} : ${isMinutes ? `chat ${pk.minutes} min` : pk.name}`,
+          alertHtml(isMinutes ? 'Paiement · chat avec Aura' : 'Paiement · consultation', [['Offre', isMinutes ? `${pk.name} de chat` : pk.name], ['Montant', euros(session.amount_total!)],
+            ['Cliente', user.name], ['E-mail', user.email], ['Offre de bienvenue', welcome ? '+3 minutes offertes' : '']], appUrl));
         await sendMail(user.email, isMinutes ? `Vos ${pk.minutes} minutes sont créditées ✦` : `Confirmation : ${pk.name} ✦`, emailLayout('Merci pour votre achat',
           `<p>Bonjour ${esc(user.name)},</p>
            <table role="presentation" style="width:100%;border-collapse:collapse;margin:12px 0">

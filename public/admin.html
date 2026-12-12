@@ -128,9 +128,28 @@
             </div>
             <div class="stat-card">
                 <div class="stat-value" id="statRevenue">—</div>
-                <div class="stat-label">💰 Revenus</div>
+                <div class="stat-label">💰 Consultations ce mois</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value" id="statChatRevenue">—</div>
+                <div class="stat-label">💬 Chat ce mois</div>
             </div>
         </div>
+
+        <!-- Paiements du chat (packs de minutes), séparés des consultations -->
+        <details class="chat-pay" id="chatPay">
+            <summary><strong>Paiements du chat</strong> <span id="chatPayTotal"></span></summary>
+            <table class="chat-pay-table"><thead><tr><th>Date</th><th>Cliente</th><th>Pack</th><th>Montant</th></tr></thead><tbody id="chatPayRows"></tbody></table>
+        </details>
+        <style>
+            .chat-pay{margin:-8px 0 24px;padding:14px 18px;border-radius:14px;background:rgba(0,0,0,.22);box-shadow:inset 0 0 0 1px rgba(212,167,106,.22)}
+            .chat-pay summary{cursor:pointer;color:#e8c99b}
+            .chat-pay summary span{color:rgba(239,225,211,.7);font-weight:400;margin-left:6px}
+            .chat-pay-table{width:100%;border-collapse:collapse;margin-top:12px;font-size:.92rem}
+            .chat-pay-table th{text-align:left;font-weight:500;color:rgba(239,225,211,.6);padding:6px 8px;border-bottom:1px solid rgba(239,225,211,.12)}
+            .chat-pay-table td{padding:8px;border-bottom:1px solid rgba(239,225,211,.08)}
+            .chat-pay-table td:last-child,.chat-pay-table th:last-child{text-align:right;white-space:nowrap}
+        </style>
 
         <!-- Search -->
         <div class="admin-search">
@@ -418,6 +437,14 @@
                 document.getElementById('statPending').textContent = stats.pending;
                 document.getElementById('statAnswered').textContent = stats.answered;
                 document.getElementById('statRevenue').textContent = stats.revenue + '€';
+                const eur = (x) => (Number(x) || 0).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €';
+                document.getElementById('statChatRevenue').textContent = eur(stats.chat_revenue_month);
+                const pays = stats.chat_payments || [];
+                document.getElementById('chatPayTotal').textContent = pays.length
+                    ? '· ' + eur(stats.chat_revenue_total) + ' au total, ' + pays.length + ' paiement' + (pays.length > 1 ? 's' : '')
+                    : '· aucun pour l’instant';
+                document.getElementById('chatPayRows').innerHTML = pays.map(p => '<tr><td>' + escapeHtml(new Date(p.at).toLocaleString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))
+                    + '</td><td>' + escapeHtml(p.name || '—') + '</td><td>' + (p.minutes ? p.minutes + ' min' : '—') + '</td><td>' + eur(p.amount) + '</td></tr>').join('');
             } catch {}
         }
 

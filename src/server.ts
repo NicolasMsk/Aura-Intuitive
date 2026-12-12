@@ -20,6 +20,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import Stripe from 'stripe';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { notifyAdmins, alertHtml, euros } from './admin-notify';
 import { Resend } from 'resend';
 import type { Consultation, SubmitBody, RespondBody, LoginBody } from './types';
 
@@ -289,6 +290,8 @@ async function webhookHandler(req: Request, res: Response): Promise<void> {
       console.error('❌  Supabase insert error:', error);
     } else {
       console.log(`✅  New consultation: ${service} (${amountTotal / 100}€) — session ${session.id}`);
+      void notifyAdmins({ db: supabase, resend, from: EMAIL_FROM }, `Paiement ${euros(amountTotal)} : ${service}`,
+        alertHtml('Paiement · consultation', [['Offre', service], ['Montant', euros(amountTotal)], ['E-mail', session.customer_details?.email ?? '']], APP_URL));
     }
   }
 
@@ -614,7 +617,23 @@ app.get('/api/admin/stats', requireAdmin, async (_req: Request, res: Response): 
   const answered = thisMonth.filter(c => c.status === 'answered').length;
   const revenue = thisMonth.reduce((sum, c) => sum + (c.amount || 0), 0);
 
-  res.json({ total, pending, answered, revenue });
+  // Paiements du chat (packs de minutes achetés depuis l'espace client), à part des consultations.
+  const { data: chatRows, error: chatError } = await supabase.from('transactions')
+    .select('package_id, amount_cents, created_at, users(name)')
+    .eq('kind', 'purchase').like('package_id', 'minutes%')
+    .order('created_at', { ascending: false }).limit(500);
+  if (chatError) console.error('Stats chat :', chatError.message);
+  const chat = (chatRows ?? []) as any[];
+  const chatMonth = chat.filter(t => new Date(t.created_at) >= monthStart);
+  const cents = (rows: any[]) => rows.reduce((sum, t) => sum + (Number(t.amount_cents) || 0), 0);
+
+  res.json({
+    total, pending, answered, revenue,
+    chat_revenue_month: cents(chatMonth) / 100,
+    chat_revenue_total: cents(chat) / 100,
+    chat_payments: chat.slice(0, 50).map(t => ({ at: t.created_at, minutes: Number(String(t.package_id).replace('minutes_', '')) || null,
+      amount: (Number(t.amount_cents) || 0) / 100, name: t.users?.name ?? '' })),
+  });
 });
 
 /* ── Dashboard Analytics ────────────────────────────── */
