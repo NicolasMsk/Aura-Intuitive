@@ -472,13 +472,13 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   const persona = override ?? await activePersona();
   const system = [
     persona.persona,
-    persona.examples.trim() ? `CONVERSATIONS D'EXEMPLE (une ligne par message envoyé ; elles montrent sa façon d'écrire et le rythme, n'en reprends jamais les prénoms, les histoires ni les délais)\n${persona.examples.trim()}` : '',
+    persona.examples.trim() ? `CONVERSATIONS D'EXEMPLE : C'EST LA VRAIE AURA, ET C'EST TA RÉFÉRENCE PRINCIPALE POUR LA FORME (une ligne par message envoyé). Écris comme elle écrit ici : la longueur de ses messages, ses mots, sa ponctuation, ses petites fautes, sa façon de réagir et de rebondir. Si une description de style plus haut te pousse vers une autre façon d'écrire, ce sont ces conversations qui l'emportent. N'en reprends jamais les prénoms, les histoires ni les délais, ni une phrase entière.\n${persona.examples.trim()}` : '',
     // Ce qui change (heure, personne, moment) vient après la partie fixe : la partie fixe reste en cache d'une réponse à l'autre (moins cher).
     nowContext(),
     personNote(history, firstName, profile),
     momentNote(history, profile, gift),
     "La conversation réelle suit. Écris maintenant la réponse d'Aura à ce que la personne vient d'écrire : 1 à 3 messages (jamais plus de 3), "
-      + "séparés par une ligne vide. Ne redis pas ce que tu as déjà écrit plus haut : réponds à ce qu'elle vient d'ajouter. "
+      + "séparés par une ligne vide. Ne redis pas ce que tu as déjà écrit plus haut : réponds à ce qu'elle vient d'ajouter. Ne lui répète pas non plus ce qu'elle vient de te raconter (elle le sait déjà) : réagis-y comme la vraie Aura des conversations d'exemple, et apporte ce que toi seule peux lui dire. "
       + "Si elle raconte ce qu'elle vit, dit ce qu'elle cherche (des conseils, être rassurée) ou contredit ce que tu avais vu, "
       + 'tu peux lui poser une question courte pour mieux la comprendre.',
   ].filter(Boolean).join('\n\n');
