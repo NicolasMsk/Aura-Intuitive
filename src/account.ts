@@ -321,8 +321,8 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       consultations: (ok(consultations) ?? []).map((c: any) => ({ ...c, form_url: c.status === 'paid' ? `/form?session_id=${encodeURIComponent(c.stripe_session_id)}` : null, stripe_session_id: undefined })),
       transactions: ok(transactions),
       chat_sessions: ok(sessions),
-      // Offre de bienvenue disponible tant qu'aucun pack de minutes n'a été acheté.
-      welcome_offer: !(ok(transactions) ?? []).some((t: any) => t.kind === 'purchase' && String(t.package_id).startsWith('minutes')),
+      // L'offre de bienvenue reste tant que le pack de 5 minutes n'a pas été acheté, même après un pack de 10 ou 20 minutes.
+      welcome_offer: !(ok(transactions) ?? []).some((t: any) => t.kind === 'purchase' && t.package_id === 'minutes_5'),
     });
   }));
 
@@ -418,10 +418,10 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       p_session: session.id, p_user: userId, p_package: packageId, p_amount: session.amount_total,
       p_email: session.customer_details?.email ?? null,
     })) as { inserted: boolean; kind: string; balance_seconds?: number };
-    // Offre de bienvenue : premier achat de minutes = pack de 5 minutes → +3 minutes (une seule fois par compte).
+    // Offre de bienvenue : premier achat du pack de 5 minutes → +3 minutes (une seule fois par compte, même après un pack de 10 ou 20 minutes).
     let welcome = false;
     if (result.inserted && packageId === WELCOME_PACKAGE) {
-      const { count } = await db.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('kind', 'purchase').like('package_id', 'minutes%');
+      const { count } = await db.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('kind', 'purchase').eq('package_id', WELCOME_PACKAGE);
       if ((count ?? 0) === 1) {
         const ins = await db.from('transactions').insert({ user_id: userId, kind: 'adjustment', seconds_delta: WELCOME_SECONDS, stripe_session_id: 'bienvenue:' + userId });
         if (!ins.error) {

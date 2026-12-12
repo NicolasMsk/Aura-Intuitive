@@ -71,3 +71,24 @@ test('anyone can register; only gifts offered to that address join the new accou
       assert.equal((await post(bad)).status, 400);
   } finally { await new Promise((r) => server.close(r)); }
 });
+
+test('welcome offer stays after a 10 or 20 minute pack, and goes once the 5 minute pack is bought', async () => {
+  const state = { users: [], consultations: [], transactions: [], packages: [], chat_rooms: [] };
+  const account = installAccount({ db: fakeDb(state), stripe: {}, resend: { emails: { send: async () => ({ data: { id: 'm' }, error: null }) } },
+    appUrl: 'https://aura.test', emailFrom: 'a@aura.test', secure: false });
+  const app = express(); app.use(express.json()); app.use('/api/account', account.router);
+  const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const base = `http://127.0.0.1:${server.address().port}/api/account`;
+  try {
+    const reg = await fetch(base + '/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'lea@x.test', name: 'Léa', password: 'un mot de passe', cgv: true }) });
+    const cookie = (reg.headers.get('set-cookie') || '').split(';')[0];
+    const uid = (await reg.json()).user.id;
+    const me = async () => (await (await fetch(base + '/me', { headers: { cookie } })).json()).welcome_offer;
+    assert.equal(await me(), true, 'New account: welcome offer');
+    state.transactions.push({ id: 't1', user_id: uid, kind: 'purchase', package_id: 'minutes_20', amount_cents: 1500 });
+    state.transactions.push({ id: 't2', user_id: uid, kind: 'purchase', package_id: 'minutes_10', amount_cents: 900 });
+    assert.equal(await me(), true, 'Still there after 10 and 20 minute packs');
+    state.transactions.push({ id: 't3', user_id: uid, kind: 'purchase', package_id: 'minutes_5', amount_cents: 500 });
+    assert.equal(await me(), false, 'Gone once the 5 minute pack is bought');
+  } finally { await new Promise((r) => server.close(r)); }
+});

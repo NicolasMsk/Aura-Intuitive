@@ -138,25 +138,22 @@
     const minutePacks = p.filter((x) => x.kind === 'minutes').sort((a, b) => a.minutes - b.minutes);
     const welcome = !!state.data.welcome_offer;
     // Un seul repère par tuile : l'offre de bienvenue si elle existe, sinon le meilleur tarif.
-    // L'économie est calculée par rapport au tarif le plus cher à la minute (le plus petit pack).
     const WELCOME_ID = 'minutes_5', WELCOME_BONUS = 3;
     const offers = minutePacks.map((x) => {
       const gift = welcome && x.id === WELCOME_ID ? WELCOME_BONUS : 0;
       const total = x.minutes + gift;
       return { x, gift, total, ppm: x.price_cents / total };
     });
-    const base = Math.max(...minutePacks.map((x) => x.price_cents / x.minutes));
     const cheapest = Math.min(...offers.map((o) => o.ppm));
     const ppmText = (c) => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
     const minuteCards = offers.map(({ x, gift, total, ppm }) => {
-      const save = Math.round((1 - ppm / base) * 100);
       const flag = gift ? 'Offre de bienvenue' : !welcome && ppm === cheapest ? 'Meilleur tarif' : '';
       const label = `${total} minutes pour ${euros(x.price_cents)}${gift ? `, dont ${gift} offertes` : ''}, soit ${ppmText(ppm)} la minute`;
       return `<li class="${gift ? 'welcome' : flag ? 'best' : ''}"><button type="button" data-package="${esc(x.id)}" aria-label="${esc(label)}">
         ${flag ? `<span class="tile-flag${gift ? ' tile-flag--welcome' : ''}">${flag}</span>` : ''}
         <span class="tile-min">${total}<small> min</small></span>
         ${gift ? `<span class="tile-gift">dont ${gift} min offertes</span>` : ''}
-        <span class="tile-price"><span class="price">${euros(x.price_cents)}</span>${save >= 5 ? `<span class="tile-save">−${save} %</span>` : ''}</span>
+        <span class="tile-price"><span class="price">${euros(x.price_cents)}</span></span>
         <span class="desc">soit ${ppmText(ppm)} / min</span>
         <span class="tile-cta" aria-hidden="true">Choisir</span></button></li>`;
     }).join('');
