@@ -19,7 +19,7 @@ import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopA
 export { typingRooms } from './ai-control';
 import { mockReply, DISTRESS_RE } from './laura-persona';
 import { activePersona } from './persona-store';
-import { classify, situation, relationOf, fallbackGreeting, clientTutoie, nowContext, cleanStockPhrases, addressesWithVous, addressesWithTu, stripPeriods, stripLeadingGreeting, FOREIGN_RE, stripForeignWords, isRecent, RECENT_CONTINUE_H, RE_H, usesTu, softenDates, lauraEmojis, type Profile, type GiftAnswer } from './ai-brain';
+import { classify, situation, relationOf, fallbackGreeting, clientTutoie, nowContext, cleanStockPhrases, addressesWithVous, addressesWithTu, stripPeriods, stripLeadingGreeting, FOREIGN_RE, stripForeignWords, isRecent, RECENT_CONTINUE_H, RE_H, usesTu, softenDates, lauraEmojis, isCardDrawResult, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
@@ -198,9 +198,13 @@ const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Rythme : lecture + réflexion + frappe, accéléré pour ne jamais laisser plus de ~20 s de silence (au-delà, la cliente décroche). */
 const PACE = 0.7;
 export const FIRST_DELAY_MAX_MS = 18000, PART_DELAY_MIN_MS = 3000, PART_DELAY_MAX_MS = 9000;
+export const CARD_DRAW_DELAY_MIN_MS = 15000, CARD_DRAW_DELAY_MAX_MS = 19000;
+export const cardDrawDelayMs = (rnd = Math.random) => CARD_DRAW_DELAY_MIN_MS + rnd() * (CARD_DRAW_DELAY_MAX_MS - CARD_DRAW_DELAY_MIN_MS);
 export function replyDelayMs(clientText: string, replyText: string, rnd = Math.random): number {
   // lecture (~36 ms/caractère) + réflexion (2 à 7 s) + frappe au téléphone (~112 ms/caractère), × PACE, irrégulier (× 0,6 à 1,5), entre 3 et 18 s
-  return Math.min(FIRST_DELAY_MAX_MS, Math.max(3000, (3200 + clientText.length * 36 + 1600 + rnd() * 4800 + replyText.length * 112) * PACE * (0.6 + rnd() * 0.9)));
+  const ordinary = Math.min(FIRST_DELAY_MAX_MS, Math.max(3000, (3200 + clientText.length * 36 + 1600 + rnd() * 4800 + replyText.length * 112) * PACE * (0.6 + rnd() * 0.9)));
+  // Un résultat en première bulle garde aussi 6 à 10 s de plus qu'une réponse ordinaire.
+  return isCardDrawResult(replyText) ? Math.max(CARD_DRAW_DELAY_MIN_MS, ordinary + cardDrawDelayMs(rnd) - PART_DELAY_MAX_MS) : ordinary;
 }
 /** Accusé de réception avant la première lecture (« Super merci », « Allez je regarde ça ») : elle regarde vraiment, 20 à 45 s. */
 const RECEIVED_RE = /^(super merci|allez je regarde|ok je regarde|allez c'est parti)/i;
@@ -280,12 +284,16 @@ export function unansweredLast(history: Msg[], answeredId?: string): Msg[] {
  *  rien n'est envoyé et la réponse est refaite avec son nouveau message (« redo »). */
 async function sendParts(db: SupabaseClient, turn: AiTurn, parts: string[], seed: string, firstDelayMs: number,
   newMessage?: () => Promise<boolean>): Promise<'sent' | 'redo' | 'stopped'> {
+  const firstDraw = parts.findIndex(isCardDrawResult);
   try {
     for (let i = 0; i < parts.length; i++) {
       if (!await aiTurnCurrent(db, turn)) return 'stopped';
       typingRooms.add(turn.roomId);
       // Après « je regarde, je reviens », Aura prend un vrai temps de lecture avant de répondre.
       let wait = i === 0 ? firstDelayMs : nextPartDelayMs(parts[i - 1]!, parts[i]!);
+      // Une seule pause de tirage, avant le premier résultat, même s'il est annoncé au milieu des bulles.
+      // Le délai de première bulle est déjà calculé depuis le message client, génération comprise.
+      if (i > 0 && i === firstDraw) wait = Math.max(wait, cardDrawDelayMs());
       if (i === 0 && newMessage) {
         for (;;) {
           if (await newMessage()) return 'redo';

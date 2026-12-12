@@ -127,6 +127,16 @@ export function acceptedTarot(history: Msg[]): boolean {
   if (!lastLaura || !last || last.sender !== 'client' || !OFFER_RE.test(lastLaura.body)) return false;
   return /^(oui|ouii+|ok|oki|vas[- ]y|d'?accord|je veux bien|avec plaisir|go|carrement|volontiers|allez|yes|bien sur|stp|s'il te plait|s'il vous plait)\b/.test(norm(last.body));
 }
+
+/** Un résultat de cartes annoncé, y compris si le tirage n'avait pas été demandé explicitement. */
+export function isCardDrawResult(text: string): boolean {
+  const t = flat(text);
+  if (/\bcarte (bancaire|bleue|cadeau|d'identite|de fidelite)\b/.test(t)) return false;
+  return /\bj'ai (?:la|les|une|des|deux|trois) cartes?\b/.test(t)
+    || /\bje (?:viens de )?(?:tirer|retourner|piocher) (?:la|les|une|des|deux|trois|quelques) cartes?\b/.test(t)
+    || /\bj'ai (?:tire|retourne|pioche) (?:la|les|une|des|deux|trois|quelques) cartes?\b/.test(t)
+    || /\b(?:la|les|une|des) cartes?\b.{0,80}\b(?:ressort|ressortent|est sortie|sont sorties)\b/.test(t);
+}
 /** Retire une salutation en tête de réponse quand l'échange est déjà commencé (« Hello Nicolas, … »). */
 export function stripLeadingGreeting(text: string): string {
   return text.replace(/^\s*(hello|bonjour|bonsoir|coucou+|salut|re|hey|cc)\b[^,!.?\n]{0,25}[,!.]?\s*/i, (m) => (m.trim().length < 40 ? '' : m)).replace(/^[\s,!.:]+/, '').replace(/^\p{Ll}/u, (c) => c.toUpperCase());
