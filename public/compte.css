@@ -418,3 +418,5 @@ input:disabled{opacity:.6}
   .prefs[open]>.prefs-grid,.prefs[open]>.logout-row{padding-left:16px;padding-right:16px}
   .prefs[open]>.logout-row{padding-bottom:20px}
 }
+
+.chat-low{margin:6px 0 12px;padding:10px 14px;border-radius:12px;background:rgba(232,184,106,.12);color:var(--gold-soft);font-size:.9rem}

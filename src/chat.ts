@@ -7,6 +7,10 @@ import type { AccountModule } from './account';
 import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping } from './ai';
 import { cancelAiTurn, setAiPaused } from './ai-control';
 
+/** Il faut au moins 5 minutes sur le compteur pour lancer un chat. */
+export const MIN_START_SECONDS=300;
+export const MIN_START_MESSAGE='Afin qu’Aura puisse se connecter à votre énergie et procéder à un tirage pour répondre au mieux à vos demandes, il faut disposer d’au moins 5 minutes sur votre compteur pour lancer un chat.';
+
 export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, account?: AccountModule) {
  const router=Router();
  const enabled=()=>process.env.CHAT_ENABLED==='true';
@@ -135,7 +139,10 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   const st=check(await db.from('chat_rooms').select('state').eq('id',id).single());
   if(st.state==='ended'){res.status(409).json({error:'Cette conversation est terminée. Ouvrez une nouvelle conversation.'});return;}
   if(!await aiCovering(db)){res.status(409).json({error:'Aura va accepter l’échange depuis sa console.'});return;}
-  const room=check(await db.from('chat_rooms').select('id,name,user_id').eq('id',id).single());
+  const room=check(await db.from('chat_rooms').select('id,name,user_id,remaining_seconds').eq('id',id).single());
+  // 5 minutes minimum pour lancer un échange (demande du 12/12).
+  const [withBal]=await withBalances([room]);
+  if((withBal.remaining_seconds??0)<MIN_START_SECONDS){res.status(409).json({error:MIN_START_MESSAGE,code:'min_balance'});return;}
   await act(id,'client','heartbeat');
   try{await aiStart(db,room);}catch(e:any){res.status(409).json({error:/déjà en conversation/.test(e.message)?'Aura termine un autre échange. Réessayez dans quelques minutes.':'Impossible de commencer : vérifiez votre crédit et réessayez.'});return;}
   res.json(await snapshot(id,'client'));

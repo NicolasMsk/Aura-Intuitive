@@ -90,7 +90,7 @@
     $('begin').textContent = 'Commencer mon échange';
     // Carte « Aura est prête » : le moment de démarrer est clair, le temps ne court qu'après le décompte.
     const ready = !$('begin').hidden && !ended;
-    const waitingLaura = !aiLive && online && !active && !ended && current.remaining_seconds > 0;
+    const waitingLaura = !aiLive && online && !active && !ended && current.remaining_seconds >= 300;
     $('readyCard').hidden = !(ready || waitingLaura);
     if (ready) {
       $('readyStatus').textContent = 'Aura est en ligne';
@@ -104,6 +104,7 @@
       $('readyNote').textContent = 'Il vous reste ' + fmtDuration(current.remaining_seconds);
     }
     if (ready || waitingLaura) $('sessionHint').textContent = '';
+    else if (!admin && !active && !ended && current.remaining_seconds > 0 && current.remaining_seconds < 300) $('sessionHint').textContent = 'Il faut au moins 5 minutes sur votre compteur pour lancer un chat. Ajoutez du temps pour commencer.';
     if (!ended && !active && !current.remaining_seconds && hasMessages) {
       $('sessionHint').textContent = 'Votre temps est écoulé. Ajoutez du temps pour ouvrir une nouvelle conversation avec Aura.';
       if (creditOffered !== selected && !ended) { creditOffered = selected; showCredit(true); }
@@ -347,7 +348,21 @@
     } finally { starting = false; }
     $('message').focus();
   }
-  if (!admin) $('begin').onclick = () => task(() => startExchange(selected), $('begin'));
+  // 5 minutes minimum pour lancer un chat : sinon, une fenêtre explique et propose d'ajouter du temps.
+  const MIN_START_SECONDS = 300;
+  function showMinTime(show) { $('minTime').hidden = !show; if (show) $('minTimeBuy').focus(); }
+  if (!admin) {
+    $('minTimeClose').onclick = () => showMinTime(false);
+    $('minTimeBuy').onclick = () => { showMinTime(false); showCredit(true); };
+    $('minTime').addEventListener('keydown', (e) => { if (e.key === 'Escape') showMinTime(false); });
+  }
+  if (!admin) $('begin').onclick = () => {
+    if (!current || (current.remaining_seconds || 0) < MIN_START_SECONDS) { showMinTime(true); return; }
+    task(async () => {
+      try { await startExchange(selected); }
+      catch (e) { if (/5 minutes/.test(e.message)) { showMinTime(true); return; } throw e; }
+    }, $('begin'));
+  };
   if (!admin) {
     // Terminer : fenêtre de confirmation, puis fin définitive côté serveur.
     $('end').onclick = () => { $('endConfirm').hidden = false; $('endConfirmBtn').focus(); };

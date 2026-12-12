@@ -171,6 +171,19 @@ async function run() {
   assert.ok(accept, 'Acceptance takes 5 to 10 seconds');
   accept.fn(); await covered.flush();
   assert.ok(covered.calls.some(c => c.url.endsWith('/begin') && c.options?.method === 'POST'), 'Begin calls the server');
+  // 5 minutes minimum : avec 1 min, la fenêtre s'ouvre et rien ne démarre.
+  const lowCredit = await fixture({ aiLive: true, credit: 60 });
+  assert.equal(lowCredit.elements.minTime.hidden, true, 'Popup hidden at first');
+  lowCredit.elements.begin.onclick(); await lowCredit.flush();
+  assert.equal(lowCredit.elements.minTime.hidden, false, 'Popup shown under 5 minutes');
+  assert.ok(!lowCredit.calls.some(c => c.url.endsWith('/begin')), 'Nothing starts under 5 minutes');
+  assert.equal(lowCredit.elements.countdown.hidden, true, 'No countdown under 5 minutes');
+  lowCredit.elements.minTimeBuy.onclick();
+  assert.equal(lowCredit.elements.minTime.hidden, true, 'Popup closes');
+  assert.equal(lowCredit.elements.creditPanel.hidden, false, 'Buying time opens the credit panel');
+  const lowWaiting = await fixture({ aiLive: false, credit: 120 });
+  assert.equal(lowWaiting.elements.readyCard.hidden, true, 'Under 5 min, the client is not told Aura was notified');
+  assert.match(lowWaiting.elements.sessionHint.textContent, /5 minutes/);
   const waitingLaura = await fixture({ aiLive: false, credit: 600 });
   assert.equal(waitingLaura.elements.begin.hidden, true, 'No start button when Laura is on her console');
   assert.equal(waitingLaura.elements.readyCard.hidden, false, 'Card tells the client Laura was notified');

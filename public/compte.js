@@ -71,7 +71,10 @@
     const d = state.data;
     const sec = d.user.balance_seconds, min = Math.floor(sec / 60), rest = sec % 60;
     // Son chat : avec du temps, le solde et « Écrire à Aura » ; sans temps, les packs dans la carte, et pas de bloc « Ajouter du temps ».
-    const hasTime = sec > 0;
+    // 5 minutes minimum pour lancer un chat : en dessous, on propose les packs comme si elle n'avait rien.
+    const hasTime = sec >= 300;
+    $('#chatLow').hidden = !(sec > 0 && !hasTime);
+    $('#chatLow').textContent = `Il vous reste ${duration(sec)}. Il faut au moins 5 minutes sur votre compteur pour lancer un chat avec Aura.`;
     $('#haveChat').innerHTML = `<strong>${min.toLocaleString('fr-FR')}</strong> min${rest ? ` ${String(rest).padStart(2, '0')} s` : ''}<span>de chat disponibles</span>`;
     $('#chatBalance').hidden = !hasTime;
     $('#chatBuyTop').hidden = hasTime;
