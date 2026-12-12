@@ -83,7 +83,7 @@
       const pk = pkgIds.map(offer).find(Boolean);
       $('#act' + key).innerHTML = ready.length
         ? `<a class="btn btn-gold" href="${esc(ready[0].form_url)}">Écrire ma question</a>`
-        : pk ? `<button class="btn btn-quiet" type="button" data-package="${esc(pk.id)}">Commander · ${euros(pk.price_cents)}</button>${pk.id.endsWith('fidelite') ? '<span class="wallet-note">tarif fidélité, au lieu de 10 €</span>' : ''}` : '';
+        : pk ? `<button class="btn btn-gold" type="button" data-package="${esc(pk.id)}">Commander · ${euros(pk.price_cents)}</button>${pk.id.endsWith('fidelite') ? '<span class="wallet-note">tarif fidélité, au lieu de 10 €</span>' : ''}` : '';
     }
   }
 
