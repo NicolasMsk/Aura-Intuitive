@@ -27,5 +27,10 @@ const override = { persona: 'Tu es Aura.', examples: '' };
   const r3 = await ai.generateReply([M('client', 'Bonsoir')], 'Nicolas', undefined, 'no', override);
   assert.match(r3.body, /^Bonsoir/);
   assert.doesNotMatch(sent.messages[0].content, /déjà salué/);
+  // Messages collés par le modèle : remis à la ligne, sans couper TikTok ni iPhone.
+  assert.deepEqual(ai.splitParts('Raconte-moi tout je suis choquéeAh ouais franchement'), ['Raconte-moi tout je suis choquée', 'Ah ouais franchement']);
+  assert.deepEqual(ai.splitParts('Ça bouge courant janvierIl pense à vous'), ['Ça bouge courant janvier', 'Il pense à vous']);
+  assert.deepEqual(ai.splitParts('Je te suis sur TikTok depuis longtemps'), ['Je te suis sur TikTok depuis longtemps']);
+  assert.deepEqual(ai.splitParts('Il a un iPhone et il le cache'), ['Il a un iPhone et il le cache']);
   console.log('Chat greeting: one greeting only, even when the client greets back; first greeting kept; no set phrase imposed passed.');
 })().catch((e) => { console.error(e); process.exit(1); });

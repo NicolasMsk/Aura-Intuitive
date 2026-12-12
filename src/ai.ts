@@ -230,8 +230,12 @@ export function humanize(parts: string[]): string[] {
 /** Au plus 3 bulles d'affilée : des rafales de 4 à 8 bulles trahissaient le bot (vraie consultation du 04/12). */
 export const MAX_PARTS = 3;
 /** Comme Aura en chat : plusieurs messages courts plutôt qu'un pavé (une ligne = une bulle, 3 au plus). */
+// Le modèle colle parfois deux messages sans espace (« choquéeAh ouais », « janvierIl pense ») : la phrase collée repart à la ligne.
+// Seulement devant un début de phrase courant, pour ne jamais couper un nom comme TikTok ou iPhone.
+const GLUED_RE = /([a-zà-ÿ!?)])((?:Ah|Oh|Il|Ils|Elle|Elles|Je|J'|J’|Mais|Et|Oui|Non|Franchement|Alors|Donc|Pour|Par|Du|De|Le|La|Les|Vous|Tu|T'|T’|On|Ça|C'est|C’est|En|Après|Bref|Sinon|Par contre|Et toi|Et vous|Dis|Dites|Raconte|Ouais|Mdr|Ptdr|Pff|Aïe|Oula|Bon)(?=[\s,!?.']|’))/g;
+export const unglue = (body: string) => body.replace(GLUED_RE, '$1\n$2');
 export function splitParts(body: string): string[] {
-  const parts = body.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  const parts = unglue(body).split(/\n+/).map((s) => s.trim()).filter(Boolean);
   if (parts.length > MAX_PARTS) { // la suite est reliée à la 3e bulle par une virgule : rien n'est perdu
     const k = MAX_PARTS - 1;
     const rest = parts.slice(k + 1).map((x) => x.charAt(0).toLowerCase() + x.slice(1).replace(/\.$/, ''));
