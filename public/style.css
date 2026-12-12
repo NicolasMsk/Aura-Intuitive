@@ -2446,10 +2446,12 @@ a {
 .spot-title { font-family: 'Playfair Display', serif; font-size: 1.45rem; line-height: 1.25; color: #fff4ea; }
 .spot-price { display: flex; align-items: baseline; gap: 0.6rem; }
 .spot-amount {
+    display: inline-block;
     font-family: 'Playfair Display', serif;
     font-size: 4.6rem;
     font-weight: 700;
-    line-height: 0.95;
+    line-height: 1.2;
+    padding-block: 0.04em;
     letter-spacing: -2px;
     background: linear-gradient(150deg, #fff1dc 0%, var(--gold-light) 35%, var(--gold) 80%);
     -webkit-background-clip: text;
