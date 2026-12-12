@@ -70,10 +70,12 @@
   function renderWallet() {
     const d = state.data;
     const sec = d.user.balance_seconds, min = Math.floor(sec / 60), rest = sec % 60;
-    $('#haveChat').innerHTML = `<strong>${min.toLocaleString('fr-FR')}</strong> min${rest ? ` ${String(rest).padStart(2, '0')} s` : ''}<span>${sec > 0 ? 'de chat disponibles' : 'pas de temps pour l’instant'}</span>`;
-    $('#actChat').innerHTML = sec > 0
-      ? '<a class="btn btn-gold" href="/chat">Ouvrir le chat</a><a class="wallet-link" href="#temps-de-chat">Ajouter du temps</a>'
-      : '<a class="btn btn-quiet" href="#temps-de-chat">Choisir une durée</a>';
+    // Son chat : avec du temps, le solde et « Écrire à Aura » ; sans temps, les packs dans la carte, et pas de bloc « Ajouter du temps ».
+    const hasTime = sec > 0;
+    $('#haveChat').innerHTML = `<strong>${min.toLocaleString('fr-FR')}</strong> min${rest ? ` ${String(rest).padStart(2, '0')} s` : ''}<span>de chat disponibles</span>`;
+    $('#chatBalance').hidden = !hasTime;
+    $('#chatBuyTop').hidden = hasTime;
+    $('#chatBuyMore').hidden = !hasTime;
     for (const [key, service, pkgIds] of [['OuiNon', 'Réponse Oui / Non', ['oneshot_ouinon']], ['Ressenti', 'Consultation Ressenti', ['oneshot_ressenti_fidelite', 'oneshot_ressenti']]]) {
       const ready = unused(service), gifts = ready.filter((c) => !Number(c.amount)).length;
       const detail = !ready.length ? 'à commander quand vous voulez'
@@ -85,6 +87,16 @@
         ? `<a class="btn btn-gold" href="${esc(ready[0].form_url)}">Écrire ma question</a>`
         : pk ? `<button class="btn btn-gold" type="button" data-package="${esc(pk.id)}">Commander · ${euros(pk.price_cents)}</button>${pk.id.endsWith('fidelite') ? '<span class="wallet-note">tarif fidélité, au lieu de 10 €</span>' : ''}` : '';
     }
+  }
+
+  /* ── Ce qui l'attend : consultations réglées ou offertes dont la question reste à écrire ── */
+  function renderTodo() {
+    const el = $('#todo');
+    const ready = ['Réponse Oui / Non', 'Consultation Ressenti'].flatMap((s) => unused(s));
+    el.hidden = !ready.length;
+    el.innerHTML = ready.length ? `<h2 class="todo-title">À faire</h2>` + ready.map((c) => `<div class="todo-item"><span class="todo-icon" aria-hidden="true">${c.service.includes('Ressenti') ? '☾' : '✉'}</span>
+      <div class="todo-what"><span class="todo-name">${esc(c.service)}</span><span class="todo-kicker">${Number(c.amount) ? 'Déjà réglée' : 'Offerte par Aura'}, écrivez votre question quand vous voulez</span></div>
+      <a class="btn btn-gold" href="${esc(c.form_url)}">Écrire ma question</a></div>`).join('') : '';
   }
 
   /* ── La lettre : sa réponse en préparation, ou la dernière guidance d'Aura ── */
@@ -146,7 +158,8 @@
         <span class="tile-cta" aria-hidden="true">Choisir</span></button></li>`;
     }).join('');
     $('#minuteOffers').innerHTML = minuteCards;
-    $('#walletMinuteOffers').innerHTML = minuteCards;
+    $('#minuteOffersTop').innerHTML = minuteCards;
+    $('#minuteOffersMore').innerHTML = minuteCards;
     const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
     // Consultations déjà réglées ou offertes, question pas encore écrite : on les utilise au lieu de repayer.
     $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {
@@ -212,10 +225,9 @@
     if (!d.user) { $('#dashboard').hidden = true; $('#auth').hidden = false; return; }
     $('#auth').hidden = true; $('#dashboard').hidden = false;
     $('#greeting').textContent = `${new Date().getHours() >= 18 ? 'Bonsoir' : 'Bonjour'} ${d.user.name}`;
-    $('#memberSince').textContent = `Votre espace depuis le ${new Date(d.user.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}`;
     const pf = $('#profileForm');
     pf.name.value = d.user.name; pf.email.value = d.user.email; pf.marketing_opt_in.checked = !!d.user.marketing_opt_in;
-    renderWallet(); renderLetter(); renderOffers(); renderJournal();
+    renderWallet(); renderTodo(); renderLetter(); renderOffers(); renderJournal();
     showView();
   }
 
