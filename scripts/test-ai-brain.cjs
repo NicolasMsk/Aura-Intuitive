@@ -80,6 +80,11 @@ assert.ok(!/(^|[^a-z])mi-/.test(b.nowContext()), 'repères calculés sans « mi-
 // Tutoiement seulement si la cliente tutoie, jamais à cause du nombre de visites.
 assert.equal(b.usesTu([C('Bonjour, il va revenir ?')], P({ visits: 168 })), false);
 assert.equal(b.usesTu([C('tu peux regarder pour lui ?')], P()), true);
+// « te » et « t' » tutoient aussi (cas réel : « je te suis sur tiktok », « faut que je te raconte »).
+for (const s of ['coucou Aura !! je te suis sur tiktok depuis longtemps', 'faut que je te raconte un truc', "je t'écris parce que j'ai besoin de toi", "je t’avais déjà contactée"])
+  assert.equal(b.usesTu([C(s)], P()), true, s);
+for (const s of ['Bonsoir, va-t-il revenir ?', "Est-ce qu'il va m'écrire ?", 'Vous pensez que ça va marcher ?', 'Il est en retard cette semaine'])
+  assert.equal(b.usesTu([C(s)], P()), false, s);
 
 // Accueil de secours (si l'IA ne répond pas) : les ouvertures d'Aura, fixes.
 const evening = new Date('2026-12-01T18:30:00Z');

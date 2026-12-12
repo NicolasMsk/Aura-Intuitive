@@ -415,9 +415,9 @@ function personNote(history: Msg[], firstName: string, profile: Profile): string
   const continuing = isRecent(profile, RECENT_CONTINUE_H) && !!profile.memory;
   return [
     `LA PERSONNE : prénom donné à l'inscription : ${firstName.slice(0, 40) || 'inconnu'} (ce n'est pas forcément la personne dont elle va parler).`,
-    rel === 'new' ? "C'est sa première consultation avec toi : chaleureuse mais un peu plus posée, pas de surnom ni de « mdr » tant qu'elle ne plaisante pas elle-même."
+    rel === 'new' ? "C'est sa première consultation avec toi : chaleureuse mais un peu plus posée, pas de surnom ni de langage familier tant qu'elle ne plaisante pas elle-même."
       : rel === 'returning' ? `Elle est déjà venue (${profile.visits} échanges) : tu la connais un peu.`
-        : `C'est une habituée (${profile.visits} échanges) : vous vous connaissez bien, tu peux être complice (« comme d'hab », « on a toujours… »).`,
+        : `C'est une habituée (${profile.visits} échanges) : vous vous connaissez bien, tu peux être complice.`,
     tu ? 'Elle te tutoie (ici ou dans vos échanges précédents) : tutoie-la.' : 'Elle te vouvoie : vouvoie-la.',
     continuing ? `SUITE DIRECTE : vous vous êtes parlé il y a ${Math.max(1, Math.round((profile.hoursSinceLast ?? 0) * 60))} minutes. C'est la suite de la même consultation : reprends là où vous en étiez, sans redemander ce qu'elle t'a déjà donné.` : '',
     rel !== 'new' && profile.memory
@@ -442,7 +442,10 @@ export function momentNote(history: Msg[], profile: Profile, gift: GiftAnswer): 
     const topic = rel !== 'new' && profile.lastTopic ? ` La dernière fois, elle t'a parlé de : « ${profile.lastTopic} ». Tu peux y rebondir en lui demandant des nouvelles, sans rien prédire.` : '';
     return `MAINTENANT : la consultation commence et la personne n'a encore rien écrit. ${who}${vary}${topic} Écris seulement ta salutation d'ouverture, comme Aura (1 ou 2 messages très courts), sans voyance ni prédiction.`;
   }
-  return classify(history) === 'minutes' ? `MAINTENANT : ${situation('minutes', gift)}` : '';
+  const greeted = history.some((m) => m.sender === 'laura');
+  const notes = [greeted ? 'Tu as déjà salué la personne au début de la consultation : ne la salue plus, même si elle te salue à son tour. Réponds directement à ce qu\'elle dit.' : '',
+    classify(history) === 'minutes' ? situation('minutes', gift) : ''].filter(Boolean);
+  return notes.length ? `MAINTENANT : ${notes.join(' ')}` : '';
 }
 
 /** Génère une réponse (le plus ancien d'abord). Sans message du client : salutation d'ouverture. L'IA écrit tout elle-même. */
@@ -495,9 +498,9 @@ export async function generateReply(fullHistory: Msg[], clientName: string, prof
   }
   if (FOREIGN_RE.test(raw)) raw = stripForeignWords(raw);
   let parts = splitParts(raw).map(softenDates); // jamais de jour précis (« vers le 12 » → « sur le mois »)
-  // Jamais deux salutations : si Aura a déjà salué et que la personne ne vient pas de la saluer, un « Bonjour » en tête est retiré.
+  // Jamais deux salutations : si Aura a déjà salué, un « Bonsoir » en tête est retiré, même si la personne vient de la saluer.
   const greetRe = /^\s*(re|bonjour|bonsoir|coucou+|hello|salut|hey)\b/i;
-  if (!greeting && history.some((m) => m.sender === 'laura' && greetRe.test(m.body)) && !greetRe.test(last?.body ?? '')) {
+  if (!greeting && history.some((m) => m.sender === 'laura' && greetRe.test(m.body))) {
     const stripped = parts.map((p, i) => (i === 0 ? stripLeadingGreeting(p) : p)).filter(Boolean);
     if (stripped.length) parts = stripped;
   }

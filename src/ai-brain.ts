@@ -222,7 +222,7 @@ export function classify(history: Msg[]): Kind {
   return hasContext(clientMsgs.map((m) => m.body)) || aboutSelf ? 'reading' : 'ask_context';
 }
 export function situation(kind: Kind, gift: GiftAnswer = 'no'): string {
-  if (kind === 'minutes' && typeof gift === 'number') return `La personne demande des minutes offertes et tu viens de lui en offrir ${Math.round(gift / 60)} (une pastille l'affiche déjà dans la conversation). Dis-le chaleureusement en un message court (« je t'offre ${Math.round(gift / 60)} minutes, profites-en bien », à adapter au tu/vous), puis reviens à sa question. Ne promets pas d'autres minutes.`;
+  if (kind === 'minutes' && typeof gift === 'number') return `La personne demande des minutes offertes et tu viens de lui en offrir ${Math.round(gift / 60)} (une pastille l'affiche déjà dans la conversation). Dis-le chaleureusement avec tes mots, en un message court, puis reviens à sa question. Ne promets pas d'autres minutes.`;
   if (kind === 'minutes' && gift === 'already') return "La personne redemande des minutes offertes, mais tu lui en as déjà offert dans cette conversation. Réponds gentiment en un message court que c'est déjà fait pour cette fois, sans rien promettre d'autre, puis reviens à sa question.";
   switch (kind) {
     case 'greeting': return "La personne te salue simplement (et demande peut-être comment tu vas). Réponds en un message court (12 mots max) : rends la salutation (« très bien merci » si elle le demande), puis « Comment puis-je vous aider ? » ou « Oui dites-moi 😌 ». Aucune voyance, aucun sujet inventé, aucune prédiction ni rappel d'une prédiction passée.";
@@ -270,7 +270,8 @@ export const isRecent = (p: Profile, hours: number) => p.hoursSinceLast !== null
 /** La personne tutoie-t-elle Aura dans cette conversation ? */
 export function clientTutoie(history: Msg[]): boolean {
   // Accents retirés d'abord : en JavaScript, \b ignore les lettres accentuées (« vous êtes » contiendrait « tes »).
-  return history.some((m) => m.sender === 'client' && /\b(tu|toi|ton|ta|tes|t'as|t'es|stp)\b/.test(flat(m.body)));
+  // « te » et « t' » devant un verbe (« je te raconte », « je t'écris ») tutoient aussi ; « va-t-il » ne compte pas.
+  return history.some((m) => m.sender === 'client' && /\b(tu|toi|ton|ta|tes|te|t'as|t'es|stp)\b|(^|[\s(])t'(?!il\b|elle\b|on\b)[a-z]/.test(flat(m.body)));
 }
 /** Ses emojis à elle, et un seul par réponse (4,4 % de ses messages en ont un) : 😂 😌 😘 😏 ❤️ 🫶 😭. */
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]\uFE0F?/gu;
