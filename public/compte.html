@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/compte.css?v=8">
+  <link rel="stylesheet" href="/compte.css?v=9-packs">
 </head>
 <body>
   <div class="wrap">
@@ -82,6 +82,11 @@
 
         <section class="wallet" aria-labelledby="walletTitle">
           <h2 id="walletTitle">Vos services</h2>
+          <div class="wallet-packs" id="temps-de-chat" aria-labelledby="walletPacksTitle">
+            <h3 id="walletPacksTitle">Choisissez votre durée de chat</h3>
+            <p class="sub">Vos minutes restent sur votre compte. Sans abonnement.</p>
+            <ul class="tiles tiles-time" id="walletMinuteOffers" aria-label="Ajouter du temps de chat"></ul>
+          </div>
           <ul class="wallet-list">
             <li class="wallet-row">
               <span class="wallet-icon" aria-hidden="true">✦</span>
@@ -173,7 +178,7 @@
 
     <footer class="foot"><span>Paiements sécurisés par Stripe. Aucun abonnement.</span><a href="/mentions-legales">Mentions légales</a></footer>
   </div>
-  <script src="/compte.js?v=20261212" defer></script>
+  <script src="/compte.js?v=20261212-packs" defer></script>
   <script src="/laura-status.js" defer></script>
 </body>
 </html>

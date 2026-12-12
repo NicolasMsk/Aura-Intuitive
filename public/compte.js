@@ -72,8 +72,8 @@
     const sec = d.user.balance_seconds, min = Math.floor(sec / 60), rest = sec % 60;
     $('#haveChat').innerHTML = `<strong>${min.toLocaleString('fr-FR')}</strong> min${rest ? ` ${String(rest).padStart(2, '0')} s` : ''}<span>${sec > 0 ? 'de chat disponibles' : 'pas de temps pour l’instant'}</span>`;
     $('#actChat').innerHTML = sec > 0
-      ? '<a class="btn btn-gold" href="/chat">Ouvrir le chat</a><a class="wallet-link" href="#offres-temps">Ajouter du temps</a>'
-      : '<a class="btn btn-quiet" href="#offres-temps">Choisir une durée</a>';
+      ? '<a class="btn btn-gold" href="/chat">Ouvrir le chat</a><a class="wallet-link" href="#temps-de-chat">Ajouter du temps</a>'
+      : '<a class="btn btn-quiet" href="#temps-de-chat">Choisir une durée</a>';
     for (const [key, service, pkgIds] of [['OuiNon', 'Réponse Oui / Non', ['oneshot_ouinon']], ['Ressenti', 'Consultation Ressenti', ['oneshot_ressenti_fidelite', 'oneshot_ressenti']]]) {
       const ready = unused(service), gifts = ready.filter((c) => !Number(c.amount)).length;
       const detail = !ready.length ? 'à commander quand vous voulez'
@@ -120,7 +120,7 @@
   /* ── Offres ── */
   function renderOffers() {
     const p = state.data.packages;
-    const minutePacks = p.filter((x) => x.kind === 'minutes');
+    const minutePacks = p.filter((x) => x.kind === 'minutes').sort((a, b) => a.minutes - b.minutes);
     const welcome = !!state.data.welcome_offer;
     // Un seul repère par tuile : l'offre de bienvenue si elle existe, sinon le meilleur tarif.
     // L'économie est calculée par rapport au tarif le plus cher à la minute (le plus petit pack).
@@ -133,7 +133,7 @@
     const base = Math.max(...minutePacks.map((x) => x.price_cents / x.minutes));
     const cheapest = Math.min(...offers.map((o) => o.ppm));
     const ppmText = (c) => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
-    $('#minuteOffers').innerHTML = offers.map(({ x, gift, total, ppm }) => {
+    const minuteCards = offers.map(({ x, gift, total, ppm }) => {
       const save = Math.round((1 - ppm / base) * 100);
       const flag = gift ? 'Offre de bienvenue' : !welcome && ppm === cheapest ? 'Meilleur tarif' : '';
       const label = `${total} minutes pour ${euros(x.price_cents)}${gift ? `, dont ${gift} offertes` : ''}, soit ${ppmText(ppm)} la minute`;
@@ -145,6 +145,8 @@
         <span class="desc">soit ${ppmText(ppm)} / min</span>
         <span class="tile-cta" aria-hidden="true">Choisir</span></button></li>`;
     }).join('');
+    $('#minuteOffers').innerHTML = minuteCards;
+    $('#walletMinuteOffers').innerHTML = minuteCards;
     const loyal = p.find((x) => x.id === 'oneshot_ressenti_fidelite');
     // Consultations déjà réglées ou offertes, question pas encore écrite : on les utilise au lieu de repayer.
     $('#oneShotOffers').innerHTML = p.filter((x) => x.kind === 'one_shot' && !(loyal && x.id === 'oneshot_ressenti')).map((x) => {

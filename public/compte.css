@@ -297,6 +297,10 @@ input:disabled{opacity:.6}
 /* ── Vos services : ce qu'elle a, et chaque service en un clic ── */
 .wallet{margin:6px 0 30px;padding:28px 30px;border-radius:26px;background:linear-gradient(160deg,rgba(212,167,106,.10),rgba(28,11,18,.82) 55%);box-shadow:inset 0 0 0 1px rgba(212,167,106,.28)}
 .wallet h2{font-size:1.35rem}
+.wallet-packs{margin-top:22px;scroll-margin-top:24px}
+.wallet-packs h3{font:600 1.05rem var(--sans);color:var(--ink)}
+.wallet-packs .sub{margin:6px 0 16px}
+.wallet-packs .tiles{margin:0}
 .wallet-list{list-style:none;margin:18px 0 0;padding:0}
 .wallet-row{display:grid;grid-template-columns:40px minmax(0,1.5fr) minmax(130px,.8fr) minmax(210px,auto);align-items:center;gap:8px 18px;padding:18px 0;border-top:1px solid var(--faint)}
 .wallet-row:first-child{border-top:0}
