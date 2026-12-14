@@ -88,11 +88,11 @@ test('welcome offer: +3 minutes on the first chat purchase only, and the gift po
     state.transactions.push({ id: 't0', user_id: uid, kind: 'purchase', package_id: 'oneshot_ressenti', amount_cents: 800, stripe_session_id: 'cs_ressenti' });
     assert.equal(await me(), true, 'A Ressenti purchase does not use up the chat welcome offer');
     assert.equal(await account.welcomeFor(uid, 'cs_ressenti'), false, 'No gift popup before any gift');
-    state.transactions.push({ id: 't1', user_id: uid, kind: 'purchase', package_id: 'minutes_10', amount_cents: 1000, stripe_session_id: 'cs_first' });
+    state.transactions.push({ id: 't1', user_id: uid, kind: 'purchase', package_id: 'minutes_12', amount_cents: 2000, stripe_session_id: 'cs_first' });
     state.transactions.push({ id: 'g', user_id: uid, kind: 'adjustment', seconds_delta: 180, stripe_session_id: 'bienvenue:' + uid });
     assert.equal(await me(), false, 'Gone after the first chat purchase');
     assert.equal(await account.welcomeFor(uid, 'cs_first'), true, 'Gift popup for the first chat payment');
-    state.transactions.push({ id: 't2', user_id: uid, kind: 'purchase', package_id: 'minutes_10', amount_cents: 1000, stripe_session_id: 'cs_second' });
+    state.transactions.push({ id: 't2', user_id: uid, kind: 'purchase', package_id: 'minutes_12', amount_cents: 2000, stripe_session_id: 'cs_second' });
     assert.equal(await account.welcomeFor(uid, 'cs_second'), false, 'No gift popup on later payments');
   } finally { await new Promise((r) => server.close(r)); }
 });

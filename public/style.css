@@ -2558,5 +2558,5 @@ body:has(.nav-links.open) .aura-launcher { display: none; }
 .welcome-plus{display:inline-block;margin-left:.35rem;padding:.1rem .5rem;border-radius:999px;font-size:.8rem;color:#0f2a19;background:#9fe0b5}
 .chat-pack-welcome{font-size:.85rem;color:#a9e8bf;margin:-.6rem 0 1rem}
 
-/* Offre chat unique (10 minutes) */
+/* Offre chat unique (12 minutes) */
 .chat-packs.chat-packs--single { grid-template-columns: 1fr; max-width: 360px; }

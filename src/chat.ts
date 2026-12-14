@@ -162,7 +162,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.post('/rooms/:id/messages',sendLimiter,wrap(async(req,res)=>{await message(req,res,String(req.params.id),'client');}));
  router.post('/rooms/:id/checkout',rateLimit({windowMs:60000,max:5}),wrap(async(req,res)=>{
   const minutes=req.body.minutes;
-  if(minutes!==10){res.status(400).json({error:'Le chat se prend par 10 minutes.'});return;}
+  if(minutes!==12){res.status(400).json({error:'Le chat se prend par 12 minutes.'});return;}
   // Les minutes sont créditées sur le compte, au tarif des packs (table packages).
   const user=(await account!.currentUser(req))!;
   res.json({url:await account!.createCheckout(user,'minutes_'+minutes,{roomId:String(req.params.id),successUrl:appUrl+'/chat?payment={CHECKOUT_SESSION_ID}'})});
