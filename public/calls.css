@@ -1,5 +1,187 @@
-/* Shared phone booking visual language: warm paper, wine and muted gold. */
-.call-page{margin:0;background:#f7f2eb;color:#35262d;font:16px/1.65 'Segoe UI',Arial,sans-serif}.call-page *{box-sizing:border-box}.call-page [hidden]{display:none!important}.call-page a{color:inherit;text-underline-offset:4px}.call-top,.call-foot{max-width:1180px;margin:auto;display:flex;justify-content:space-between;align-items:center;padding:24px 28px;gap:20px}.call-top{border-bottom:1px solid #ded2c6}.call-brand{font:23px Georgia,serif;color:#71344b!important;text-decoration:none}.call-main{max-width:1120px;padding:48px 28px 70px;margin:auto}.call-eyebrow,.call-kicker{font-size:11px;letter-spacing:.18em;font-weight:700;color:#875b50}.call-main h1{font:clamp(36px,5vw,62px)/1.12 Georgia,serif;margin:14px 0 20px;letter-spacing:-.03em}.call-main h1 em{font-weight:normal;color:#82445c}.call-intro{font-size:18px;max-width:620px;color:#705f67}.call-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(270px,1fr);gap:38px;align-items:start;margin-top:35px}.call-steps{display:flex;list-style:none;padding:0;gap:10px;margin:0 0 22px;counter-reset:step}.call-steps li{flex:1;font-size:12px;border-top:2px solid #d5c9c1;padding-top:10px;color:#897a80}.call-steps li::before{counter-increment:step;content:counter(step) '. ';font-weight:bold}.call-steps li.current{border-color:#7c3b52;color:#71344b;font-weight:700}.call-panel{background:#fffcf8;border:1px solid #e1d6cc;border-radius:20px;padding:28px;margin-bottom:20px;box-shadow:0 10px 35px #58334106}.call-panel h2{font:28px/1.25 Georgia,serif;margin:9px 0 16px}.call-panel p{margin:10px 0 18px}.call-panel label,.call-panel select,.call-panel input{font:inherit}.call-label{display:block;font-weight:600;margin:22px 0 8px}.call-panel select,.call-panel input[type=tel],.call-panel input[type=datetime-local],.call-panel input[type=number]{background:#fff;border:1px solid #bca9a2;border-radius:9px;color:#35262d;padding:12px;width:100%;min-height:48px}.call-actions{display:flex;align-items:center;gap:20px;flex-wrap:wrap}.call-button{display:inline-block;background:#75364d;border:1px solid #75364d;color:#fff!important;padding:13px 22px;border-radius:10px;font:600 15px/1.4 'Segoe UI',Arial,sans-serif;cursor:pointer;text-decoration:none;min-height:48px}.call-button:hover{background:#60283e}.call-button:disabled{opacity:.55;cursor:default}.call-button.secondary{background:transparent;color:#75364d!important}.call-link{font:inherit;color:#75364d;background:none;border:0;text-decoration:underline;text-underline-offset:4px;cursor:pointer;padding:9px 0}.call-small{font-size:13px;color:#77666d}.call-summary{position:sticky;top:24px;border:1px solid #d2b58b;border-radius:26px;background:#eee3d2;padding:35px 30px}.call-symbol{display:block;font:50px/1 Georgia,serif;color:#a58051;margin-bottom:24px}.call-price{font:72px/1.1 Georgia,serif;margin:10px 0;color:#6b3249}.call-price span{font-size:37px}.call-duration{margin:8px 0 24px}.call-summary hr{border:0;border-top:1px solid #cdbba5}.call-summary ul{padding-left:19px}.call-summary li{margin:11px 0;font-size:14px}.call-times{border:0;padding:0;display:flex;flex-wrap:wrap;gap:10px;margin:24px 0}.call-times legend{font-weight:600;margin-bottom:10px}.call-time{position:relative;cursor:pointer}.call-time input{position:absolute;opacity:0;width:1px;height:1px}.call-time span{display:block;border:1px solid #cdbbb3;border-radius:8px;padding:10px 17px;background:#fff}.call-time input:checked+span{background:#75364d;color:#fff;border-color:#75364d}.call-time input:focus-visible+span{outline:3px solid #b18b5f;outline-offset:3px}.call-check{display:flex;align-items:start;gap:12px;font-size:14px;margin:22px 0}.call-check input{flex:none;width:19px;height:19px;accent-color:#75364d;margin-top:3px}.call-notice,.call-error{padding:15px 20px;border-radius:10px;background:#e6eddf;border:1px solid #b2c29f}.call-error{background:#fae9e9;border-color:#d6a5a5;color:#8a2635}.call-appointment{border-top:1px solid #e1d6cc;padding:18px 0}.call-appointment:first-child{border-top:0}.call-appointment strong{display:block;font-size:17px}.call-badge{display:inline-block;padding:3px 9px;border-radius:5px;background:#e6eddf;color:#405435;font-size:12px;margin:8px 0}.call-badge.cancelled{background:#ede5e1;color:#78676c}.call-foot{border-top:1px solid #ded2c6;font-size:13px}.call-page :focus-visible{outline:3px solid #a87a4b;outline-offset:4px}
-/* Landing feature and compact offer in the hero. */
-.hero-call{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:20px;text-align:left;border:1px solid #d4a76a66;border-radius:18px;padding:24px 28px;color:inherit;text-decoration:none;background:linear-gradient(110deg,#7b2d3f33,#d4a76a12)}.hero-call strong{display:block;font:26px/1.3 Georgia,serif;color:#e8c99b}.hero-call small{display:block;margin-top:8px;color:#c4afb6}.hero-call>span:last-child{flex:none;font-weight:600;color:#e8c99b}.call-feature{max-width:1120px;margin:30px auto 70px;padding:0 28px;scroll-margin-top:100px}.call-feature-inner{display:grid;grid-template-columns:1.5fr 1fr;gap:50px;padding:55px;border:1px solid #d4a76a66;border-radius:28px;background:linear-gradient(120deg,#7b2d3f30,#d4a76a0b)}.call-feature h2{font:clamp(30px,4vw,47px)/1.15 Georgia,serif;margin:15px 0 22px}.call-feature p{color:#c9b8bf;line-height:1.7}.call-feature .call-eyebrow{color:#d4a76a}.call-feature-price{border-left:1px solid #d4a76a40;padding-left:40px;display:flex;flex-direction:column;justify-content:center}.call-feature-price strong{font:72px/1 Georgia,serif;color:#e8c99b}.call-feature-price span{margin:14px 0 24px}.call-feature .call-button{background:#d4a76a;border-color:#d4a76a;color:#27151e!important;text-align:center}.call-feature ol{padding-left:22px;color:#e0ced5;line-height:1.8}.call-admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}.call-admin-list{list-style:none;padding:0}.call-admin-list li{padding:18px 0;border-top:1px solid #dfd3ca}.call-admin-list .call-actions{margin-top:12px}.call-admin-note{font-size:14px;color:#735d65}.call-admin-header{display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}
-@media(max-width:760px){.call-layout,.call-admin-grid,.call-feature-inner{grid-template-columns:1fr}.call-main{padding:32px 18px 45px}.call-top,.call-foot{padding:20px 18px}.call-top{font-size:13px}.call-brand{font-size:20px}.call-layout{gap:24px}.call-panel{padding:22px 18px}.call-summary{position:static;padding:26px}.call-steps{gap:8px}.call-steps li{font-size:11px}.hero-call{padding:22px;flex-direction:column;align-items:start}.call-feature{padding:0 18px}.call-feature-inner{padding:28px;gap:25px}.call-feature-price{border-left:0;border-top:1px solid #d4a76a40;padding:25px 0 0}.call-main h1{font-size:39px}.call-button{max-width:100%}.call-admin-header{align-items:start}}
+/* Phone booking pages: same night palette as the main site (wine, gold, Playfair + Inter). */
+.call-page{
+  --c-bg:#0e060a;--c-text:#e8d5c4;--c-muted:rgba(232,213,196,.62);--c-soft:rgba(232,213,196,.42);
+  --c-gold:#d4a76a;--c-gold-light:#e8c99b;--c-wine:#7b2d3f;--c-line:rgba(212,167,106,.2);
+  --c-panel:rgba(30,12,20,.72);--c-field:rgba(255,255,255,.04);
+  margin:0;min-height:100vh;color:var(--c-text);color-scheme:dark;
+  font:16px/1.7 'Inter',system-ui,sans-serif;
+  background:
+    radial-gradient(900px 520px at 12% -8%,rgba(123,45,63,.45),transparent 70%),
+    radial-gradient(700px 480px at 100% 10%,rgba(212,167,106,.09),transparent 70%),
+    var(--c-bg);
+  background-attachment:fixed;
+}
+.call-page *{box-sizing:border-box}
+.call-page [hidden]{display:none!important}
+.call-page a{color:inherit;text-underline-offset:4px}
+.call-page h1,.call-page h2,.call-brand,.call-price,.call-symbol{font-family:'Playfair Display',Georgia,serif}
+
+.call-top,.call-foot{max-width:1180px;margin:auto;display:flex;justify-content:space-between;align-items:center;padding:22px 28px;gap:20px}
+.call-top{border-bottom:1px solid var(--c-line)}
+.call-top>a:last-child{border:1px solid rgba(212,167,106,.45);border-radius:999px;padding:7px 18px;text-decoration:none;color:var(--c-gold-light);font-size:14px;font-weight:500;transition:background .25s}
+.call-top>a:last-child:hover{background:rgba(212,167,106,.12)}
+.call-brand{font-size:23px;color:var(--c-gold-light)!important;text-decoration:none}
+
+.call-main{max-width:1120px;padding:56px 28px 80px;margin:auto}
+.call-eyebrow,.call-kicker{display:block;font-size:11.5px;letter-spacing:.2em;font-weight:600;color:var(--c-gold);text-transform:uppercase}
+.call-main h1{font-size:clamp(38px,5vw,60px);line-height:1.12;font-weight:400;margin:16px 0 22px;color:#f3e4d4}
+.call-main h1 em{color:var(--c-gold-light)}
+.call-intro{font-size:18px;max-width:620px;color:var(--c-muted);margin:0 0 44px}
+.call-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr);gap:40px;align-items:start}
+
+/* Progress */
+.call-steps{display:flex;list-style:none;padding:0;gap:12px;margin:0 0 26px;counter-reset:step}
+.call-steps li{flex:1;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--c-soft);padding-top:12px;border-top:2px solid rgba(232,213,196,.12)}
+.call-steps li::before{counter-increment:step;content:counter(step);flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;border:1px solid rgba(232,213,196,.22);font-size:12px;font-weight:600}
+.call-steps li.current{border-color:var(--c-gold);color:var(--c-gold-light);font-weight:600}
+.call-steps li.current::before{background:var(--c-gold);border-color:var(--c-gold);color:#1d0c13}
+
+/* Panels */
+.call-panel{background:var(--c-panel);border:1px solid var(--c-line);border-radius:22px;padding:32px;margin-bottom:22px;box-shadow:0 18px 50px rgba(0,0,0,.35);backdrop-filter:blur(6px)}
+.call-panel h2{font-size:28px;line-height:1.25;font-weight:400;margin:10px 0 14px;color:#f3e4d4}
+.call-panel p{margin:10px 0 18px;color:var(--c-muted)}
+.call-panel label,.call-panel select,.call-panel input{font:inherit}
+.call-label{display:block;font-weight:600;font-size:15px;margin:26px 0 10px;color:var(--c-text)}
+.call-panel select,.call-panel input[type=tel],.call-panel input[type=datetime-local],.call-panel input[type=number]{
+  width:100%;min-height:50px;padding:12px 14px;border-radius:12px;color:var(--c-text);
+  background:var(--c-field);border:1px solid rgba(232,213,196,.2);transition:border-color .2s,box-shadow .2s}
+.call-panel select:focus,.call-panel input:focus{outline:none;border-color:var(--c-gold);box-shadow:0 0 0 3px rgba(212,167,106,.18)}
+.call-panel select option{background:#1d0c13;color:var(--c-text)}
+.call-panel input::placeholder{color:var(--c-soft)}
+
+.call-actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-top:8px}
+.call-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:13px 28px;border-radius:999px;cursor:pointer;text-decoration:none;
+  font:600 15px/1.3 'Inter',system-ui,sans-serif;color:#1d0c13!important;border:1px solid var(--c-gold);
+  background:linear-gradient(135deg,var(--c-gold-light),var(--c-gold));box-shadow:0 8px 24px rgba(212,167,106,.22);transition:transform .2s,box-shadow .2s,opacity .2s}
+.call-button:hover{transform:translateY(-1px);box-shadow:0 12px 30px rgba(212,167,106,.32)}
+.call-button:disabled{opacity:.45;cursor:default;transform:none;box-shadow:none}
+.call-button.secondary{background:transparent;color:var(--c-gold-light)!important;box-shadow:none}
+.call-button.secondary:hover{background:rgba(212,167,106,.1)}
+.call-link{font:inherit;font-size:15px;color:var(--c-gold-light);background:none;border:0;text-decoration:underline;text-decoration-color:rgba(212,167,106,.5);text-underline-offset:5px;cursor:pointer;padding:10px 0}
+.call-link:hover{text-decoration-color:var(--c-gold-light)}
+.call-small{font-size:13.5px;color:var(--c-soft)!important;line-height:1.6}
+.call-panel>.call-small:last-child{margin-bottom:0}
+
+/* Summary card */
+.call-summary{position:sticky;top:28px;border:1px solid rgba(212,167,106,.38);border-radius:26px;padding:36px 32px;
+  background:linear-gradient(160deg,rgba(123,45,63,.42),rgba(30,12,20,.85) 60%);box-shadow:0 20px 60px rgba(0,0,0,.45)}
+.call-symbol{display:block;font-size:44px;line-height:1;color:var(--c-gold);margin-bottom:22px}
+.call-price{font-size:76px;line-height:1;margin:14px 0 8px;color:var(--c-gold-light)}
+.call-price span{font-size:36px;margin-left:4px}
+.call-duration{margin:0 0 26px;color:var(--c-text);font-weight:500}
+.call-summary hr{border:0;border-top:1px solid var(--c-line);margin:0 0 8px}
+.call-summary ul{list-style:none;padding:0;margin:18px 0 22px}
+.call-summary li{position:relative;padding-left:26px;margin:14px 0;font-size:14.5px;color:var(--c-text)}
+.call-summary li::before{content:'✦';position:absolute;left:0;top:0;color:var(--c-gold);font-size:12px}
+
+/* Slots */
+.call-times{border:0;padding:0;display:flex;flex-wrap:wrap;gap:10px;margin:26px 0 6px}
+.call-times legend{font-weight:600;font-size:15px;margin-bottom:12px}
+.call-time{position:relative;cursor:pointer}
+.call-time input{position:absolute;opacity:0;width:1px;height:1px}
+.call-time span{display:block;min-width:84px;text-align:center;border:1px solid rgba(232,213,196,.22);border-radius:999px;padding:10px 18px;background:var(--c-field);font-weight:500;transition:all .2s}
+.call-time:hover span{border-color:var(--c-gold)}
+.call-time input:checked+span{background:var(--c-gold);color:#1d0c13;border-color:var(--c-gold);box-shadow:0 6px 18px rgba(212,167,106,.25)}
+.call-time input:focus-visible+span{outline:3px solid var(--c-gold-light);outline-offset:3px}
+
+.call-check{display:flex;align-items:flex-start;gap:12px;font-size:14px;line-height:1.6;margin:22px 0;color:var(--c-muted);cursor:pointer}
+.call-check input{flex:none;width:19px;height:19px;accent-color:var(--c-gold);margin-top:2px}
+.call-check a{color:var(--c-gold-light)}
+#callBook{margin-top:6px}
+
+.call-notice,.call-error{padding:15px 20px;border-radius:14px;margin:0 0 20px;font-size:15px}
+.call-notice{background:rgba(120,160,110,.12);border:1px solid rgba(150,190,135,.35);color:#cfe3c5}
+.call-error{background:rgba(190,70,80,.12);border:1px solid rgba(220,110,120,.4);color:#f1c3c7}
+
+.call-appointment{border-top:1px solid var(--c-line);padding:20px 0}
+.call-appointment:first-child{border-top:0;padding-top:4px}
+.call-appointment strong{display:block;font-size:17px;color:#f3e4d4}
+.call-badge{display:inline-block;padding:4px 12px;border-radius:999px;background:rgba(150,190,135,.15);color:#cfe3c5;font-size:12px;font-weight:600;margin:0 0 10px}
+.call-badge.cancelled{background:rgba(232,213,196,.08);color:var(--c-soft)}
+
+.call-foot{border-top:1px solid var(--c-line);font-size:13px;color:var(--c-soft);margin-top:20px}
+.call-foot a{text-decoration:none}
+.call-foot a:hover{color:var(--c-gold-light)}
+.call-page :focus-visible{outline:3px solid var(--c-gold);outline-offset:4px}
+
+/* Admin */
+.call-admin-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}
+.call-admin-list{list-style:none;padding:0;margin:0}
+.call-admin-list li{padding:18px 0;border-top:1px solid var(--c-line)}
+.call-admin-list li:first-child{border-top:0}
+.call-admin-list .call-actions{margin-top:12px;gap:14px}
+.call-admin-list .call-button{min-height:42px;padding:9px 20px;font-size:14px}
+.call-admin-note{font-size:14px;color:var(--c-soft);margin:-6px 4px 26px}
+.call-admin-header{display:flex;justify-content:space-between;gap:20px;align-items:center;flex-wrap:wrap}
+.call-admin-header h2{margin-bottom:4px}
+.call-admin-header p{margin:0}
+#callsServiceState{font-family:'Inter',system-ui,sans-serif;font-size:13px;font-weight:600;letter-spacing:.04em;vertical-align:middle;margin-left:8px;padding:4px 12px;border-radius:999px;background:rgba(212,167,106,.14);color:var(--c-gold-light)}
+
+/* Home page: banner under the offer cards */
+.hero-call{flex:1 1 100%;max-width:calc(1140px + 2.2rem);margin:10px auto 0;display:flex;align-items:center;gap:26px;padding:26px 32px;text-align:left;color:inherit;text-decoration:none;
+  border:1px solid rgba(212,167,106,.35);border-radius:22px;
+  background:linear-gradient(110deg,rgba(123,45,63,.38),rgba(30,12,20,.7) 55%,rgba(212,167,106,.1));
+  box-shadow:0 14px 40px rgba(0,0,0,.35);transition:transform .3s,border-color .3s,box-shadow .3s}
+.hero-call:hover{transform:translateY(-2px);border-color:rgba(212,167,106,.6);box-shadow:0 18px 46px rgba(0,0,0,.45)}
+.hero-call-icon{flex:none;display:grid;place-items:center;width:58px;height:58px;border-radius:50%;
+  background:rgba(212,167,106,.12);border:1px solid rgba(212,167,106,.4);color:#e8c99b}
+.hero-call-icon svg{width:24px;height:24px}
+.hero-call-text{flex:1;min-width:0}
+.hero-call-tag{display:block;font-size:11px;letter-spacing:.18em;text-transform:uppercase;font-weight:600;color:#d4a76a;margin-bottom:8px}
+.hero-call-text strong{display:block;font:400 25px/1.3 'Playfair Display',Georgia,serif;color:#f3e4d4}
+.hero-call-text small{display:block;margin-top:8px;font-size:15px;line-height:1.5;color:rgba(232,213,196,.62)}
+.hero-call-offer{flex:none;display:flex;align-items:center;gap:24px;padding-left:28px;border-left:1px solid rgba(212,167,106,.25)}
+.hero-call-price{display:flex;flex-direction:column;align-items:flex-end;font:400 38px/1 'Playfair Display',Georgia,serif;color:#e8c99b}
+.hero-call-price small{font:500 13px/1.4 'Inter',system-ui,sans-serif;color:rgba(232,213,196,.6);margin-top:6px}
+.hero-call-btn{display:inline-block;padding:12px 24px;border-radius:999px;font-weight:600;font-size:15px;color:#1d0c13;white-space:nowrap;
+  background:linear-gradient(135deg,#e8c99b,#d4a76a);box-shadow:0 8px 22px rgba(212,167,106,.25)}
+
+/* Home page: phone feature section */
+.call-feature{max-width:1120px;margin:40px auto 80px;padding:0 28px;scroll-margin-top:100px}
+.call-feature-inner{display:grid;grid-template-columns:1.45fr 1fr;gap:56px;padding:56px 60px;border:1px solid rgba(212,167,106,.3);border-radius:30px;
+  background:linear-gradient(125deg,rgba(123,45,63,.32),rgba(30,12,20,.6) 60%,rgba(212,167,106,.07));box-shadow:0 24px 70px rgba(0,0,0,.4)}
+.call-feature .call-eyebrow{display:block;font-size:11.5px;letter-spacing:.2em;font-weight:600;color:#d4a76a}
+.call-feature h2{font:400 clamp(30px,3.6vw,44px)/1.2 'Playfair Display',Georgia,serif;margin:16px 0 22px;color:#f3e4d4}
+.call-feature p{color:rgba(232,213,196,.66);line-height:1.75;margin:0 0 26px}
+.call-feature ol{list-style:none;counter-reset:cstep;padding:0;margin:0;display:grid;gap:14px}
+.call-feature ol li{counter-increment:cstep;display:flex;align-items:center;gap:14px;color:#e8d5c4;line-height:1.5}
+.call-feature ol li::before{content:counter(cstep);flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;
+  border:1px solid rgba(212,167,106,.5);color:#e8c99b;font-size:13px;font-weight:600}
+.call-feature-price{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding-left:48px;border-left:1px solid rgba(212,167,106,.25)}
+.call-feature-price strong{font:400 74px/1 'Playfair Display',Georgia,serif;color:#e8c99b}
+.call-feature-price>span{margin:14px 0 28px;color:#e8d5c4;font-weight:500}
+.call-feature .call-button{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:14px 32px;border-radius:999px;text-decoration:none;
+  font:600 15px/1.3 'Inter',system-ui,sans-serif;color:#1d0c13!important;border:0;background:linear-gradient(135deg,#e8c99b,#d4a76a);box-shadow:0 10px 28px rgba(212,167,106,.28);transition:transform .2s}
+.call-feature .call-button:hover{transform:translateY(-1px)}
+.call-feature-price p{margin:20px 0 0;font-size:14px;color:rgba(232,213,196,.5)}
+
+@media(max-width:860px){
+  .call-layout,.call-admin-grid,.call-feature-inner{grid-template-columns:1fr}
+  .call-summary{position:static}
+}
+@media(max-width:760px){
+  .call-main{padding:34px 18px 50px}
+  .call-top,.call-foot{padding:18px}
+  .call-foot{flex-wrap:wrap;justify-content:center;gap:12px 22px}
+  .call-brand{font-size:20px}
+  .call-layout{gap:26px}
+  .call-intro{margin-bottom:32px}
+  .call-panel{padding:24px 20px;border-radius:18px}
+  .call-panel h2{font-size:24px}
+  .call-summary{padding:28px 24px}
+  .call-price{font-size:62px}
+  .call-steps{gap:8px}
+  .call-steps li{flex-direction:column;align-items:flex-start;gap:6px;font-size:12px}
+  .call-actions{gap:14px}
+  .call-actions .call-button,#callPay,#callBook{width:100%}
+  .call-main h1{font-size:36px}
+  .hero-call{max-width:none;flex-direction:column;align-items:flex-start;gap:18px;padding:24px 22px}
+  .hero-call-text strong{font-size:22px}
+  .hero-call-offer{width:100%;justify-content:space-between;padding:18px 0 0;border-left:0;border-top:1px solid rgba(212,167,106,.25)}
+  .hero-call-price{align-items:flex-start;font-size:32px}
+  .call-feature{padding:0 16px;margin:30px auto 60px}
+  .call-feature-inner{padding:32px 24px;gap:30px;border-radius:24px}
+  .call-feature-price{padding:28px 0 0;border-left:0;border-top:1px solid rgba(212,167,106,.25)}
+  .call-feature-price strong{font-size:60px}
+  .call-feature .call-button{width:100%}
+}
