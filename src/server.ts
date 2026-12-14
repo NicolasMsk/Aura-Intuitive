@@ -6,6 +6,7 @@
 import 'dotenv/config';
 import { installChat } from './chat';
 import { installAccount, answerNoticeEmail } from './account';
+import { installCalls } from './calls';
 import { startAiWorker } from './ai';
 import { initPersonaStore } from './persona-store';
 import { personaRouter } from './persona-admin';
@@ -122,7 +123,7 @@ initPersonaStore(supabase);
 // Apply general rate limiter to API routes
 app.use('/api/', (req, res, next) => {
   // /chat/ a ses propres limites ; /admin/persona est réservé à l'admin (tests de conversation à la suite).
-  if (req.path.startsWith('/chat/') || req.path.startsWith('/admin/persona') || req.path.startsWith('/admin/email-ai/')) { next(); return; }
+  if (req.path.startsWith('/chat/') || req.path.startsWith('/calls/') || req.path.startsWith('/admin/persona') || req.path.startsWith('/admin/email-ai/')) { next(); return; }
   generalLimiter(req, res, next);
 });
 
@@ -140,6 +141,10 @@ app.use(
 const account = installAccount({ db: supabase, stripe, resend, appUrl: APP_URL, emailFrom: EMAIL_FROM, secure: isProduction });
 account.startRetentionJobs();
 app.use('/api/account', account.router);
+const auraCalls = installCalls({ db: supabase, stripe, account, appUrl: APP_URL, resend, emailFrom: EMAIL_FROM,
+  notifyEmail: process.env.AURA_CALL_NOTIFY_EMAIL || 'lizarragasanchezsarah@outlook.fr' });
+app.use('/api/calls', auraCalls.router);
+auraCalls.startNotifications();
 
 const liveChat = installChat(supabase, stripe, APP_URL, account);
 startAiWorker(supabase, {
@@ -236,6 +241,18 @@ async function webhookHandler(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  if (event.type === 'charge.refunded') {
+    try { await auraCalls.refund(event.data.object as Stripe.Charge); res.json({ received: true }); }
+    catch { res.status(500).json({ error: 'Refund update could not be recorded. Retry required.' }); }
+    return;
+  }
+  // Human phone appointments must never enter the legacy email consultation flow.
+  if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') &&
+      (event.data.object as Stripe.Checkout.Session).metadata?.flow === 'aura_call') {
+    try { await auraCalls.fulfill(event.data.object as Stripe.Checkout.Session); res.json({ received: true }); }
+    catch { res.status(500).json({ error: 'Call payment could not be recorded. Retry required.' }); }
+    return;
+  }
   // Achats depuis l'espace client (minutes ou one-shot) — idempotent.
   if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') &&
       (event.data.object as Stripe.Checkout.Session).metadata?.flow === 'account') {

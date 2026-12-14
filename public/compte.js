@@ -210,6 +210,10 @@
         <time datetime="${esc(t.created_at)}">${shortDate(t.created_at)}</time>
         <div><div class="what">${esc(names[t.package_id] || 'Achat')}</div><div class="detail">Paiement par carte${t.seconds_delta ? `, ${duration(t.seconds_delta)} ajoutées` : ''}</div></div>
         <div class="value plus">${euros(t.amount_cents)}</div>` })),
+      ...(state.calls?.purchases || []).map(p => ({ type: 'payment', at: p.created_at, html: `
+        <time datetime="${esc(p.created_at)}">${shortDate(p.created_at)}</time>
+        <div><div class="what">Appel avec Aura · 30 minutes</div><div class="detail">${p.status === 'refunded' ? 'Remboursé' : 'Paiement confirmé'}</div></div>
+        <div class="value">${euros(p.amount_cents)}</div><div class="act"><a href="/appel">Voir mes appels</a></div>` })),
     ].filter((i) => state.filter === 'all' || i.type === state.filter).sort((a, b) => b.at.localeCompare(a.at));
 
     const empties = {
@@ -246,7 +250,24 @@
   }
   window.addEventListener('hashchange', () => { if (state.data && state.data.user) showView(); });
 
-  async function load() { state.data = await api('/me'); render(); }
+  async function load() {
+    state.data = await api('/me'); state.calls = null; render();
+    if (state.data.user) void loadCallsWallet(state.data.user.id);
+  }
+  async function loadCallsWallet(userId) {
+      try {
+        const response = await fetch('/api/calls/me', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+        if (response.ok) {
+          const calls = await response.json();
+          if (state.data.user?.id !== userId) return;
+          state.calls = calls; renderJournal();
+          const count = calls.available.length;
+          const next = calls.bookings.filter(b => b.status === 'booked' && b.slot).sort((a,b) => a.slot.starts_at.localeCompare(b.slot.starts_at))[0];
+          $('#haveCall').innerHTML = count ? `<strong>${count}</strong> appel${count > 1 ? 's' : ''}<span>réglé${count > 1 ? 's' : ''}, à réserver</span>` : next ? `<strong>Confirmé</strong><span>${esc(new Date(next.slot.starts_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' }))} · heure de Paris</span>` : '<strong>70 €</strong><span>sur rendez-vous</span>';
+          $('#actCall').textContent = count ? 'Choisir mon créneau' : next ? 'Voir mon rendez-vous' : 'Réserver mon appel';
+        }
+      } catch { /* The other account services remain usable when the planning is unavailable. */ }
+  }
 
   /* ── Actions ── */
   document.addEventListener('click', async (e) => {
@@ -286,6 +307,7 @@
     if (i.reponse || i.reclamer) text = 'Aura vous a répondu. Connectez-vous, ou créez votre espace avec l’adresse qui a reçu l’e-mail, pour lire sa réponse.';
     else if (pk) text = `Pour ${pk.kind === 'minutes' ? `ajouter ${pk.minutes} minutes de chat (${euros(pk.price_cents)})` : `commander la ${pk.name} (${euros(pk.price_cents)})`}, connectez-vous ou créez votre espace. Le paiement s’ouvrira juste après.`;
     else if (i.suite === 'chat') text = 'Le chat avec Aura se fait depuis votre espace. Connectez-vous ou créez-le en 30 secondes.';
+    else if (i.suite === 'appel') text = 'Pour réserver votre appel de 30 minutes avec Aura à 70 €, connectez-vous ou créez votre espace. Vous choisirez votre créneau après le paiement.';
     if (text) { ctx.textContent = text; ctx.hidden = false; }
     if (i.reclamer) {
       const r = await api('/claim-email?token=' + encodeURIComponent(i.reclamer)).catch(() => null);
@@ -309,6 +331,7 @@
       catch (err) { flash(err.message, 'error'); }
     }
     if (i.suite === 'chat') { location.href = '/chat'; return; }
+    if (i.suite === 'appel') { location.href = '/appel'; return; }
     const target = i.reponse ? 'c-' + i.reponse : i.chat ? 'chat-' + i.chat : null;
     if (target) {
       state.filter = 'all';
