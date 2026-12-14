@@ -101,8 +101,11 @@ async function main(){
   assert.equal((await f.pg.query('SELECT count(*) FROM aura_call_slots')).rows[0].count,before.rows[0].count,'Overlap rejection is atomic');
   const slots=(await f.req('/offer',undefined,null)).body.slots;
   assert.equal(slots.length,3);assert.equal(JSON.stringify(slots).includes('phone'),false);
-  assert.equal((await f.req('/checkout',{request_id:requestId,amount:1,accept_terms:true})).status,200);
-  const checkout=f.checkoutRequests[0];assert.equal(checkout.args.line_items[0].price_data.unit_amount,7000);assert.equal(checkout.args.line_items[0].quantity,1);assert.equal(checkout.args.metadata.flow,'aura_call');assert.ok(checkout.opts.idempotencyKey.includes(U1));
+  assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:'pas-un-uuid'})).status,400,'A malformed chosen slot is refused');
+  assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:'00000000-0000-4000-8000-000000000000'})).status,409,'A chosen slot that is not free never opens a payment');
+  assert.equal(f.checkoutRequests.length,0,'No Stripe session for a slot that is already taken');
+  assert.equal((await f.req('/checkout',{request_id:requestId,amount:1,accept_terms:true,slot_id:slots[0].id})).status,200);
+  const checkout=f.checkoutRequests[0];assert.equal(checkout.args.metadata.slot_id,slots[0].id,'The chosen slot travels with the payment');assert.ok(checkout.opts.idempotencyKey.endsWith(slots[0].id),'Changing the slot never reuses a Stripe idempotency key');assert.equal(checkout.args.line_items[0].price_data.unit_amount,7000);assert.equal(checkout.args.line_items[0].quantity,1);assert.equal(checkout.args.metadata.flow,'aura_call');assert.ok(checkout.opts.idempotencyKey.includes(U1));
   assert.equal((await f.req('/confirm',{session_id:'cs_test_call1'})).body.paid,false);
   assert.equal((await f.req('/me')).body.available.length,0);
   await assert.rejects(f.calls.fulfill(session(U1,'cs_test_wrong',1)),/incohérent/);

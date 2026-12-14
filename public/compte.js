@@ -307,7 +307,7 @@
     if (i.reponse || i.reclamer) text = 'Aura vous a répondu. Connectez-vous, ou créez votre espace avec l’adresse qui a reçu l’e-mail, pour lire sa réponse.';
     else if (pk) text = `Pour ${pk.kind === 'minutes' ? `ajouter ${pk.minutes} minutes de chat (${euros(pk.price_cents)})` : `commander la ${pk.name} (${euros(pk.price_cents)})`}, connectez-vous ou créez votre espace. Le paiement s’ouvrira juste après.`;
     else if (i.suite === 'chat') text = 'Le chat avec Aura se fait depuis votre espace. Connectez-vous ou créez-le en 30 secondes.';
-    else if (i.suite === 'appel') text = 'Pour réserver votre appel de 30 minutes avec Aura à 70 €, connectez-vous ou créez votre espace. Vous choisirez votre créneau après le paiement.';
+    else if (i.suite === 'appel') text = 'Pour réserver votre appel de 30 minutes avec Aura à 70 €, connectez-vous ou créez votre espace. Votre créneau choisi reste gardé pendant ce temps.';
     if (text) { ctx.textContent = text; ctx.hidden = false; }
     if (i.reclamer) {
       const r = await api('/claim-email?token=' + encodeURIComponent(i.reclamer)).catch(() => null);

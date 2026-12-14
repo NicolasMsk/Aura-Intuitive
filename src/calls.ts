@@ -62,14 +62,19 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
     const user = (await account.currentUser(req))!;
     if (req.body.accept_terms !== true) throw fail('Acceptez les conditions de vente pour régler cet appel.');
     if (!UUID.test(String(req.body.request_id ?? ''))) throw fail('Veuillez réessayer depuis la page de réservation.');
-    if (!(await settings()).enabled || !(await freeSlots()).length) throw fail('Aucun créneau disponible actuellement. Le paiement n’a pas été lancé.', 409);
+    const slotId = req.body.slot_id === undefined ? '' : String(req.body.slot_id);
+    if (slotId && !UUID.test(slotId)) throw fail('Choisissez un créneau dans le planning.');
+    const free = (await settings()).enabled ? await freeSlots() : [];
+    if (!free.length) throw fail('Aucun créneau disponible actuellement. Le paiement n’a pas été lancé.', 409);
+    // The customer picks the time before paying: refuse to open the payment if that time was just taken.
+    if (slotId && !free.some((s: { id: string }) => s.id === slotId)) throw fail('Ce créneau vient d’être réservé. Choisissez-en un autre dans le planning : vous n’avez pas été débitée.', 409);
     if ((await ownPurchases(user.id)).available.length) throw fail('Vous avez déjà un appel réglé. Choisissez son créneau avant un nouvel achat.', 409);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment', customer_email: user.email, client_reference_id: user.id,
       line_items: [{ price_data: { currency: 'eur', unit_amount: CALL_PRICE_CENTS, product_data: { name: 'Appel avec Aura · 30 minutes', description: 'Consultation téléphonique personnelle sur rendez-vous. Aura vous appelle en numéro masqué.' } }, quantity: 1 }],
-      metadata: { flow: 'aura_call', user_id: user.id, duration_minutes: '30', terms_version: '2026-12-14' },
+      metadata: { flow: 'aura_call', user_id: user.id, duration_minutes: '30', terms_version: '2026-12-14', ...(slotId ? { slot_id: slotId } : {}) },
       success_url: appUrl + '/appel?paiement={CHECKOUT_SESSION_ID}', cancel_url: appUrl + '/appel?annule=1',
-    }, { idempotencyKey: `aura-call:${user.id}:${req.body.request_id}` });
+    }, { idempotencyKey: `aura-call:${user.id}:${req.body.request_id}:${slotId}` });
     res.json({ url: session.url });
   }));
   async function fulfill(session: Stripe.Checkout.Session) {
