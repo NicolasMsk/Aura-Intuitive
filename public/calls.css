@@ -75,8 +75,6 @@
 .call-summary li::before{content:'✦';position:absolute;left:0;top:0;color:var(--c-gold);font-size:12px}
 
 /* Slots */
-.call-times{min-width:0;border:0;padding:0;display:flex;flex-wrap:wrap;gap:10px;margin:26px 0 6px}
-.call-times legend{font-weight:600;font-size:15px;margin-bottom:12px}
 .call-time{position:relative;cursor:pointer}
 .call-time input{position:absolute;opacity:0;width:1px;height:1px}
 .call-time span{display:block;min-width:84px;text-align:center;border:1px solid rgba(232,213,196,.22);border-radius:999px;padding:10px 18px;background:var(--c-field);font-weight:500;transition:all .2s}
@@ -186,22 +184,91 @@
   .call-feature .call-button{width:100%}
 }
 
-/* Planning: day picker and the chosen slot */
-.call-days{min-width:0;max-width:100%;border:0;padding:0;margin:26px 0 4px;display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
-.call-days legend,.call-times legend{font-weight:600;font-size:15px;margin-bottom:12px;padding:0}
-.call-day{position:relative;cursor:pointer;flex:none}
-.call-day input{position:absolute;opacity:0;width:1px;height:1px}
-.call-day span{display:flex;flex-direction:column;align-items:center;min-width:76px;padding:10px 12px;border-radius:16px;border:1px solid rgba(232,213,196,.22);background:var(--c-field);transition:all .2s;line-height:1.25}
-.call-day small{font-size:12px;color:var(--c-soft)}
-.call-day b{font:400 26px/1.15 'Playfair Display',Georgia,serif;color:#f3e4d4;margin:2px 0}
-.call-day em{font-style:normal;font-size:11px;color:var(--c-gold);margin-top:4px}
-.call-day:hover span{border-color:var(--c-gold)}
-.call-day input:checked+span{background:var(--c-gold);border-color:var(--c-gold);box-shadow:0 6px 18px rgba(212,167,106,.25)}
-.call-day input:checked+span small,.call-day input:checked+span b,.call-day input:checked+span em{color:#1d0c13}
-.call-day input:focus-visible+span{outline:3px solid var(--c-gold-light);outline-offset:3px}
+/* Planning: the chosen slot */
 .call-chosen{margin:22px 0 4px!important;padding:16px 20px;border-radius:16px;border:1px solid rgba(212,167,106,.45);background:rgba(212,167,106,.08);color:var(--c-text)!important}
 .call-chosen span{display:block;font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;font-weight:600;color:var(--c-gold);margin-bottom:4px}
 .call-chosen strong{display:block;font:400 21px/1.35 'Playfair Display',Georgia,serif;color:#f3e4d4}
 #callAuthBlock{margin-top:22px}
 #callDetails{margin-top:6px}
 #callPayNote{margin:14px 0 0}
+
+/* Calendar, shared by /appel (client) and the admin planning */
+.cal{min-width:0;max-width:100%;border:0;padding:0;margin:26px 0 4px}
+.cal legend{font-weight:600;font-size:15px;margin-bottom:14px;padding:0}
+.cal legend span{font-weight:400;color:var(--c-soft)}
+.cal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.cal-head strong{font:400 20px/1.3 'Playfair Display',Georgia,serif;color:#f3e4d4;text-align:center}
+.cal-nav{flex:none;width:42px;height:42px;border-radius:50%;border:1px solid rgba(212,167,106,.45);background:transparent;color:var(--c-gold-light);font:400 24px/1 Georgia,serif;cursor:pointer;transition:background .2s,opacity .2s;padding:0 0 3px}
+.cal-nav:hover:not(:disabled){background:rgba(212,167,106,.14)}
+.cal-nav:disabled{opacity:.28;cursor:default}
+.cal-day-head{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:0;padding:8px 2px;border-radius:14px;border:1px solid transparent;background:none;color:var(--c-text);font:inherit;line-height:1.2;cursor:pointer;transition:background .2s,border-color .2s}
+.cal-day-head small{font-size:11.5px;color:var(--c-soft)}
+.cal-day-head b{font:400 22px/1.15 'Playfair Display',Georgia,serif;color:#f3e4d4}
+.cal-day-head i{font-style:normal;font-size:10.5px;color:var(--c-gold);margin-top:3px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.cal-day-head.is-past{opacity:.42;cursor:default}
+.cal-day-head.is-today b{color:var(--c-gold-light)}
+
+/* Client: one column per day with its free times */
+.cal-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;border-top:1px solid var(--c-line);padding-top:12px}
+.cal-col{display:flex;flex-direction:column;gap:8px;min-width:0}
+.cal-client .cal-day-head{cursor:default}
+.cal-slots{display:flex;flex-direction:column;gap:7px}
+.cal-slots .call-time span{min-width:0;padding:9px 2px;font-size:14px}
+.cal-none{text-align:center;color:var(--c-soft);padding:8px 0}
+.cal-empty-week{margin:6px 0 0!important;padding:18px;border-radius:14px;border:1px dashed var(--c-line);text-align:center}
+
+/* Admin: a week grid of 30-minute cells */
+.cal-panel .call-admin-header{align-items:flex-start;gap:20px}
+.cal-panel .call-admin-header p{max-width:640px}
+.cal-legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;font-size:13px;color:var(--c-muted);margin:0 0 18px}
+.cal-key{display:inline-block;width:15px;height:15px;border-radius:5px;border:1px solid rgba(232,213,196,.25);background:var(--c-field);margin-left:10px}
+.cal-key:first-child{margin-left:0}
+.cal-key.is-open{background:linear-gradient(135deg,var(--c-gold-light),var(--c-gold));border-color:var(--c-gold)}
+.cal-key.is-booked{background:var(--c-wine);border-color:#a8455c}
+.cal-admin{margin:0}
+.cal-body{max-height:min(660px,72vh);overflow:auto;border:1px solid var(--c-line);border-radius:16px;background:rgba(0,0,0,.2);user-select:none;-webkit-user-select:none;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(212,167,106,.35) transparent}
+.cal-days,.cal-row{display:grid;grid-template-columns:58px repeat(7,minmax(0,1fr))}
+.cal-days{position:sticky;top:0;z-index:2;background:#1b0b12;border-bottom:1px solid var(--c-line);padding:6px 4px 6px 0}
+.cal-row{border-top:1px solid rgba(232,213,196,.045);padding-right:4px}
+.cal-row.is-hour{border-top-color:rgba(232,213,196,.12)}
+.cal-time{display:flex;align-items:center;justify-content:flex-end;padding:0 10px;font-size:12px;color:var(--c-soft);font-variant-numeric:tabular-nums}
+.cal-row:not(.is-hour) .cal-time{opacity:.5}
+.cal-cell{min-width:0;height:32px;margin:2px 3px;padding:0 4px;border-radius:8px;border:1px dashed transparent;background:transparent;color:var(--c-text);font:500 12px/1 'Inter',system-ui,sans-serif;cursor:pointer;transition:background .15s,border-color .15s}
+.cal-cell span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-cell:hover:not(:disabled):not(.is-open):not(.is-booked){border-color:rgba(212,167,106,.55);background:rgba(212,167,106,.07)}
+.cal-cell:hover:not(:disabled):not(.is-open):not(.is-booked) span::before{content:'+';color:var(--c-gold);font-size:15px}
+.cal-cell.is-open{background:linear-gradient(135deg,var(--c-gold-light),var(--c-gold));border:1px solid var(--c-gold);color:#1d0c13}
+.cal-cell.is-open:hover:not(:disabled){filter:brightness(.92)}
+.cal-cell.is-booked{background:var(--c-wine);border:1px solid #a8455c;color:#f3e4d4}
+.cal-cell:disabled{cursor:not-allowed;background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(232,213,196,.035) 6px 12px)}
+.cal-cell.is-open:disabled{background:linear-gradient(135deg,var(--c-gold-light),var(--c-gold));opacity:.5}
+.cal-cell.is-painting{background:rgba(212,167,106,.38);border:1px solid var(--c-gold)}
+.cal-cell.is-saving{animation:calPulse 1s ease-in-out infinite}
+@keyframes calPulse{50%{opacity:.45}}
+
+@media(max-width:640px){
+  .cal-head strong{font-size:17px}
+  .cal-day-head{padding:7px 0;border-radius:12px}
+  .cal-day-head b{font-size:19px}
+  .cal-day-head small{font-size:10.5px}
+  .cal-day-head i{font-size:0}
+  .cal-day-head i::after{content:attr(data-n);font-size:11px;font-weight:600}
+  .cal-day-head.is-picked{background:var(--c-gold);border-color:var(--c-gold);box-shadow:0 6px 18px rgba(212,167,106,.25)}
+  .cal-day-head.is-picked small,.cal-day-head.is-picked b,.cal-day-head.is-picked i{color:#1d0c13}
+  /* Client: the days become a strip, the picked day's times show underneath */
+  .cal-week{gap:3px}
+  .cal-col{display:contents}
+  .cal-week .cal-day-head{grid-row:1}
+  .cal-week .cal-slots{display:none;grid-row:2;grid-column:1/-1}
+  .cal-week .cal-col.is-picked .cal-slots{display:flex;flex-direction:row;flex-wrap:wrap;gap:10px;padding-top:16px}
+  .cal-week .cal-slots .call-time span{min-width:84px;padding:10px 18px;font-size:15px}
+  .cal-client .cal-day-head{cursor:pointer}
+  /* Admin: one day at a time, with big touch targets */
+  .cal-days{grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;padding:6px 4px}
+  .cal-corner{display:none}
+  .cal-row{grid-template-columns:58px minmax(0,1fr)}
+  .cal-row .cal-cell:not(.is-picked){display:none}
+  .cal-cell{height:42px;margin:3px 2px;font-size:14px;border-color:rgba(232,213,196,.1)}
+  .cal-cell:not(.is-open):not(.is-booked):not(:disabled) span::before{content:'+ Ouvrir';color:var(--c-soft);font-size:13px}
+  .cal-cell.is-booked span::before{content:'Réservé · '}
+}

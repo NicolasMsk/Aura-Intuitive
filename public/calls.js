@@ -5,9 +5,6 @@
   const TZ = 'Europe/Paris';
   const date = iso => new Date(iso).toLocaleDateString('fr-FR', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const hour = iso => new Date(iso).toLocaleTimeString('fr-FR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
-  const zonedHour = iso => new Date(iso).toLocaleTimeString('fr-FR', { timeZone: TZ, hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
-  const dayKey = iso => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
-  const dayParts = iso => { const d = new Date(iso); const f = o => d.toLocaleDateString('fr-FR', { timeZone: TZ, ...o }); return { week: f({ weekday: 'short' }), num: f({ day: 'numeric' }), month: f({ month: 'short' }) }; };
   // Same rules as the server (normalizeCallPhone), so a wrong number is caught before paying.
   const normalizePhone = value => {
     let p = String(value || '').replace(/[\s().-]/g, '');
@@ -39,25 +36,28 @@
   const hasAppointment = () => (mine?.bookings || []).some(b => b.status === 'booked');
   const mode = () => !mine ? 'auth' : credits().length ? 'book' : 'pay';
 
-  function renderDays() {
-    const list = slots();
-    const days = [...new Set(list.map(s => dayKey(s.starts_at)))];
-    const chosen = chosenSlot();
-    let day = $('callDays').dataset.day;
-    if (chosen) day = dayKey(chosen.starts_at);
-    if (!days.includes(day)) day = days[0];
-    $('callDays').dataset.day = day || '';
-    $('callDays').innerHTML = '<legend>Le jour</legend>' + days.map(d => {
-      const first = list.find(s => dayKey(s.starts_at) === d); const n = list.filter(s => dayKey(s.starts_at) === d).length; const p = dayParts(first.starts_at);
-      return `<label class="call-day"><input type="radio" name="day" value="${esc(d)}" ${d === day ? 'checked' : ''}><span><small>${esc(p.week)}</small><b>${esc(p.num)}</b><small>${esc(p.month)}</small><em>${n} libre${n > 1 ? 's' : ''}</em></span></label>`;
+  // Planning shown as a week calendar: each day lists its free times. On a phone, one day at a time.
+  const C = window.AuraCalendar;
+  let week = null, pickDay = null;
+  function renderCalendar() {
+    const list = slots(); const chosen = chosenSlot();
+    const byDay = new Map();
+    for (const s of list) { const k = C.dayKey(s.starts_at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(s); }
+    const minWeek = C.weekStart(C.today());
+    const maxWeek = list.length ? C.weekStart(C.dayKey(list[list.length - 1].starts_at)) : minWeek;
+    if (!week) week = C.weekStart(chosen ? C.dayKey(chosen.starts_at) : list.length ? C.dayKey(list[0].starts_at) : C.today());
+    if (week < minWeek) week = minWeek;
+    if (week > maxWeek) week = maxWeek;
+    const days = [...Array(7)].map((_, i) => C.addDays(week, i));
+    if (!days.includes(pickDay) || !byDay.has(pickDay)) pickDay = (chosen && days.includes(C.dayKey(chosen.starts_at)) && C.dayKey(chosen.starts_at)) || days.find(x => byDay.has(x)) || days[0];
+    const free = days.some(x => byDay.has(x));
+    const cols = days.map(x => {
+      const items = byDay.get(x) || [];
+      const n = items.length;
+      return `<div class="cal-col${x === pickDay ? ' is-picked' : ''}${n ? '' : ' is-empty'}"><button type="button" class="cal-day-head${x === pickDay ? ' is-picked' : ''}${n ? '' : ' is-past'}" data-day="${x}" ${n ? '' : 'disabled'} aria-label="${esc(C.label(x, { weekday: 'long', day: 'numeric', month: 'long' }))} : ${n ? n + ' horaire' + (n > 1 ? 's' : '') + ' libre' + (n > 1 ? 's' : '') : 'complet ou fermé'}"><small>${esc(C.label(x, { weekday: 'short' }))}</small><b>${esc(C.label(x, { day: 'numeric' }))}</b><small>${esc(C.label(x, { month: 'short' }))}</small><i data-n="${n || ''}">${n ? n + ' libre' + (n > 1 ? 's' : '') : '&nbsp;'}</i></button><div class="cal-slots">${items.map(s => `<label class="call-time"><input type="radio" name="slot" value="${esc(s.id)}" ${chosen?.id === s.id ? 'checked' : ''}><span>${esc(C.hm(s.starts_at))}</span></label>`).join('') || '<span class="cal-none">—</span>'}</div></div>`;
     }).join('');
-    renderTimes();
-  }
-  function renderTimes() {
-    const day = $('callDays').dataset.day;
-    const list = slots().filter(s => dayKey(s.starts_at) === day);
-    const chosen = chosenSlot();
-    $('callTimes').innerHTML = `<legend>L’horaire${day && list[0] ? ' · ' + esc(date(list[0].starts_at)) : ''}</legend>` + list.map(s => `<label class="call-time"><input type="radio" name="slot" value="${esc(s.id)}" ${chosen?.id === s.id ? 'checked' : ''}><span>${esc(list.filter(x => hour(x.starts_at) === hour(s.starts_at)).length > 1 ? zonedHour(s.starts_at) : hour(s.starts_at))}</span></label>`).join('');
+    $('callCalendarInner').innerHTML = `<div class="cal-head"><button type="button" class="cal-nav" data-week="-7" ${week <= minWeek ? 'disabled' : ''} aria-label="Semaine précédente">‹</button><strong>${esc(C.weekTitle(week))}</strong><button type="button" class="cal-nav" data-week="7" ${week >= maxWeek ? 'disabled' : ''} aria-label="Semaine suivante">›</button></div>`
+      + (free ? `<div class="cal-week">${cols}</div>` : '<p class="cal-empty-week">Aucun horaire libre cette semaine. Regardez la semaine suivante.</p>');
     renderChoice();
   }
   function renderChoice() {
@@ -86,7 +86,7 @@
     $('callNoSlotsText').textContent = m === 'book' ? 'Il n’y a plus de créneau libre pour le moment. Votre appel réglé reste sur votre compte : revenez choisir une date, sans repayer.'
       : !offer.enabled ? 'Les prochains rendez-vous sont en préparation. Revenez très bientôt découvrir le planning d’Aura.'
       : 'Tous les créneaux sont pris pour le moment. Revenez bientôt découvrir les prochaines disponibilités.';
-    if (list.length) renderDays(); else renderChoice();
+    if (list.length) renderCalendar(); else renderChoice();
     const bookings = mine?.bookings || [];
     $('callAppointments').hidden = !bookings.length;
     $('callAnother').hidden = !hasAppointment() || !!credits().length || anotherCall;
@@ -146,8 +146,13 @@
     } catch (e) { error(e.message); $('callLoading').hidden = true; }
     finally { loading = false; $('callRefresh').disabled = false; }
   }
-  $('callDays').onchange = e => { if (e.target.name !== 'day') return; $('callDays').dataset.day = e.target.value; renderTimes(); };
-  $('callTimes').onchange = e => { if (e.target.name !== 'slot') return; store('aura-call-slot', e.target.value); error(''); renderChoice(); $('callChosen').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+  $('callCalendar').onclick = e => {
+    const nav = e.target.closest('button[data-week]');
+    if (nav) { week = C.addDays(week, Number(nav.dataset.week)); pickDay = null; renderCalendar(); return; }
+    const day = e.target.closest('button[data-day]');
+    if (day) { pickDay = day.dataset.day; renderCalendar(); }
+  };
+  $('callCalendar').onchange = e => { if (e.target.name !== 'slot') return; store('aura-call-slot', e.target.value); error(''); renderCalendar(); $('callChosen').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
   $('callAnother').onclick = () => { anotherCall = true; render(); $('callBooking').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
   $('callRefresh').onclick = () => { void load(); };
   $('callBooking').onsubmit = async e => {
