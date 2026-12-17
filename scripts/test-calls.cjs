@@ -197,7 +197,7 @@ async function sosCheckout(){
   const slots=(await f.req('/offer',undefined,null)).body.slots;
   assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:slots[0].id,offer:'toString'})).status,400);
   assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:slots[0].id,offer:'ecoute'})).status,200);
-  const c=f.checkoutRequests[0];assert.equal(c.args.line_items[0].price_data.unit_amount,3000);assert.equal(c.args.metadata.offer,'ecoute');assert.match(c.args.line_items[0].price_data.product_data.name,/sans voyance/);
+  const c=f.checkoutRequests[0];assert.equal(c.args.line_items[0].price_data.unit_amount,3000);assert.equal(c.args.metadata.offer,'ecoute');assert.match(c.args.line_items[0].price_data.product_data.name,/Copine/);
   const paid=f.sessions.get('cs_test_call1');paid.payment_status='paid';
   assert.equal((await f.req('/confirm',{session_id:'cs_test_call1'})).body.paid,true);
   const purchase=(await f.req('/me')).body.available[0];assert.equal(purchase.amount_cents,3000);
@@ -205,7 +205,7 @@ async function sosCheckout(){
   assert.equal((await f.req('/me')).body.bookings[0].amount_cents,3000);
   assert.equal((await f.req('/admin',undefined,U1,true)).body.bookings[0].amount_cents,3000,'Aura sees the formula');
   await f.calls.deliverNotifications();
-  assert.ok(f.emails.length>=3);assert.ok(f.emails.every(e=>e.mail.html.includes('sans voyance')),'Every e-mail names the 30 € formula');
+  assert.ok(f.emails.length>=3);assert.ok(f.emails.every(e=>e.mail.html.includes('SOS Aura Copine')),'Every e-mail names the 30 € formula');
   assert.ok(f.emails.some(e=>e.mail.html.includes('30 €')));
   const c2=await f.req('/checkout',{request_id:'55555555-5555-4555-8555-555555555555',accept_terms:true,slot_id:slots[1].id},U2);assert.equal(c2.status,200);
   assert.equal(f.checkoutRequests[1].args.line_items[0].price_data.unit_amount,7000,'Without a choice, the 70 € formula is kept');

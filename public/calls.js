@@ -16,8 +16,8 @@
   };
   // SOS Aura: same call and planning, two formulas. Prices are confirmed by the server at payment.
   const OFFERS = {
-    ecoute: { cents: 3000, name: 'SOS Aura · sans voyance', what: 'Aura vous écoute et échange avec vous, sans voyance' },
-    voyance: { cents: 7000, name: 'SOS Aura · avec voyance', what: 'Aura met ses dons à votre service : tirage de cartes, ressentis, prédictions' },
+    ecoute: { cents: 3000, name: 'SOS Aura Copine', what: 'Aura vous écoute, vous conseille et vous parle comme une amie, sans voyance' },
+    voyance: { cents: 7000, name: 'SOS Aura Voyante', what: 'Aura met ses dons à votre service : tirage de cartes, ressentis et prédictions pour éclairer votre chemin' },
   };
   const offerOf = cents => cents === 3000 ? 'ecoute' : cents === 7000 ? 'voyance' : null;
   let offer, mine, busy = false, loading = false, confirmationPending = false, retryTimer, retries = 0, anotherCall = false;

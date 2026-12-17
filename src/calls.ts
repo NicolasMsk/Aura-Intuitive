@@ -8,8 +8,8 @@ import type { AccountModule } from './account';
 export const CALL_PRICE_CENTS = 7000;
 // SOS Aura: one booking flow, two formulas. The amount paid tells which one the call is.
 export const CALL_OFFERS = {
-  ecoute: { cents: 3000, name: 'SOS Aura · sans voyance', description: '30 minutes au téléphone avec Aura pour être écoutée et échanger, sans voyance. Aura vous appelle en numéro masqué.' },
-  voyance: { cents: 7000, name: 'SOS Aura · avec voyance', description: '30 minutes au téléphone avec Aura et ses dons : tirage de cartes, ressentis et prédictions. Aura vous appelle en numéro masqué.' },
+  ecoute: { cents: 3000, name: 'SOS Aura Copine', description: '30 minutes au téléphone avec Aura, comme avec une amie : elle vous écoute, vous conseille et vous aide à y voir plus clair, sans voyance. Aura vous appelle en numéro masqué.' },
+  voyance: { cents: 7000, name: 'SOS Aura Voyante', description: '30 minutes au téléphone avec Aura et ses dons : tirage de cartes, ressentis et prédictions pour éclairer votre chemin. Aura vous appelle en numéro masqué.' },
 } as const;
 export type CallOffer = keyof typeof CALL_OFFERS;
 export const callOfferFor = (cents: unknown): CallOffer | null => cents === 3000 ? 'ecoute' : cents === 7000 ? 'voyance' : null;

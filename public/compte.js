@@ -263,7 +263,7 @@
           state.calls = calls; renderJournal();
           const count = calls.available.length;
           const next = calls.bookings.filter(b => b.status === 'booked' && b.slot).sort((a,b) => a.slot.starts_at.localeCompare(b.slot.starts_at))[0];
-          $('#haveCall').innerHTML = count ? `<strong>${count}</strong> appel${count > 1 ? 's' : ''}<span>réglé${count > 1 ? 's' : ''}, à réserver</span>` : next ? `<strong>Confirmé</strong><span>${esc(new Date(next.slot.starts_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' }))} · heure de Paris</span>` : '<strong>30 € ou 70 €</strong><span>sans ou avec voyance</span>';
+          $('#haveCall').innerHTML = count ? `<strong>${count}</strong> appel${count > 1 ? 's' : ''}<span>réglé${count > 1 ? 's' : ''}, à réserver</span>` : next ? `<strong>Confirmé</strong><span>${esc(new Date(next.slot.starts_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' }))} · heure de Paris</span>` : '<strong>30 € ou 70 €</strong><span>Copine ou Voyante</span>';
           $('#actCall').textContent = count ? 'Choisir mon créneau' : next ? 'Voir mon rendez-vous' : 'Réserver mon appel';
         }
       } catch { /* The other account services remain usable when the planning is unavailable. */ }
