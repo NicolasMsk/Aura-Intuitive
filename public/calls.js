@@ -14,6 +14,12 @@
     if (p.startsWith('+33') && !/^\+33[1-9]\d{8}$/.test(p)) return null;
     return /^\+[1-9]\d{7,14}$/.test(p) ? p : null;
   };
+  // SOS Aura: same call and planning, two formulas. Prices are confirmed by the server at payment.
+  const OFFERS = {
+    ecoute: { cents: 3000, name: 'SOS Aura · sans voyance', what: 'Aura vous écoute et échange avec vous, sans voyance' },
+    voyance: { cents: 7000, name: 'SOS Aura · avec voyance', what: 'Aura met ses dons à votre service : tirage de cartes, ressentis, prédictions' },
+  };
+  const offerOf = cents => cents === 3000 ? 'ecoute' : cents === 7000 ? 'voyance' : null;
   let offer, mine, busy = false, loading = false, confirmationPending = false, retryTimer, retries = 0, anotherCall = false;
   async function api(path, body) {
     const r = await fetch('/api/calls' + path, { method: body === undefined ? 'GET' : 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(20000) });
@@ -28,6 +34,7 @@
   const storedJson = key => { try { return JSON.parse(stored(key) || 'null'); } catch { return null; } };
   const params = new URLSearchParams(location.search);
   if (params.get('paiement')) store('aura-call-payment', params.get('paiement'));
+  if (OFFERS[params.get('formule')]) store('aura-call-offer', params.get('formule'));
   if (params.has('annule')) notice('Le paiement n’a pas été confirmé. Votre créneau n’est pas réservé : vous pouvez reprendre quand vous le souhaitez.');
 
   const slots = () => (offer?.enabled ? offer.slots : []) || [];
@@ -35,6 +42,20 @@
   const credits = () => mine?.available || [];
   const hasAppointment = () => (mine?.bookings || []).some(b => b.status === 'booked');
   const mode = () => !mine ? 'auth' : credits().length ? 'book' : 'pay';
+  const sellable = () => (offer?.offers?.length ? offer.offers.map(o => o.id) : ['voyance']).filter(id => OFFERS[id]);
+  function chosenOffer() {
+    if (mode() === 'book') return offerOf(credits()[0].amount_cents) || 'voyance';
+    const wanted = stored('aura-call-offer');
+    return sellable().includes(wanted) ? wanted : sellable().includes('voyance') ? 'voyance' : sellable()[0];
+  }
+  function renderOffer() {
+    const id = chosenOffer(), o = OFFERS[id];
+    $('callOffers').hidden = mode() === 'book' || sellable().length < 2;
+    for (const input of $('callOffers').querySelectorAll('input[name=offer]')) { input.checked = input.value === id; input.closest('label').hidden = !sellable().includes(input.value); }
+    $('callSummaryName').textContent = o.name.toUpperCase();
+    $('callSummaryPrice').innerHTML = (o.cents / 100) + ' <span>€</span>';
+    $('callSummaryWhat').textContent = o.what;
+  }
 
   // Planning shown as a week calendar: each day lists its free times. On a phone, one day at a time.
   const C = window.AuraCalendar;
@@ -68,7 +89,8 @@
     $('callDetails').hidden = !chosen || m === 'auth';
     $('callTermsLabel').hidden = m !== 'pay';
     $('callPayNote').hidden = m !== 'pay';
-    $('callBook').textContent = m === 'pay' ? 'Payer 70 € et réserver ce créneau' : 'Confirmer mon rendez-vous';
+    renderOffer();
+    $('callBook').textContent = m === 'pay' ? `Payer ${OFFERS[chosenOffer()].cents / 100} € et réserver ce créneau` : 'Confirmer mon rendez-vous';
     const steps = { stepSlot: !chosen || m === 'book', stepAccount: !!chosen && m === 'auth', stepPayment: !!chosen && m === 'pay' };
     for (const [id, on] of Object.entries(steps)) $(id).classList.toggle('current', on);
   }
@@ -80,7 +102,7 @@
     $('callKicker').textContent = m === 'book' ? 'VOTRE APPEL EST RÉGLÉ' : '01 · LE PLANNING D’AURA';
     $('callFormTitle').textContent = m === 'book' ? 'Choisissez votre créneau.' : 'Choisissez votre moment.';
     $('callCredit').hidden = m !== 'book';
-    $('callCredit').textContent = credits().length > 1 ? `${credits().length} appels de 30 minutes sont réglés. Réservez-les un à un, sans nouveau paiement.` : 'Votre appel de 30 minutes est réglé. Aucun paiement supplémentaire ne vous sera demandé.';
+    $('callCredit').textContent = credits().length > 1 ? `${credits().length} appels de 30 minutes sont réglés. Réservez-les un à un, sans nouveau paiement.` : credits().length ? `Votre appel de 30 minutes « ${OFFERS[chosenOffer()].name} » est réglé. Aucun paiement supplémentaire ne vous sera demandé.` : '';
     $('callNoSlots').hidden = !!list.length;
     $('callSlotFields').hidden = !list.length;
     $('callNoSlotsText').textContent = m === 'book' ? 'Il n’y a plus de créneau libre pour le moment. Votre appel réglé reste sur votre compte : revenez choisir une date, sans repayer.'
@@ -90,7 +112,7 @@
     const bookings = mine?.bookings || [];
     $('callAppointments').hidden = !bookings.length;
     $('callAnother').hidden = !hasAppointment() || !!credits().length || anotherCall;
-    $('callAppointmentsList').innerHTML = bookings.map(b => `<article class="call-appointment"><span class="call-badge ${b.status === 'cancelled' ? 'cancelled' : ''}">${{booked:'Rendez-vous confirmé',completed:'Appel effectué',cancelled:'Rendez-vous annulé'}[b.status] || ''}</span><strong>${b.slot ? esc(date(b.slot.starts_at)) : 'Date indisponible'}</strong>${b.slot ? `<span>${esc(hour(b.slot.starts_at))} – ${esc(hour(b.slot.ends_at))} · heure de Paris</span>` : ''}<p>${b.status === 'booked' ? 'Aura vous appellera en numéro masqué au ' + esc(b.phone) + '.' : b.status === 'cancelled' ? 'Vos appels réglés restent disponibles : choisissez un nouveau créneau ci-dessus.' : 'Merci pour ce moment avec Aura.'}</p></article>`).join('');
+    $('callAppointmentsList').innerHTML = bookings.map(b => `<article class="call-appointment"><span class="call-badge ${b.status === 'cancelled' ? 'cancelled' : ''}">${{booked:'Rendez-vous confirmé',completed:'Appel effectué',cancelled:'Rendez-vous annulé'}[b.status] || ''}</span>${OFFERS[offerOf(b.amount_cents)] ? `<span class="call-formula">${esc(OFFERS[offerOf(b.amount_cents)].name)}</span>` : ''}<strong>${b.slot ? esc(date(b.slot.starts_at)) : 'Date indisponible'}</strong>${b.slot ? `<span>${esc(hour(b.slot.starts_at))} – ${esc(hour(b.slot.ends_at))} · heure de Paris</span>` : ''}<p>${b.status === 'booked' ? 'Aura vous appellera en numéro masqué au ' + esc(b.phone) + '.' : b.status === 'cancelled' ? 'Vos appels réglés restent disponibles : choisissez un nouveau créneau ci-dessus.' : 'Merci pour ce moment avec Aura.'}</p></article>`).join('');
   }
   async function book(purchaseId, choice) {
     return api('/book', { purchase_id: purchaseId, slot_id: choice.slot, phone: choice.phone, accept_masked: choice.masked, early_execution: choice.early });
@@ -153,6 +175,7 @@
     if (day) { pickDay = day.dataset.day; renderCalendar(); }
   };
   $('callCalendar').onchange = e => { if (e.target.name !== 'slot') return; store('aura-call-slot', e.target.value); error(''); renderCalendar(); $('callChosen').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+  $('callOffers').onchange = e => { if (e.target.name !== 'offer') return; store('aura-call-offer', e.target.value); store('aura-call-checkout-request', null); error(''); renderChoice(); };
   $('callAnother').onclick = () => { anotherCall = true; render(); $('callBooking').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
   $('callRefresh').onclick = () => { void load(); };
   $('callBooking').onsubmit = async e => {
@@ -172,7 +195,7 @@
         let request = stored('aura-call-checkout-request');
         if (!request) { request = crypto.randomUUID(); store('aura-call-checkout-request', request); }
         store('aura-call-pending', JSON.stringify(choice));
-        const result = await api('/checkout', { request_id: request, accept_terms: true, slot_id: chosen.id });
+        const result = await api('/checkout', { request_id: request, accept_terms: true, slot_id: chosen.id, offer: chosenOffer() });
         if (!result.url || !result.url.startsWith('https://checkout.stripe.com/')) throw new Error('Le paiement ne peut pas être ouvert. Réessayez.');
         location.assign(result.url);
         return;

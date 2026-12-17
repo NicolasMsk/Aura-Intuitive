@@ -47,16 +47,17 @@ function client(pg) {
     },
   };
 }
-async function fixture(){
+async function fixture({sos=true}={}){
  const pg=new PGlite();
  await pg.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role;CREATE TABLE users(id uuid PRIMARY KEY,email text,name text);INSERT INTO users VALUES('${U1}','cliente@example.test','Camille'),('${U2}','autre@example.test','Nina');`);
  await pg.exec(fs.readFileSync('migrations/20261214_aura_calls.sql','utf8'));
+ if(sos)await pg.exec(fs.readFileSync('migrations/20261217_sos_aura_offers.sql','utf8'));
  const db=client(pg), sessions=new Map(),checkoutRequests=[],emails=[];let emailFailure=false;
  const userFor=req=>{const match=(req.headers.cookie||'').match(/(?:^|;\s*)test_user=([a-f0-9-]+)/);return match?.[1];};
  const account={currentUser:async req=>{const id=userFor(req);return (await pg.query('SELECT id,email,name FROM users WHERE id=$1',[id||null])).rows[0]||null;}};
  let seq=0;
  const stripe={checkout:{sessions:{
-   create:async (args,opts)=>{checkoutRequests.push({args,opts});const id='cs_test_call'+(++seq);sessions.set(id,{id,mode:'payment',currency:'eur',amount_total:7000,payment_status:'unpaid',payment_intent:'pi_testcall'+seq,metadata:args.metadata});return {id,url:'https://checkout.stripe.com/c/pay/'+id};},
+   create:async (args,opts)=>{checkoutRequests.push({args,opts});const id='cs_test_call'+(++seq);sessions.set(id,{id,mode:'payment',currency:'eur',amount_total:args.line_items[0].price_data.unit_amount,payment_status:'unpaid',payment_intent:'pi_testcall'+seq,metadata:args.metadata});return {id,url:'https://checkout.stripe.com/c/pay/'+id};},
    retrieve:async id=>{if(!sessions.has(id))throw Error('unknown_session');return sessions.get(id);},
  }}};
  const app=express();app.use(express.json());app.use((req,_res,next)=>{req.session={admin:/(?:^|;\s*)test_admin=1(?:;|$)/.test(req.headers.cookie||'')};next();});
@@ -73,7 +74,7 @@ async function fixture(){
  const rpc=async(name,args)=>{const r=await db.rpc(name,args);if(r.error)throw Error(r.error.message);return r.data;};
  return {pg,db,calls,url,server,req,rpc,sessions,checkoutRequests,emails,setEmailFailure:v=>{emailFailure=v;},close:async()=>{await new Promise(r=>server.close(r));await pg.close();}};
 }
-function session(user=U1,id='cs_test_verified',amount=7000){return {id,mode:'payment',currency:'eur',amount_total:amount,payment_status:'paid',payment_intent:'pi_'+id.replace(/_/g,''),metadata:{flow:'aura_call',user_id:user,duration_minutes:'30'}};}
+function session(user=U1,id='cs_test_verified',amount=7000,offer){return {id,mode:'payment',currency:'eur',amount_total:amount,payment_status:'paid',payment_intent:'pi_'+id.replace(/_/g,''),metadata:{flow:'aura_call',user_id:user,duration_minutes:'30',...(offer?{offer}:{})}};}
 async function main(){
  const f=await fixture();
  if(process.argv.includes('--serve')){
@@ -149,6 +150,7 @@ async function main(){
   assert.equal((await f.calls.fulfill(earlyRefund)).status,'refunded','A refund arriving before the paid webhook must never create usable credit');
   await f.rpc('aura_call_settings_set',{p_enabled:false});
   await f.pg.exec(fs.readFileSync('migrations/20261214_aura_calls.sql','utf8'));
+  await f.pg.exec(fs.readFileSync('migrations/20261217_sos_aura_offers.sql','utf8'));
   assert.equal((await f.req('/offer',undefined,null)).body.enabled,false,'Migration rerun preserves closed state and data');
   await f.calls.deliverNotifications();
   await f.pg.query("UPDATE aura_call_mail SET next_attempt_at=now() WHERE state='queued'");
@@ -165,8 +167,50 @@ async function main(){
   const csrf=await fetch(f.url+'/api/calls/admin/settings',{method:'POST',headers:{'Content-Type':'application/json',Cookie:'test_admin=1',Origin:'https://foreign.invalid'},body:JSON.stringify({enabled:true})});assert.equal(csrf.status,403);
   assert.equal(new Date('2027-03-28T00:30:00Z').toLocaleTimeString('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'}),'01:30');
   assert.equal(new Date('2027-03-28T01:00:00Z').toLocaleTimeString('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'}),'03:00');
+  // SOS Aura: two formulas, the amount must match the formula.
+  const offers=(await f.req('/offer',undefined,null)).body.offers;
+  assert.deepEqual(offers.map(o=>[o.id,o.price_cents]),[['ecoute',3000],['voyance',7000]]);
+  await assert.rejects(f.calls.fulfill(session(U2,'cs_test_mismatch',3000,'voyance')),/incohérent/,'A 30 € payment cannot buy the 70 € formula');
+  await assert.rejects(f.calls.fulfill(session(U2,'cs_test_mismatch2',7000,'ecoute')),/incohérent/);
+  await assert.rejects(f.calls.fulfill(session(U2,'cs_test_other',5000,'ecoute')),/incohérent/);
+  const sos=await f.calls.fulfill(session(U2,'cs_test_sos',3000,'ecoute'));assert.equal(sos.status,'paid');
+  assert.equal((await f.req('/me',undefined,U2)).body.available.find(p=>p.id===sos.purchase_id).amount_cents,3000);
+  await f.pg.exec(fs.readFileSync('migrations/20261217_sos_aura_offers.sql','utf8'));
+  assert.equal((await f.pg.query('SELECT amount_cents FROM aura_call_purchases WHERE id=$1',[sos.purchase_id])).rows[0].amount_cents,3000,'Migration rerun keeps purchases');
   console.log('Calls: real PostgreSQL + HTTP integration passed (auth, fixed price, payment confirmation/idempotency, ownership, concurrent booking, overlap, cancellation, refund, persistence, notification leases and Paris daylight saving).');
  }finally{await f.close();}
 }
+async function sosCheckout(){
+ // Before the SOS migration: only the 70 € formula is sold, and the 30 € one never opens a payment.
+ const old=await fixture({sos:false});
+ try{
+  await old.rpc('aura_call_settings_set',{p_enabled:true});
+  const start=new Date(Date.now()+2*86400000).toISOString();await old.req('/admin/slots',{starts_at:start,count:2},U1,true);
+  const o=(await old.req('/offer',undefined,null)).body;assert.deepEqual(o.offers.map(x=>x.id),['voyance']);
+  assert.equal((await old.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:o.slots[0].id,offer:'ecoute'})).status,409);
+  assert.equal(old.checkoutRequests.length,0,'No 30 € payment before the database accepts it');
+ }finally{await old.close();}
+ const f=await fixture();
+ try{
+  await f.rpc('aura_call_settings_set',{p_enabled:true});
+  const start=new Date(Date.now()+2*86400000).toISOString();await f.req('/admin/slots',{starts_at:start,count:2},U1,true);
+  const slots=(await f.req('/offer',undefined,null)).body.slots;
+  assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:slots[0].id,offer:'toString'})).status,400);
+  assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:slots[0].id,offer:'ecoute'})).status,200);
+  const c=f.checkoutRequests[0];assert.equal(c.args.line_items[0].price_data.unit_amount,3000);assert.equal(c.args.metadata.offer,'ecoute');assert.match(c.args.line_items[0].price_data.product_data.name,/sans voyance/);
+  const paid=f.sessions.get('cs_test_call1');paid.payment_status='paid';
+  assert.equal((await f.req('/confirm',{session_id:'cs_test_call1'})).body.paid,true);
+  const purchase=(await f.req('/me')).body.available[0];assert.equal(purchase.amount_cents,3000);
+  const b=await f.req('/book',{purchase_id:purchase.id,slot_id:slots[0].id,phone:'0612345678',accept_masked:true,early_execution:true});assert.equal(b.status,200);
+  assert.equal((await f.req('/me')).body.bookings[0].amount_cents,3000);
+  assert.equal((await f.req('/admin',undefined,U1,true)).body.bookings[0].amount_cents,3000,'Aura sees the formula');
+  await f.calls.deliverNotifications();
+  assert.ok(f.emails.length>=3);assert.ok(f.emails.every(e=>e.mail.html.includes('sans voyance')),'Every e-mail names the 30 € formula');
+  assert.ok(f.emails.some(e=>e.mail.html.includes('30 €')));
+  const c2=await f.req('/checkout',{request_id:'55555555-5555-4555-8555-555555555555',accept_terms:true,slot_id:slots[1].id},U2);assert.equal(c2.status,200);
+  assert.equal(f.checkoutRequests[1].args.line_items[0].price_data.unit_amount,7000,'Without a choice, the 70 € formula is kept');
+  console.log('SOS Aura: 30 € and 70 € formulas passed (gate before migration, price/formula match, booking, admin, e-mails).');
+ }finally{await f.close();}
+}
 module.exports={fixture,client,session};
-if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
+if(require.main===module)main().then(()=>process.argv.includes('--serve')?null:sosCheckout()).catch(e=>{console.error(e);process.exitCode=1;});

@@ -53,6 +53,9 @@ avec Aura ; ils ne révoquent pas automatiquement la réservation.
    `users`. La migration ajoute ses propres tables et fonctions ; elle ne touche
    pas aux soldes, messages ou consultations existants. Une seconde exécution
    conserve les données et le statut du service.
+   Puis appliquer `migrations/20261217_sos_aura_offers.sql` (SOS Aura : 30 € sans
+   voyance ou 70 € avec voyance). Tant qu'elle n'est pas passée, le serveur ne
+   vend que la formule à 70 €. À relancer si la migration du 14/12 est relancée.
 2. Déployer le serveur et les fichiers publics ensemble.
 3. Vérifier que le webhook Stripe existant `/api/webhook` reçoit :
    `checkout.session.completed`, `checkout.session.async_payment_succeeded`,

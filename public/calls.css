@@ -272,3 +272,26 @@
   .cal-cell:not(.is-open):not(.is-booked):not(:disabled) span::before{content:'+ Ouvrir';color:var(--c-soft);font-size:13px}
   .cal-cell.is-booked span::before{content:'Réservé · '}
 }
+
+/* SOS Aura: choice between the two formulas */
+.call-offers{border:0;padding:0;margin:8px 0 22px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.call-offers legend{font-weight:600;font-size:15px;margin-bottom:12px;padding:0;color:var(--c-text)}
+.call-offer{position:relative;cursor:pointer}
+.call-offer[hidden]{display:none}
+.call-offer input{position:absolute;opacity:0;width:1px;height:1px}
+.call-offer span{display:flex;flex-direction:column;gap:4px;height:100%;box-sizing:border-box;padding:16px 18px;border-radius:16px;border:1px solid rgba(232,213,196,.22);background:var(--c-field);transition:border-color .2s,background .2s}
+.call-offer b{font-weight:600;font-size:15px;color:#f3e4d4}
+.call-offer em{font:400 30px/1.1 'Playfair Display',Georgia,serif;font-style:normal;color:var(--c-gold-light)}
+.call-offer small{font-size:13.5px;line-height:1.5;color:var(--c-muted)}
+.call-offer:hover span{border-color:var(--c-gold)}
+.call-offer input:checked+span{border-color:var(--c-gold);background:rgba(212,167,106,.12);box-shadow:0 0 0 1px var(--c-gold)}
+.call-offer input:focus-visible+span{outline:3px solid var(--c-gold-light);outline-offset:3px}
+.call-formula{display:block;font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:var(--c-gold);margin:0 0 6px}
+.call-feature-offers{display:grid;gap:12px;width:100%;margin-bottom:22px}
+.call-feature-offer{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:2px 16px;padding:16px 20px;border-radius:18px;border:1px solid rgba(212,167,106,.32);background:rgba(255,255,255,.03);color:inherit;text-decoration:none;transition:border-color .2s,background .2s}
+.call-feature-offer:hover{border-color:rgba(212,167,106,.7);background:rgba(212,167,106,.08)}
+.call-feature-offer>span{font-weight:600;color:#f3e4d4}
+.call-feature-price .call-feature-offer strong{font:400 34px/1 'Playfair Display',Georgia,serif;color:#e8c99b;grid-row:span 2}
+.call-feature-offer small{font-size:13.5px;line-height:1.5;color:rgba(232,213,196,.6)}
+.call-feature-price>span.call-feature-note{margin:0 0 22px}
+@media(max-width:560px){.call-offers{grid-template-columns:1fr}}

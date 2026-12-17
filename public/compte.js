@@ -263,7 +263,7 @@
           state.calls = calls; renderJournal();
           const count = calls.available.length;
           const next = calls.bookings.filter(b => b.status === 'booked' && b.slot).sort((a,b) => a.slot.starts_at.localeCompare(b.slot.starts_at))[0];
-          $('#haveCall').innerHTML = count ? `<strong>${count}</strong> appel${count > 1 ? 's' : ''}<span>réglé${count > 1 ? 's' : ''}, à réserver</span>` : next ? `<strong>Confirmé</strong><span>${esc(new Date(next.slot.starts_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' }))} · heure de Paris</span>` : '<strong>70 €</strong><span>sur rendez-vous</span>';
+          $('#haveCall').innerHTML = count ? `<strong>${count}</strong> appel${count > 1 ? 's' : ''}<span>réglé${count > 1 ? 's' : ''}, à réserver</span>` : next ? `<strong>Confirmé</strong><span>${esc(new Date(next.slot.starts_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' }))} · heure de Paris</span>` : '<strong>30 € ou 70 €</strong><span>sans ou avec voyance</span>';
           $('#actCall').textContent = count ? 'Choisir mon créneau' : next ? 'Voir mon rendez-vous' : 'Réserver mon appel';
         }
       } catch { /* The other account services remain usable when the planning is unavailable. */ }
@@ -307,7 +307,7 @@
     if (i.reponse || i.reclamer) text = 'Aura vous a répondu. Connectez-vous, ou créez votre espace avec l’adresse qui a reçu l’e-mail, pour lire sa réponse.';
     else if (pk) text = `Pour ${pk.kind === 'minutes' ? `ajouter ${pk.minutes} minutes de chat (${euros(pk.price_cents)})` : `commander la ${pk.name} (${euros(pk.price_cents)})`}, connectez-vous ou créez votre espace. Le paiement s’ouvrira juste après.`;
     else if (i.suite === 'chat') text = 'Le chat avec Aura se fait depuis votre espace. Connectez-vous ou créez-le en 30 secondes.';
-    else if (i.suite === 'appel') text = 'Pour réserver votre appel de 30 minutes avec Aura à 70 €, connectez-vous ou créez votre espace. Votre créneau choisi reste gardé pendant ce temps.';
+    else if (i.suite === 'appel') text = 'Pour réserver votre SOS Aura, 30 minutes au téléphone avec Aura, connectez-vous ou créez votre espace. Votre créneau choisi reste gardé pendant ce temps.';
     if (text) { ctx.textContent = text; ctx.hidden = false; }
     if (i.reclamer) {
       const r = await api('/claim-email?token=' + encodeURIComponent(i.reclamer)).catch(() => null);

@@ -6,6 +6,13 @@ import type { Resend } from 'resend';
 import type { AccountModule } from './account';
 
 export const CALL_PRICE_CENTS = 7000;
+// SOS Aura: one booking flow, two formulas. The amount paid tells which one the call is.
+export const CALL_OFFERS = {
+  ecoute: { cents: 3000, name: 'SOS Aura · sans voyance', description: '30 minutes au téléphone avec Aura pour être écoutée et échanger, sans voyance. Aura vous appelle en numéro masqué.' },
+  voyance: { cents: 7000, name: 'SOS Aura · avec voyance', description: '30 minutes au téléphone avec Aura et ses dons : tirage de cartes, ressentis et prédictions. Aura vous appelle en numéro masqué.' },
+} as const;
+export type CallOffer = keyof typeof CALL_OFFERS;
+export const callOfferFor = (cents: unknown): CallOffer | null => cents === 3000 ? 'ecoute' : cents === 7000 ? 'voyance' : null;
 export const CALL_DURATION_MINUTES = 30;
 const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const SESSION = /^cs_[A-Za-z0-9_]+$/;
@@ -41,13 +48,20 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
   async function freeSlots() {
     return check(await db.rpc('aura_call_available_slots')) ?? [];
   }
+  // The 30 € formula is sold only once the database accepts it (migration 20261217_sos_aura_offers.sql).
+  async function sellable(): Promise<CallOffer[]> {
+    const r = await db.rpc('aura_call_offer_amounts');
+    if (r.error || !Array.isArray(r.data)) return ['voyance'];
+    return (Object.keys(CALL_OFFERS) as CallOffer[]).filter(k => r.data.includes(CALL_OFFERS[k].cents));
+  }
   async function ownPurchases(userId: string) {
     return check(await db.rpc('aura_call_customer_snapshot', { p_user: userId }));
   }
   router.get('/offer', wrap(async (_req, res) => {
     const config = await settings();
     const slots = config.enabled ? await freeSlots() : [];
-    res.json({ enabled: config.enabled, price_cents: CALL_PRICE_CENTS, duration_minutes: CALL_DURATION_MINUTES, timezone: 'Europe/Paris', slots });
+    const offers = (await sellable()).map(id => ({ id, price_cents: CALL_OFFERS[id].cents, name: CALL_OFFERS[id].name }));
+    res.json({ enabled: config.enabled, price_cents: CALL_PRICE_CENTS, offers, duration_minutes: CALL_DURATION_MINUTES, timezone: 'Europe/Paris', slots });
   }));
   // All personal endpoints require the existing signed customer session.
   router.use(async (req, res, next) => {
@@ -62,6 +76,10 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
     const user = (await account.currentUser(req))!;
     if (req.body.accept_terms !== true) throw fail('Acceptez les conditions de vente pour régler cet appel.');
     if (!UUID.test(String(req.body.request_id ?? ''))) throw fail('Veuillez réessayer depuis la page de réservation.');
+    const kind = (req.body.offer === undefined ? 'voyance' : String(req.body.offer)) as CallOffer;
+    if (!Object.prototype.hasOwnProperty.call(CALL_OFFERS, kind)) throw fail('Choisissez votre formule SOS Aura.');
+    if (!(await sellable()).includes(kind)) throw fail('Cette formule n’est pas encore disponible. Le paiement n’a pas été lancé.', 409);
+    const offer = CALL_OFFERS[kind];
     const slotId = req.body.slot_id === undefined ? '' : String(req.body.slot_id);
     if (slotId && !UUID.test(slotId)) throw fail('Choisissez un créneau dans le planning.');
     const free = (await settings()).enabled ? await freeSlots() : [];
@@ -71,15 +89,15 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
     if ((await ownPurchases(user.id)).available.length) throw fail('Vous avez déjà un appel réglé. Choisissez son créneau avant un nouvel achat.', 409);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment', customer_email: user.email, client_reference_id: user.id,
-      line_items: [{ price_data: { currency: 'eur', unit_amount: CALL_PRICE_CENTS, product_data: { name: 'Appel avec Aura · 30 minutes', description: 'Consultation téléphonique personnelle sur rendez-vous. Aura vous appelle en numéro masqué.' } }, quantity: 1 }],
-      metadata: { flow: 'aura_call', user_id: user.id, duration_minutes: '30', terms_version: '2026-12-14', ...(slotId ? { slot_id: slotId } : {}) },
+      line_items: [{ price_data: { currency: 'eur', unit_amount: offer.cents, product_data: { name: offer.name + ' · 30 minutes', description: offer.description } }, quantity: 1 }],
+      metadata: { flow: 'aura_call', offer: kind, user_id: user.id, duration_minutes: '30', terms_version: '2026-12-14', ...(slotId ? { slot_id: slotId } : {}) },
       success_url: appUrl + '/appel?paiement={CHECKOUT_SESSION_ID}', cancel_url: appUrl + '/appel?annule=1',
-    }, { idempotencyKey: `aura-call:${user.id}:${req.body.request_id}:${slotId}` });
+    }, { idempotencyKey: `aura-call:${user.id}:${req.body.request_id}:${kind}:${slotId}` });
     res.json({ url: session.url });
   }));
   async function fulfill(session: Stripe.Checkout.Session) {
     if (session.metadata?.flow !== 'aura_call' || session.payment_status !== 'paid') return null;
-    if (session.mode !== 'payment' || session.currency !== 'eur' || session.amount_total !== CALL_PRICE_CENTS || session.metadata.duration_minutes !== '30' || !UUID.test(session.metadata.user_id ?? '') || !SESSION.test(session.id)) throw fail('Paiement appel incohérent.');
+    if (session.mode !== 'payment' || session.currency !== 'eur' || !callOfferFor(session.amount_total) || (session.metadata.offer ?? 'voyance') !== callOfferFor(session.amount_total) || session.metadata.duration_minutes !== '30' || !UUID.test(session.metadata.user_id ?? '') || !SESSION.test(session.id)) throw fail('Paiement appel incohérent.');
     const intent = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
     if (!intent || !/^pi_[A-Za-z0-9]+$/.test(intent)) throw fail('Référence de paiement manquante.');
     return check(await db.rpc('aura_call_purchase', { p_session: session.id, p_user: session.metadata.user_id, p_amount: session.amount_total, p_intent: intent }));
@@ -153,7 +171,7 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
         const claimed = await db.rpc('aura_call_mail_claim');
         if (claimed.error || !claimed.data) break;
         const task = claimed.data;
-        const { data: purchase } = await db.from('aura_call_purchases').select('id,user_id,status').eq('id', task.purchase_id).single();
+        const { data: purchase } = await db.from('aura_call_purchases').select('id,user_id,status,amount_cents').eq('id', task.purchase_id).single();
         if (task.kind === 'purchase' && purchase?.status === 'refunded') {
           await db.rpc('aura_call_mail_finish', { p_id: task.id, p_token: task.lease_token, p_success: true }); continue;
         }
@@ -162,7 +180,9 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
         try {
           if (!user) throw new Error('recipient_missing');
           const label = task.kind === 'purchase' ? 'Votre appel est réglé' : task.kind === 'booking' ? 'Votre rendez-vous avec Aura est confirmé' : 'Votre rendez-vous avec Aura est annulé';
-          let details = '<p>Votre appel de 30 minutes à 70 € est réglé. Choisissez maintenant votre créneau dans votre espace.</p>';
+          const offer = CALL_OFFERS[callOfferFor(purchase?.amount_cents) ?? 'voyance'];
+          const formula = `<p>Formule : <strong>${esc(offer.name)}</strong> (${offer.cents / 100} €).</p>`;
+          let details = `<p>Votre appel de 30 minutes « ${esc(offer.name)} » à ${offer.cents / 100} € est réglé. Choisissez maintenant votre créneau dans votre espace.</p>`;
           if (task.booking_id) {
             const { data: b } = await db.from('aura_call_bookings').select('phone,slot_id,status,early_execution_consent_at').eq('id', task.booking_id).single();
             if (task.kind === 'booking' && b?.status !== 'booked') {
@@ -173,6 +193,7 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
             if (!s || !b) throw new Error('booking_missing');
             const date = new Date(s.starts_at).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'full', timeStyle: 'short' });
             details = task.kind === 'booking' ? `<p>Votre appel de 30 minutes avec Aura est réservé pour le <strong>${esc(date)} (heure de Paris)</strong>, au ${esc(b.phone)}.</p><p>Aura vous appellera en numéro masqué. Vérifiez que votre téléphone accepte les appels masqués.</p>` : `<p>Votre rendez-vous du ${esc(date)} (heure de Paris) a été annulé.</p>${purchase?.status === 'refunded' ? '<p>Votre appel a été remboursé.</p>' : '<p>Si vous n’avez pas déjà choisi une nouvelle date, retrouvez votre appel dans votre espace pour réserver un nouveau créneau sans repayer.</p>'}`;
+            details = formula + details;
             if (task.kind === 'booking' && b.early_execution_consent_at) details += '<p>Vous avez expressément demandé cet appel à la date choisie. Si cette date précède la fin du délai de rétractation, vous avez reconnu perdre ce droit une fois l’appel entièrement effectué.</p>';
           }
           const recipients = task.audience === 'aura' ? notifyEmail : user.email;
