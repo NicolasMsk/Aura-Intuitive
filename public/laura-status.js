@@ -10,7 +10,7 @@
   const SUB = {
     online: 'Elle peut vous répondre tout de suite.',
     busy: 'Elle termine un échange. Préparez votre conversation : elle vous accueille dès qu’elle est libre.',
-    offline: 'Revenez un peu plus tard, ou réservez un appel SOS Aura.',
+    offline: 'Revenez un peu plus tard pour échanger avec elle.',
   };
   const CTA = { online: 'Écrire à Aura maintenant', busy: 'Préparer ma conversation', offline: 'Découvrir le chat' };
   const style = document.createElement('style');

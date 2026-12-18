@@ -256,7 +256,7 @@
   const WELCOME = {
     online: { pill: 'En ligne maintenant', title: 'Aura est là pour vous.', lead: 'Elle est en ligne et disponible tout de suite pour un échange personnel, pour faire le point sur ce qui vous tient à cœur.', step: 'Le compteur démarre quand Aura vous accueille.', note: 'Le temps d’attente n’est pas décompté.' },
     busy: { pill: 'En consultation', title: 'Aura termine une consultation.', lead: 'Elle est avec une autre personne en ce moment. Préparez votre conversation : elle vous accueille dès qu’elle est libre.', step: 'Le compteur ne démarre qu’au moment où Aura vous accueille.', note: 'Votre attente n’est jamais décomptée.' },
-    offline: { pill: 'Hors ligne', title: 'Aura n’est pas en ligne pour le moment.', lead: 'Revenez un peu plus tard pour échanger avec elle en direct. Envie de lui parler de vive voix ? <a href="/appel" target="_top">Réservez un appel SOS Aura</a>.', step: 'Dès qu’Aura est en ligne, vous pourrez lui écrire depuis cette page.', note: '' },
+    offline: { pill: 'Hors ligne', title: 'Aura n’est pas en ligne pour le moment.', lead: 'Revenez un peu plus tard pour échanger avec elle en direct.', step: 'Dès qu’Aura est en ligne, vous pourrez lui écrire depuis cette page.', note: '' },
   };
   function welcome(status) {
     const w = WELCOME[status]; if (admin || !w || !$('welcomeStatus')) return;
