@@ -145,12 +145,16 @@ async function main(){
   assert.equal((await f.req('/book',body(winningPurchase.purchase_id),winner)).body.booking.id,booking.id,'Retry returns the same booking');
   assert.equal((await f.req('/admin/slots/'+slots[0].id,{available:false},U1,true)).status,409);
   assert.equal((await f.req('/admin/bookings/'+booking.id,{status:'completed'},U1,true)).status,409,'Cannot complete a future call');
-  assert.equal((await f.req('/offer',undefined,null)).body.slots.length,2);
+  assert.equal((await f.req('/offer',undefined,null)).body.slots.length,1,'The slot right after a booked call is closed');
+  assert.equal((await f.req('/offer',undefined,null)).body.slots.some(s=>s.id===slots[1].id),false);
+  { const loser=winner===U1?U2:U1,loserPurchase=winningIndex===0?purchase2:purchase;
+    assert.equal((await f.req('/book',{...body(loserPurchase.purchase_id),slot_id:slots[1].id},loser)).status,409,'No two calls in a row'); }
   const other=(await f.req('/me',undefined,winner===U1?U2:U1)).body;assert.equal(other.bookings.length,0,'Customer data are isolated');
   assert.equal(JSON.stringify(other).includes('stripe_session_id'),false,'Private provider references are not exposed');
   assert.equal((await f.req('/admin/bookings/'+booking.id,{status:'cancelled'},U1,true)).status,200);
   assert.equal((await f.req('/me',undefined,winner)).body.available.length,1);
   assert.equal((await f.req('/offer',undefined,null)).body.slots.some(s=>s.id===slots[0].id),false,'Cancelled slot stays closed until Aura reopens it');
+  assert.ok((await f.req('/offer',undefined,null)).body.slots.some(s=>s.id===slots[1].id),'Neighbour reopens once the call is cancelled');
   const rebook=await f.req('/book',{...body(winningPurchase.purchase_id),slot_id:slots[1].id},winner);assert.equal(rebook.status,200);
   await f.calls.refund({refunded:true,amount_refunded:7000,amount:7000,payment_intent:session(winner,winner===U1?'cs_test_verified':'cs_test_second').payment_intent});
   assert.equal((await f.req('/me',undefined,winner)).body.available.length,0,'Refunded call cannot be booked again');
@@ -203,7 +207,7 @@ async function sosCheckout(){
  const f=await fixture();
  try{
   await f.rpc('aura_call_settings_set',{p_enabled:true});
-  const start=new Date(Date.now()+2*86400000).toISOString();await f.req('/admin/slots',{starts_at:start,count:2},U1,true);
+  const start=new Date(Date.now()+2*86400000).toISOString();await f.req('/admin/slots',{starts_at:start,count:3},U1,true);
   const slots=(await f.req('/offer',undefined,null)).body.slots;
   assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:slots[0].id,offer:'toString'})).status,400);
   assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true,slot_id:slots[0].id,offer:'ecoute'})).status,200);
@@ -217,7 +221,8 @@ async function sosCheckout(){
   await f.calls.deliverNotifications();
   assert.ok(f.emails.length>=3);assert.ok(f.emails.every(e=>e.mail.html.includes('SOS Aura Copine')),'Every e-mail names the 30 € formula');
   assert.ok(f.emails.some(e=>e.mail.html.includes('30 €')));
-  const c2=await f.req('/checkout',{request_id:'55555555-5555-4555-8555-555555555555',accept_terms:true,slot_id:slots[1].id},U2);assert.equal(c2.status,200);
+  assert.equal((await f.req('/checkout',{request_id:'55555555-5555-4555-8555-555555555555',accept_terms:true,slot_id:slots[1].id},U2)).status,409,'No payment for the slot right after a booked call');
+  const c2=await f.req('/checkout',{request_id:'55555555-5555-4555-8555-555555555555',accept_terms:true,slot_id:slots[2].id},U2);assert.equal(c2.status,200);
   assert.equal(f.checkoutRequests[1].args.line_items[0].price_data.unit_amount,7000,'Without a choice, the 70 € formula is kept');
   console.log('SOS Aura: 30 € and 70 € formulas passed (gate before migration, price/formula match, booking, admin, e-mails).');
  }finally{await f.close();}
