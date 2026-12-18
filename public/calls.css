@@ -246,6 +246,18 @@
 .cal-cell.is-saving{animation:calPulse 1s ease-in-out infinite}
 @keyframes calPulse{50%{opacity:.45}}
 
+/* Client, every screen: a strip of the 7 days, then the picked day's times in a compact grid (never a long column) */
+.cal-week{gap:6px}
+.cal-week .cal-col{display:contents}
+.cal-week .cal-day-head{grid-row:1;padding:10px 2px;border-color:rgba(232,213,196,.08)}
+.cal-client .cal-day-head:not(:disabled){cursor:pointer}
+.cal-client .cal-day-head:hover:not(:disabled):not(.is-picked){border-color:rgba(212,167,106,.5);background:rgba(212,167,106,.06)}
+.cal-client .cal-day-head.is-picked{background:var(--c-gold);border-color:var(--c-gold);box-shadow:0 6px 18px rgba(212,167,106,.25)}
+.cal-client .cal-day-head.is-picked small,.cal-client .cal-day-head.is-picked b,.cal-client .cal-day-head.is-picked i{color:#1d0c13}
+.cal-week .cal-slots{display:none;grid-row:2;grid-column:1/-1}
+.cal-week .cal-col.is-picked .cal-slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:10px;padding-top:18px}
+.cal-week .cal-slots .call-time span{min-width:0;padding:10px 4px;font-size:15px;font-variant-numeric:tabular-nums}
+
 @media(max-width:640px){
   .cal-head strong{font-size:17px}
   .cal-day-head{padding:7px 0;border-radius:12px}
@@ -255,14 +267,11 @@
   .cal-day-head i::after{content:attr(data-n);font-size:11px;font-weight:600}
   .cal-day-head.is-picked{background:var(--c-gold);border-color:var(--c-gold);box-shadow:0 6px 18px rgba(212,167,106,.25)}
   .cal-day-head.is-picked small,.cal-day-head.is-picked b,.cal-day-head.is-picked i{color:#1d0c13}
-  /* Client: the days become a strip, the picked day's times show underneath */
+  /* Client: tighter strip and time grid on a phone */
   .cal-week{gap:3px}
-  .cal-col{display:contents}
-  .cal-week .cal-day-head{grid-row:1}
-  .cal-week .cal-slots{display:none;grid-row:2;grid-column:1/-1}
-  .cal-week .cal-col.is-picked .cal-slots{display:flex;flex-direction:row;flex-wrap:wrap;gap:10px;padding-top:16px}
-  .cal-week .cal-slots .call-time span{min-width:84px;padding:10px 18px;font-size:15px}
-  .cal-client .cal-day-head{cursor:pointer}
+  .cal-week .cal-day-head{padding:7px 0}
+  .cal-week .cal-col.is-picked .cal-slots{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-top:14px}
+  .cal-week .cal-slots .call-time span{padding:9px 0;font-size:14px}
   /* Admin: one day at a time, with big touch targets */
   .cal-days{grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;padding:6px 4px}
   .cal-corner{display:none}

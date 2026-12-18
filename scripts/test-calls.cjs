@@ -78,8 +78,7 @@ function session(user=U1,id='cs_test_verified',amount=7000,offer){return {id,mod
 async function main(){
  const f=await fixture();
  if(process.argv.includes('--serve')){
-   const start=new Date(Date.now()+3*86400000);start.setUTCHours(13,0,0,0);
-   await f.rpc('aura_call_slot_add',{p_start:start.toISOString(),p_count:4});await f.rpc('aura_call_settings_set',{p_enabled:true});
+   for(const d of [2,3,4,9])for(const h of [7,12]){const start=new Date(Date.now()+d*86400000);start.setUTCHours(h,0,0,0);await f.rpc('aura_call_slot_add',{p_start:start.toISOString(),p_count:10});}await f.rpc('aura_call_settings_set',{p_enabled:true});
    console.log(JSON.stringify({port:f.server.address().port,user:U1}));
    process.on('SIGINT',()=>{void f.close().then(()=>process.exit());});return;
  }
