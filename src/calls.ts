@@ -54,10 +54,12 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
     return ((check(await db.from('aura_call_slots').select('starts_at').in('id', ids)) ?? []) as { starts_at: string | Date }[]).map(s => new Date(s.starts_at).getTime());
   }
   const nextToBooked = (start: string | Date, booked: number[]) => booked.some(t => Math.abs(t - new Date(start).getTime()) === 30 * 60000);
+  // The planning only ever shows the next two weeks (Paris days), never further.
+  const lastDay = () => parisDay(new Date(Date.now() + 14 * 86400000));
   async function freeSlots() {
-    const today = parisDay(new Date());
+    const today = parisDay(new Date()), last = lastDay();
     const booked = await bookedStarts();
-    return ((check(await db.rpc('aura_call_available_slots')) ?? []) as { id: string; starts_at: string }[]).filter(s => parisDay(s.starts_at) > today && !nextToBooked(s.starts_at, booked));
+    return ((check(await db.rpc('aura_call_available_slots')) ?? []) as { id: string; starts_at: string }[]).filter(s => parisDay(s.starts_at) > today && parisDay(s.starts_at) <= last && !nextToBooked(s.starts_at, booked));
   }
   // The 30 € formula is sold only once the database accepts it (migration 20261217_sos_aura_offers.sql).
   async function sellable(): Promise<CallOffer[]> {
@@ -132,7 +134,7 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
     if (!phone || !UUID.test(req.body.purchase_id ?? '') || !UUID.test(req.body.slot_id ?? '')) throw fail('Choisissez un créneau et indiquez un numéro valide, avec indicatif international hors France.');
     if (req.body.accept_masked !== true) throw fail('Confirmez que vous pourrez recevoir un appel en numéro masqué.');
     const { data: slot } = await db.from('aura_call_slots').select('starts_at').eq('id', req.body.slot_id).maybeSingle();
-    if (!slot || parisDay(slot.starts_at) <= parisDay(new Date())) throw fail('Les appels se réservent au plus tard la veille. Choisissez un autre jour dans le planning.', 409);
+    if (!slot || parisDay(slot.starts_at) <= parisDay(new Date()) || parisDay(slot.starts_at) > lastDay()) throw fail('Les appels se réservent de la veille à deux semaines à l’avance. Choisissez un autre jour dans le planning.', 409);
     if (nextToBooked(slot.starts_at, await bookedStarts())) throw fail('Ce créneau n’est plus disponible. Choisissez-en un autre dans le planning.', 409);
     const result = await db.rpc('aura_call_book', { p_user: user.id, p_purchase: req.body.purchase_id, p_slot: req.body.slot_id, p_phone: phone, p_early_execution: req.body.early_execution === true });
     if (result.error) throw fail('Ce créneau ou cet appel n’est plus disponible. Actualisez le planning ; si votre appel est encore disponible, vous pourrez choisir un autre créneau.', 409);

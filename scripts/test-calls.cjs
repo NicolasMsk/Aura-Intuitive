@@ -106,6 +106,12 @@ async function main(){
       assert.equal((await f.req('/book',{purchase_id:'00000000-0000-4000-8000-000000000001',slot_id:s.id,phone:'0612345678',accept_masked:true})).status,409,'Same-day slot refused');
       await f.pg.query('DELETE FROM aura_call_slots WHERE id=$1',[s.id]);
     }
+    // 18/12 : le planning ne montre que les deux semaines à venir
+    const far=new Date(Date.now()+16*86400000);far.setUTCHours(10,0,0,0);
+    const {rows:[s]}=await f.pg.query("INSERT INTO aura_call_slots(starts_at,ends_at) VALUES($1,$1::timestamptz+interval '30 minutes') RETURNING id",[far.toISOString()]);
+    assert.ok(!(await f.req('/offer',undefined,null)).body.slots.some(x=>x.id===s.id),'Slot beyond two weeks hidden');
+    assert.equal((await f.req('/book',{purchase_id:'00000000-0000-4000-8000-000000000001',slot_id:s.id,phone:'0612345678',accept_masked:true})).status,409,'Slot beyond two weeks refused');
+    await f.pg.query('DELETE FROM aura_call_slots WHERE id=$1',[s.id]);
   }
   const before=await f.pg.query('SELECT count(*) FROM aura_call_slots');
   assert.equal((await f.req('/admin/slots',{starts_at:new Date(Date.parse(start)+15*60000).toISOString(),count:3},U1,true)).status,409);
