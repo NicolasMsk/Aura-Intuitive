@@ -97,6 +97,16 @@ async function main(){
   assert.equal((await f.req('/checkout',{request_id:requestId,accept_terms:true})).status,409,'No charge without an available slot');
   const start=new Date(Date.now()+2*86400000).toISOString();
   assert.equal((await f.req('/admin/slots',{starts_at:start,count:3},U1,true)).status,200);
+  { // 18/12 : pas de réservation pour le jour même (heure de Paris)
+    const day=d=>new Date(d).toLocaleDateString('en-CA',{timeZone:'Europe/Paris'});
+    const soon=new Date(Date.now()+90*60000);
+    if(day(soon)===day(new Date())){
+      const {rows:[s]}=await f.pg.query("INSERT INTO aura_call_slots(starts_at,ends_at) VALUES($1,$1::timestamptz+interval '30 minutes') RETURNING id",[soon.toISOString()]);
+      assert.ok(!(await f.req('/offer',undefined,null)).body.slots.some(x=>x.id===s.id),'Same-day slot hidden');
+      assert.equal((await f.req('/book',{purchase_id:'00000000-0000-4000-8000-000000000001',slot_id:s.id,phone:'0612345678',accept_masked:true})).status,409,'Same-day slot refused');
+      await f.pg.query('DELETE FROM aura_call_slots WHERE id=$1',[s.id]);
+    }
+  }
   const before=await f.pg.query('SELECT count(*) FROM aura_call_slots');
   assert.equal((await f.req('/admin/slots',{starts_at:new Date(Date.parse(start)+15*60000).toISOString(),count:3},U1,true)).status,409);
   assert.equal((await f.pg.query('SELECT count(*) FROM aura_call_slots')).rows[0].count,before.rows[0].count,'Overlap rejection is atomic');

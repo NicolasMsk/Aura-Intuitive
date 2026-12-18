@@ -45,8 +45,11 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
   });
   router.use(rateLimit({ windowMs: 60000, limit: 90, standardHeaders: true, legacyHeaders: false }));
   const settings = async () => check(await db.from('aura_call_settings').select('enabled').eq('id', true).single());
+  // No booking for the same day (Paris time): the planning starts the next day.
+  const parisDay = (d: Date | string) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
   async function freeSlots() {
-    return check(await db.rpc('aura_call_available_slots')) ?? [];
+    const today = parisDay(new Date());
+    return ((check(await db.rpc('aura_call_available_slots')) ?? []) as { id: string; starts_at: string }[]).filter(s => parisDay(s.starts_at) > today);
   }
   // The 30 € formula is sold only once the database accepts it (migration 20261217_sos_aura_offers.sql).
   async function sellable(): Promise<CallOffer[]> {
@@ -120,6 +123,8 @@ export function installCalls({ db, stripe, account, appUrl, resend, emailFrom, n
     const phone = normalizeCallPhone(req.body.phone);
     if (!phone || !UUID.test(req.body.purchase_id ?? '') || !UUID.test(req.body.slot_id ?? '')) throw fail('Choisissez un créneau et indiquez un numéro valide, avec indicatif international hors France.');
     if (req.body.accept_masked !== true) throw fail('Confirmez que vous pourrez recevoir un appel en numéro masqué.');
+    const { data: slot } = await db.from('aura_call_slots').select('starts_at').eq('id', req.body.slot_id).maybeSingle();
+    if (!slot || parisDay(slot.starts_at) <= parisDay(new Date())) throw fail('Les appels se réservent au plus tard la veille. Choisissez un autre jour dans le planning.', 409);
     const result = await db.rpc('aura_call_book', { p_user: user.id, p_purchase: req.body.purchase_id, p_slot: req.body.slot_id, p_phone: phone, p_early_execution: req.body.early_execution === true });
     if (result.error) throw fail('Ce créneau ou cet appel n’est plus disponible. Actualisez le planning ; si votre appel est encore disponible, vous pourrez choisir un autre créneau.', 409);
     res.json({ booking: result.data });
