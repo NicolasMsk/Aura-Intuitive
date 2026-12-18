@@ -7,6 +7,9 @@
   let busy = false, online = false, available = false, polling = false, lastRender = '', mode = 'offline', lauraStatus = 'offline', synced = false;
   let pending = null, outgoing = null, pollTimer = null, endedRoom = null, creditOffered = null, openRequested = false, starting = false, topUpOpen = false, lastState = {}, unread = 0, baseTitle = document.title, snapshotAt = 0, serverSeconds = 0, connected = false;
   let roomListKey = '', selectedVersion = 0, restoredRooms = new Set(), aiOn = false, aiLive = false, currentAiMode = 'off';
+  // Proposition de Grok affichée (console) ; propositions mises de côté ici (modifiées ou supprimées).
+  let suggestion = null, suggestKey = '';
+  const setAside = new Set();
   // Client silencieux : Aura le relance, puis la conversation se ferme (secondes données par le serveur).
   let idleLeft = null, idleAt = 0, idleRoom = null, typedAt = 0, closeAfterEnd = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
@@ -210,12 +213,34 @@
     const mode = data.ai_mode || currentAiMode;
     currentAiMode = mode;
     $('aiPanel').hidden = mode === 'off';
-    $('aiState').textContent = current.state === 'ended' ? 'Conversation terminée' : current.ai_paused ? 'Vous avez la main' : mode === 'auto' ? 'Bot actif · vous observez' : 'L’IA propose des brouillons';
-    $('aiToggle').textContent = current.ai_paused ? (mode === 'auto' ? 'Relancer le bot' : 'Réactiver les brouillons') : 'Prendre la main';
+    $('aiPanel').classList.toggle('is-draft', mode === 'draft');
+    $('aiState').textContent = current.state === 'ended' ? 'Conversation terminée' : current.ai_paused ? (mode === 'draft' ? 'Grok est coupé pour cette conversation' : 'Vous avez la main') : mode === 'auto' ? 'Bot actif · vous observez' : 'Grok propose, vous décidez';
+    $('aiToggle').textContent = current.ai_paused ? (mode === 'auto' ? 'Relancer le bot' : 'Réactiver Grok') : mode === 'draft' ? 'Couper Grok ici' : 'Prendre la main';
+    $('aiHint').hidden = mode === 'draft';
     $('aiHint').textContent = current.ai_paused ? 'Écrivez au client ci-dessous. Le bot restera arrêté jusqu’à votre décision de le relancer.' : mode === 'auto' ? 'Suivez les réponses en direct. Prendre la main arrête le bot sans interrompre la consultation.' : 'Vous choisissez et envoyez les réponses. Vous pouvez aussi arrêter les brouillons.';
-    const draft = mode === 'draft' && !current.ai_paused ? data.ai_draft : null;
-    $('aiDraft').hidden = $('aiUse').hidden = !draft;
-    if (draft) $('aiDraft').textContent = draft.body;
+    paintSuggestion(mode === 'draft' && current.state === 'active' && !current.ai_paused ? data.ai_draft : null);
+  }
+  // Carte de proposition : « Grok prépare… », puis les bulles telles qu'elles partiront, ou un échec à relancer.
+  function paintSuggestion(d) {
+    if (d && setAside.has(d.client_message_id)) d = null;
+    suggestion = d || null;
+    const key = d ? d.state + ':' + d.client_message_id + ':' + (d.parts || []).join('\u0001') : '';
+    if (key === suggestKey) return;
+    suggestKey = key;
+    const box = $('aiSuggest');
+    box.hidden = !d;
+    if (!d) return;
+    box.dataset.state = d.state;
+    const body = $('aiSuggestBody'); body.replaceChildren();
+    if (d.state === 'pending') {
+      const wait = document.createElement('p'); wait.className = 'ai-wait';
+      const dots = document.createElement('span'); dots.className = 'typing-dots'; dots.setAttribute('aria-hidden', 'true'); dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+      wait.append(dots, 'Grok prépare une réponse…'); body.append(wait);
+    } else if (d.state === 'failed') {
+      const p = document.createElement('p'); p.className = 'ai-failed'; p.textContent = 'Grok n’a pas pu proposer de réponse.'; body.append(p);
+    } else for (const part of d.parts) { const p = document.createElement('p'); p.className = 'ai-bubble'; p.textContent = part; body.append(p); }
+    $('aiRetry').hidden = d.state === 'pending';
+    $('aiRetry').textContent = d.state === 'failed' ? '↻ Réessayer' : '↻ Autre proposition';
   }
 
   // Mobile : la conversation passe en plein écran seulement si la personne l'ouvre (ou si un échange est en cours).
@@ -306,7 +331,32 @@
       const data = await api(base + '/' + id + '/ai', { paused: !current.ai_paused });
       if (id === selected && version === selectedVersion) { render(data); if (current.ai_paused) $('message').focus(); }
     });
-    $('aiUse').onclick = () => { $('message').value = $('aiDraft').textContent; storeDraft(); updateInput(); $('message').focus(); };
+    // Propositions de Grok : l'écran réagit tout de suite, le serveur confirme derrière.
+    const draftAction = (d, action, onError) => {
+      const room = selected; if (!d || !room) return;
+      task(async () => {
+        try {
+          const data = await api(base + '/' + room + '/draft-' + action, { client_message_id: d.client_message_id });
+          if (outgoing?.message.id.startsWith('pending-draft-')) outgoing = null; // la vraie bulle remplace la bulle provisoire
+          if (room === selected) { render(data, action === 'send'); schedule(); }
+        } catch (e) { onError?.(); await refresh(); throw e; }
+      });
+    };
+    $('aiSend').onclick = () => {
+      const d = suggestion; if (!d || d.state !== 'ready' || busy) return;
+      outgoing = { room: selected, message: { id: 'pending-draft-' + d.client_message_id, sender: 'laura', body: d.parts[0], created_at: new Date().toISOString(), pending: true } };
+      messages = [...messages, outgoing.message]; paintMessages(true); setAside.add(d.client_message_id); paintSuggestion(null);
+      draftAction(d, 'send', () => { setAside.delete(d.client_message_id); outgoing = null; messages = messages.filter(m => !m.pending); paintMessages(); });
+    };
+    $('aiEdit').onclick = () => {
+      const d = suggestion; if (!d || d.state !== 'ready') return;
+      setAside.add(d.client_message_id); paintSuggestion(null);
+      const box = $('message'); box.value = d.parts.join('\n'); storeDraft(); updateInput(); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+    };
+    $('aiDismiss').onclick = () => { const d = suggestion; if (!d) return; setAside.add(d.client_message_id); paintSuggestion(null); draftAction(d, 'dismiss', () => setAside.delete(d.client_message_id)); };
+    $('aiRetry').onclick = () => { const d = suggestion; if (!d) return; paintSuggestion({ state: 'pending', client_message_id: d.client_message_id }); draftAction(d, 'retry'); };
+    // Ctrl/Cmd + Entrée : envoie la proposition quand la zone de saisie est vide.
+    document.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && suggestion?.state === 'ready' && !$('message').value.trim()) { e.preventDefault(); $('aiSend').onclick(); } });
     for (const input of document.getElementsByName('lauraStatus')) input.onchange = () => task(async () => {
       const previous = mode; mode = input.value; available = mode !== 'offline';
       try { await presence(); await refresh(); } catch (e) { mode = previous; available = mode !== 'offline'; for (const r of document.getElementsByName('lauraStatus')) r.checked = r.value === mode; throw e; }
@@ -441,7 +491,7 @@
   $('messages').addEventListener('scroll', () => { const log = $('messages'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) $('newMessages').hidden = true; });
   function schedule() {
     clearTimeout(pollTimer);
-    const delay = document.hidden ? 15000 : current?.state === 'active' ? 1500 : 5000;
+    const delay = document.hidden ? 15000 : current?.state === 'active' ? (suggestion?.state === 'pending' ? 600 : 1500) : 5000;
     pollTimer = setTimeout(async () => { await refresh(); schedule(); }, delay);
   }
   async function init() {

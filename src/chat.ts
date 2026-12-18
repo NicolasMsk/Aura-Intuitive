@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
 import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping } from './ai';
 import { cancelAiTurn, setAiPaused } from './ai-control';
+import { draftView, sendDraft, dismissDraft, retryDraft, DraftError } from './ai-draft';
 
 /** Il faut au moins 5 minutes sur le compteur pour lancer un chat. */
 export const MIN_START_SECONDS=300;
@@ -91,6 +92,12 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   if(room?.state==='paused'&&await closeStopped(db,id))room.state='ended';
   return room;
  };
+ // Console d'Aura : la conversation et, en mode proposition, la proposition de Grok pour le dernier message.
+ const adminSnapshot=async(id:string)=>{
+  const snap:any=await snapshot(id,'laura');
+  if(snap.ai_mode==='draft'&&snap.room?.state==='active')snap.ai_draft=await draftView(db,snap.messages,!!snap.room.ai_paused);
+  return snap;
+ };
  const snapshot=async(id:string,actor:string)=>{
   const room=await act(id,actor,'heartbeat');
   const messages=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
@@ -152,6 +159,8 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   const body=typeof req.body.body==='string'?req.body.body.trim():'';
   if(!body || body.length>2000 || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(req.body.request_id??'')){res.status(400).json({error:'Message invalide (2 000 caractères maximum).'});return;}
   if(actor==='laura'){
+   // Mode proposition : Aura répond elle-même sans couper Grok, qui proposera au prochain message.
+   if(aiConfig().mode==='draft'){await act(id,'laura','send',body,req.body.request_id);res.json(await adminSnapshot(id));return;}
    check(await db.rpc('chat_human_send',{p_room:id,p_body:body,p_request:req.body.request_id}));
    cancelAiTurn(id);
    res.json(await snapshot(id,'laura'));return;
@@ -233,15 +242,21 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  // Admin uses :room rather than :id to avoid the visitor-only parameter hook.
  router.get('/admin/rooms/:room/history',wrap(async(req,res)=>{await older(req,res,String(req.params.room));}));
  router.get('/admin/rooms/:room',wrap(async(req,res)=>{
-  const id=String(req.params.room);const snap:any=await snapshot(id,'laura');
-  // Brouillon IA proposé pour le dernier message du client (mode draft).
-  const last=snap.messages[snap.messages.length-1];
-  if(last?.sender==='client'){const d=check(await db.from('ai_drafts').select('client_message_id,body,provider').eq('client_message_id',last.id).maybeSingle());if(d)snap.ai_draft=d;}
-  snap.ai_mode=aiConfig().mode;res.json(snap);
+  res.json(await adminSnapshot(String(req.params.room)));
  }));
  router.post('/admin/rooms/:room/:action',wrap(async(req,res)=>{
   const action=String(req.params.action),id=String(req.params.room);
   if(action==='messages'){await message(req,res,id,'laura');return;}
+  // Propositions de Grok : envoyer, supprimer, en demander une autre.
+  if(action==='draft-send'||action==='draft-dismiss'||action==='draft-retry'){
+   const cm=String(req.body.client_message_id??'');
+   if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(cm)){res.status(400).json({error:'Proposition invalide.'});return;}
+   try{
+    if(action==='draft-send')await sendDraft(db,id,cm);
+    else if(action==='draft-dismiss')await dismissDraft(db,id,cm);
+    else await retryDraft(db,id,cm);
+   }catch(e:any){if(e instanceof DraftError){res.status(e.status).json({error:e.message,snapshot:await adminSnapshot(id)});return;}throw e;}
+   res.json(await adminSnapshot(id));return;}
   if(action==='ai'){if(typeof req.body.paused!=='boolean'){res.status(400).json({error:'Valeur invalide.'});return;}
    await setAiPaused(db,id,req.body.paused);res.json(await snapshot(id,'laura'));return;}
   if(action==='gift'){

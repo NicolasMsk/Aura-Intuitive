@@ -11,6 +11,7 @@ class Element {
   addEventListener(k,v) { this.handlers[k] = v; }
   querySelector() { return this.button ||= new Element(); }
   focus() { this.focused = true; }
+  setSelectionRange(a, b) { this.selection = [a, b]; }
   requestSubmit() { this.onsubmit({ preventDefault() {} }); }
 }
 async function fixture({ admin = false, active = false, enabled = true, failSend = false, failTakeover = false, embedded = false, ai = false, aiDraft = null, loggedOut = false, lauraStatus = null, aiLive = false, credit = 0, idleLeft = null } = {}) {
@@ -23,7 +24,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
   let history = ai ? [{ id: 'c1', sender: 'client', body: 'Il va revenir ?', created_at: '2026-11-27T10:00:30Z' }, { id: 'l1', sender: 'laura', body: 'Coucou ma belle', created_at: '2026-11-27T10:00:40Z', ai: true }] : [], messageNumber = 0;
   const snapshot = () => ({ room: { ...room }, messages: history.map(m => ({ ...m })), idle_left: room.state === 'active' ? idleLeft : null, ...(admin && ai ? { ai_mode: aiDraft ? 'draft' : 'auto', ai_draft: aiDraft } : {}) });
   const context = {
-    document: { body, getElementById: id => { assert.ok(elements[id], 'Missing element: ' + id); return elements[id]; }, getElementsByName: name => name === 'lauraStatus' ? [['statusOnline', 'online'], ['statusBusy', 'busy'], ['statusOffline', 'offline']].map(([id, v]) => { assert.ok(elements[id], 'Missing element: ' + id); elements[id].value = v; return elements[id]; }) : [], createElement: () => new Element(), createDocumentFragment: () => new Element('#fragment'), addEventListener: (k,v) => { documentHandlers[k] = v; } },
+    document: { body, getElementById: id => { assert.ok(elements[id], 'Missing element: ' + id); return elements[id]; }, getElementsByName: name => name === 'lauraStatus' ? [['statusOnline', 'online'], ['statusBusy', 'busy'], ['statusOffline', 'offline']].map(([id, v]) => { assert.ok(elements[id], 'Missing element: ' + id); elements[id].value = v; return elements[id]; }) : [], createElement: () => new Element(), createDocumentFragment: () => new Element('#fragment'), addEventListener: (k,v) => { documentHandlers[k] = v; (documentHandlers["all:" + k] ||= []).push(v); } },
     location: { search: embedded ? '?embed=1' : '', origin: 'https://example.test', pathname: '/chat', assign() {} },
     parent: { postMessage: data => parentMessages.push(data) },
     window: { addEventListener: (k,v) => { windowHandlers[k] = v; }, history: { replaceState() {} } },
@@ -39,6 +40,14 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
       else if (url.endsWith('/ai')) {
         if (failTakeover) return { ok: false, status: 503, json: async () => ({ error: 'Reprise impossible' }) };
         room.ai_paused = JSON.parse(options.body).paused; data = snapshot();
+      }
+      else if (/\/draft-(send|dismiss|retry)$/.test(url)) {
+        const action = url.split('/draft-')[1], payload = JSON.parse(options.body);
+        assert.equal(payload.client_message_id, aiDraft.client_message_id, 'The action names the message it answers');
+        if (action === 'send') { history.push({ id: 'd' + (++messageNumber), sender: 'laura', body: aiDraft.parts[0], created_at: '2026-11-27T10:01:00Z' }); aiDraft = null; }
+        else if (action === 'dismiss') aiDraft = null;
+        else aiDraft = { state: 'pending', client_message_id: aiDraft.client_message_id };
+        data = snapshot();
       }
       else if (url.endsWith('/messages')) {
         if (failSend) return { ok: false, status: 503, json: async () => ({ error: 'Test: connexion interrompue' }) };
@@ -57,7 +66,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
   vm.createContext(context); vm.runInContext(source, context);
   const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
   await flush();
-  return { elements, context, calls, room, flush, parentMessages, windowHandlers, timers };
+  return { elements, context, calls, room, flush, parentMessages, windowHandlers, documentHandlers, timers };
 }
 async function run() {
   for (const admin of [false, true]) {
@@ -105,9 +114,42 @@ async function run() {
   const bubbles = withAi.elements.messages.children.filter(n => (n.className || '').startsWith('chat-bubble'));
   assert.equal(bubbles[1].children[0].textContent, 'Aura', 'Client sees Laura as the author');
   assert.equal(bubbles[0].children[0].textContent, 'Vous');
-  const draft = await fixture({ admin: true, active: true, ai: true, aiDraft: { client_message_id: 'c1', body: 'Brouillon IA', provider: 'mock' } });
-  assert.equal(draft.elements.aiPanel.hidden, false); assert.equal(draft.elements.aiDraft.textContent, 'Brouillon IA');
-  draft.elements.aiUse.onclick(); assert.equal(draft.elements.message.value, 'Brouillon IA', 'Laura can use the AI draft');
+  // Propositions de Grok : visibles en bulles, envoyées en un clic, modifiables, supprimables, relançables.
+  const ready = () => ({ state: 'ready', client_message_id: 'c1', parts: ['Je ressens un retour', 'Patience ma belle'], provider: 'mock' });
+  const draft = await fixture({ admin: true, active: true, ai: true, aiDraft: ready() });
+  assert.equal(draft.elements.aiPanel.hidden, false); assert.equal(draft.elements.aiSuggest.hidden, false);
+  assert.deepEqual(draft.elements.aiSuggestBody.children.map(n => n.textContent), ['Je ressens un retour', 'Patience ma belle'], 'The proposal shows the bubbles as they will be sent');
+  assert.equal(draft.elements.message.disabled, false, 'Aura can still write her own reply');
+  assert.match(draft.elements.aiState.textContent, /Grok propose/);
+  draft.elements.aiSend.onclick(); assert.equal(draft.elements.aiSuggest.hidden, true, 'The card closes at once on send');
+  await draft.flush();
+  assert.equal(draft.calls.filter(c => c.url.endsWith('/draft-send')).length, 1, 'One click sends the proposal');
+  assert.ok(draft.elements.messages.children.some(n => JSON.stringify(n).includes('Je ressens un retour')), 'The sent bubble is in the conversation');
+  const edit = await fixture({ admin: true, active: true, ai: true, aiDraft: ready() });
+  edit.elements.aiEdit.onclick();
+  assert.equal(edit.elements.message.value, 'Je ressens un retour\nPatience ma belle', 'Modifier puts the proposal in the composer');
+  assert.equal(edit.elements.message.focused, true); assert.equal(edit.elements.aiSuggest.hidden, true);
+  assert.equal(edit.calls.filter(c => c.url.includes('/draft-')).length, 0, 'Editing sends nothing');
+  const dismiss = await fixture({ admin: true, active: true, ai: true, aiDraft: ready() });
+  dismiss.elements.aiDismiss.onclick(); await dismiss.flush();
+  assert.equal(dismiss.elements.aiSuggest.hidden, true); assert.equal(dismiss.calls.filter(c => c.url.endsWith('/draft-dismiss')).length, 1);
+  const retry = await fixture({ admin: true, active: true, ai: true, aiDraft: ready() });
+  retry.elements.aiRetry.onclick(); await retry.flush();
+  assert.equal(retry.calls.filter(c => c.url.endsWith('/draft-retry')).length, 1);
+  assert.equal(retry.elements.aiSuggest.dataset.state, 'pending', 'Asking for another proposal shows Grok at work');
+  assert.equal(retry.elements.aiRetry.hidden, true);
+  const pending = await fixture({ admin: true, active: true, ai: true, aiDraft: { state: 'pending', client_message_id: 'c1' } });
+  assert.equal(pending.elements.aiSuggest.hidden, false); assert.equal(pending.elements.aiSuggest.dataset.state, 'pending');
+  assert.ok(pending.timers.some(t => t.ms === 600), 'The console checks faster while Grok prepares');
+  const failedDraft = await fixture({ admin: true, active: true, ai: true, aiDraft: { state: 'failed', client_message_id: 'c1' } });
+  assert.equal(failedDraft.elements.aiRetry.textContent, '↻ Réessayer');
+  const shortcut = await fixture({ admin: true, active: true, ai: true, aiDraft: ready() });
+  shortcut.documentHandlers["all:keydown"].forEach(h => h({ key: 'Enter', ctrlKey: true, preventDefault() {} })); await shortcut.flush();
+  assert.equal(shortcut.calls.filter(c => c.url.endsWith('/draft-send')).length, 1, 'Ctrl+Enter sends the proposal');
+  const shortcutBusy = await fixture({ admin: true, active: true, ai: true, aiDraft: ready() });
+  shortcutBusy.elements.message.value = 'Ma réponse';
+  shortcutBusy.documentHandlers["all:keydown"].forEach(h => h({ key: 'Enter', ctrlKey: true, preventDefault() {} })); await shortcutBusy.flush();
+  assert.equal(shortcutBusy.calls.filter(c => c.url.endsWith('/draft-send')).length, 0, 'Ctrl+Enter never overrides what Aura is typing');
   const observe = await fixture({ admin: true, active: true, ai: true, lauraStatus: 'online' });
   assert.match(observe.elements.aiState.textContent, /Bot actif/);
   assert.equal(observe.elements.aiToggle.textContent, 'Prendre la main');
@@ -218,7 +260,7 @@ async function run() {
   console.log('AI takeover: 2 scenarios passed (client starts when AI covers, waits for Laura otherwise).');
   console.log('Laura status: 3 scenarios passed (client sees busy, console keeps saved status, admin sets busy).');
   console.log('Account gate: 2 scenarios passed (logged out, logged in).');
-  console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, close asks to end) + 2 AI scenarios (label, draft).');
+  console.log('Chat UX: 7 scenarios passed (client, admin, disabled, active, send, failed draft, close asks to end) + 2 AI scenarios (label, draft) + Grok proposals (send, edit, dismiss, retry, pending, failed, shortcut).');
   console.log('Idle client: 3 scenarios passed (countdown shown, typing lifts it, no pause button).');
 }
 module.exports = run();

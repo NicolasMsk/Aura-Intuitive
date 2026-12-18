@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
   <title>Conversations d’Aura · Aura Intuitive</title>
-  <link rel="stylesheet" href="/chat.css">
+  <link rel="stylesheet" href="/chat.css?v=grok3">
 </head>
 <body data-chat-admin="true">
   <main class="chat-app">
@@ -30,10 +30,10 @@
         
         <p id="sessionHint" class="session-hint" role="status">Votre temps reste disponible tant qu’Aura n’a pas accepté l’échange.</p>
         <div class="message-area"><button id="older" class="text-button older-button" type="button">Voir les messages précédents</button><div id="messages" class="chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages de la conversation"></div><p id="typing" class="typing" hidden aria-live="polite"><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>L’IA écrit…</p><button id="newMessages" class="new-messages" type="button" hidden>Nouveaux messages</button></div>
-        <div id="aiPanel" class="ai-panel" hidden><div class="ai-panel-head"><strong>Contrôle de la conversation</strong><span id="aiState" role="status" aria-live="polite"></span><button id="aiToggle" type="button" class="secondary-button">Prendre la main</button></div><p id="aiHint" class="ai-draft">Vous pouvez suivre les messages sans interrompre le bot.</p><p id="aiDraft" class="ai-draft" hidden></p><button id="aiUse" type="button" class="secondary-button" hidden>Utiliser ce brouillon</button></div>
+        <div id="aiPanel" class="ai-panel" hidden><div class="ai-panel-head"><strong>Contrôle de la conversation</strong><span id="aiState" role="status" aria-live="polite"></span><button id="aiToggle" type="button" class="secondary-button">Prendre la main</button></div><p id="aiHint" class="ai-draft">Vous pouvez suivre les messages sans interrompre le bot.</p><div id="aiSuggest" class="ai-suggest" hidden><div class="ai-suggest-head"><span class="ai-spark" aria-hidden="true">✦</span><strong>Proposition de Grok</strong><button id="aiRetry" type="button" class="ai-link">↻ Autre proposition</button></div><div id="aiSuggestBody" class="ai-suggest-body" aria-live="polite"></div><div id="aiActions" class="ai-suggest-actions"><button id="aiSend" type="button" class="primary-button ai-send">Envoyer<kbd>Ctrl ↵</kbd></button><button id="aiEdit" type="button" class="secondary-button">Modifier</button><button id="aiDismiss" type="button" class="ai-link ai-dismiss">Supprimer</button></div></div></div>
         <form id="send" class="composer"><label for="message" class="sr-only">Votre message à votre client</label><div class="composer-box"><textarea id="message" maxlength="2000" rows="2" placeholder="Votre message à votre client…" disabled required></textarea><button id="sendButton" class="primary-button send-button" type="submit" disabled>Envoyer</button></div><div class="composer-footer"><span id="composerHint">L’échange commencera lorsqu’Aura sera prête.</span><span id="charCount">0 / 2 000</span></div></form>
         <footer class="conversation-footer"><span></span><details><summary>Comment le temps est-il calculé ?</summary><p>20 € les 12 minutes, décomptées à la seconde pendant l’échange. Une pause conserve le crédit restant. En cas de coupure, le compteur s’arrête au plus tard 30 secondes après le dernier signal de présence.</p></details></footer>
       </section>
     </div><p class="app-footnote">✦ Aura Intuitive · Avec lumière et bienveillance</p>
-  </main><script src="/chat.js" defer></script>
+  </main><script src="/chat.js?v=grok1" defer></script>
 </body></html>

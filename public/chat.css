@@ -172,3 +172,38 @@
 @media(max-width:760px){.gift-toast{top:70px;padding:10px 16px 10px 10px}.gift-plus{min-width:44px;height:44px;font-size:1.25rem}.gift-label{font-size:.85rem}}
 
 .welcome-panel>p.welcome-status{display:inline-flex;align-items:center;gap:9px;margin:0 0 16px;padding:7px 16px;border-radius:999px;font-size:.875rem;font-weight:650;letter-spacing:.02em;border:1px solid #8e798355;background:#8e79831a;color:#d8c6ce}.welcome-dot{width:9px;height:9px;border-radius:50%;background:#8e7983;flex:none}.welcome-panel>p.welcome-status[data-status=online]{border-color:#7fd69b66;background:#7fd69b17;color:#b8ecc8}.welcome-status[data-status=online] .welcome-dot{background:#7fd69b;box-shadow:0 0 0 4px #7fd69b26;animation:welcomePulse 2s ease-in-out infinite}.welcome-panel>p.welcome-status[data-status=busy]{border-color:#e2bc8766;background:#e2bc8717;color:#f1d1a7}.welcome-status[data-status=busy] .welcome-dot{background:#e2bc87}.welcome-panel>p#welcomeLead a{color:var(--gold);text-underline-offset:4px}.welcome-steps em{font-style:normal}@keyframes welcomePulse{50%{box-shadow:0 0 0 7px #7fd69b0d}}@media(prefers-reduced-motion:reduce){.welcome-dot{animation:none!important}}
+
+/* Propositions de Grok (console d'Aura) : lisibles d'un coup d'œil, un clic pour envoyer. */
+.ai-suggest{display:grid;gap:10px;padding:12px 14px;border-radius:14px;background:linear-gradient(180deg,#e2bc8714,#e2bc8706);border:1px solid #e2bc8740;animation:ai-in .18s ease-out}
+.ai-suggest-head{display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--gold)}
+.ai-suggest-head strong{font-weight:600;letter-spacing:.01em}
+.ai-spark{font-size:.9rem}
+.ai-link{margin-left:auto;background:none;border:0;padding:4px 2px;min-height:0;color:var(--muted);font-size:.8125rem;cursor:pointer;text-decoration:underline;text-decoration-color:#8d6f7a;text-underline-offset:3px}
+.ai-link:hover{color:var(--text)}
+.ai-suggest-body{display:grid;gap:6px;justify-items:end}
+.ai-bubble{margin:0;max-width:92%;padding:9px 13px;border-radius:16px 16px 4px 16px;background:#863c5359;border:1px solid #863c53a0;color:var(--text);font-size:.95rem;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.ai-wait{justify-self:start;display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.875rem}
+.ai-wait .typing-dots{padding:6px 10px}
+.ai-failed{justify-self:start;margin:0;color:var(--muted);font-size:.875rem}
+.ai-suggest-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ai-suggest-actions .primary-button,.ai-suggest-actions .secondary-button{min-height:38px;padding:7px 16px;font-size:.875rem}
+.ai-send{display:inline-flex;align-items:center;gap:8px}
+.ai-send kbd{font:inherit;font-size:.6875rem;opacity:.6;padding:1px 5px;border-radius:5px;border:1px solid #2c172140}
+.ai-dismiss{margin-left:auto}
+.ai-suggest[data-state="pending"] .ai-suggest-actions,.ai-suggest[data-state="failed"] .ai-send,.ai-suggest[data-state="failed"] #aiEdit{display:none}
+.ai-suggest[data-state="failed"] .ai-suggest-actions{display:flex}
+.ai-panel.is-draft{border-style:solid;border-color:transparent;padding:0;background:none}
+.ai-panel.is-draft .ai-panel-head{padding:0 2px}
+@media (pointer:coarse){.ai-send kbd{display:none}}
+@keyframes ai-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.ai-suggest{animation:none}}
+/* Compacte : la conversation reste visible au-dessus de la proposition. */
+.ai-panel.is-draft{gap:6px;margin-bottom:8px}
+.ai-panel.is-draft .ai-panel-head strong{display:none}
+.ai-panel.is-draft .ai-panel-head{font-size:.75rem}
+.ai-panel.is-draft #aiToggle{min-height:0;padding:2px 0;background:none;border:0;color:var(--muted);font-size:.75rem;text-decoration:underline;text-decoration-color:#8d6f7a;text-underline-offset:3px}
+.ai-suggest-body{max-height:min(34vh,240px);overflow-y:auto;overscroll-behavior:contain}
+.ai-bubble{font-size:.875rem;padding:7px 11px}
+@media (max-width:640px){.ai-suggest{padding:10px 11px;gap:8px}.ai-suggest-body{max-height:26vh}.ai-suggest-actions .primary-button,.ai-suggest-actions .secondary-button{min-height:36px;padding:6px 14px}}
+.ai-panel.is-draft{margin-inline:26px}
+@media (max-width:640px){.ai-panel.is-draft{margin-inline:12px}}

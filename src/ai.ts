@@ -23,6 +23,8 @@ import { classify, situation, relationOf, fallbackGreeting, clientTutoie, nowCon
 export type { Profile } from './ai-brain';
 
 export type AiMode = 'off' | 'draft' | 'auto';
+/** Marqueurs de ai_drafts.provider : la ligne reste pour que Grok ne repropose pas le même message. */
+export const DRAFT_FAILED = 'failed', DRAFT_DISMISSED = 'dismissed', DRAFT_SENT = 'sent';
 type Msg = { id: string; sender: 'client' | 'laura'; body: string; created_at: string; ai?: boolean };
 type Room = { id: string; name: string; user_id?: string | null };
 
@@ -57,7 +59,7 @@ export async function aiCovering(db: SupabaseClient): Promise<boolean> {
 }
 
 /** request_id déterministe : une seule réponse IA par message client, même après redémarrage. */
-const requestIdFor = (seed: string) => {
+export const requestIdFor = (seed: string) => {
   const h = createHash('sha256').update(seed).digest('hex');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 };
@@ -623,7 +625,8 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     // Message tout juste reçu : « Aura écrit… » s'affiche 1 à 2 s après l'envoi (le temps de lire), pas dès « Entrée » ;
     // la réponse part une fois la rafale terminée.
     const age = Date.now() - Date.parse(lastClient.created_at);
-    if (age < 4000) {
+    // Mode proposition : Grok commence tout de suite (une nouvelle proposition suit si elle écrit encore).
+    if (mode === 'auto' && age < 4000) {
       if (mode === 'auto') {
         const wait = typingDelayMs(lastClient.id) - age;
         if (wait <= 0) typingRooms.add(room.id);
@@ -681,6 +684,8 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     } catch (err: any) {
       if (!await aiTurnCurrent(db, turn)) return; // Une erreur d'une ancienne réponse ne ferme pas le chat d’Aura.
       console.error('IA:', err.message);
+      // Proposition impossible : Aura le voit tout de suite et peut relancer Grok.
+      if (mode === 'draft') await db.from('ai_drafts').upsert({ client_message_id: lastClient.id, room_id: room.id, body: '', provider: DRAFT_FAILED }, { onConflict: 'client_message_id', ignoreDuplicates: true });
       // L'IA ne répond pas : on prévient le client et on met l'échange en pause (aucune attente facturée).
       if (mode === 'auto') {
         if (!await sendAiMessage(db, turn, AI_TROUBLE_MESSAGE, requestIdFor('ai-trouble:' + replyKey))) return;
@@ -690,7 +695,8 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       busy.delete(turnKey);
       clearAiTyping(turn);
       // On garde la trace quelques secondes pour éviter un double traitement pendant l'écriture.
-      setTimeout(() => inFlight.delete(replyKey), 90000);
+      // En proposition, la ligne ai_drafts suffit : « Autre proposition » doit pouvoir relancer tout de suite.
+      if (mode === 'draft') inFlight.delete(replyKey); else setTimeout(() => inFlight.delete(replyKey), 90000);
     }
   }
 
@@ -729,7 +735,8 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     }
   }
 
-  const interval = setInterval(() => { void tick(); }, 1500);
+  // Les propositions doivent arriver sans attendre : la boucle passe plus souvent en mode proposition.
+  const interval = setInterval(() => { void tick(); }, aiConfig().mode === 'draft' ? 600 : 1500);
   interval.unref();
   const { mode, provider } = aiConfig();
   console.log(`🤖  IA du chat : mode=${mode}, fournisseur=${provider}`);
