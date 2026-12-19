@@ -1054,7 +1054,18 @@ app.post('/api/admin/campaign/send', requireAdmin, async (req: Request, res: Res
     return;
   }
 
-  const targetRecipients = test_only ? [recipients[0]] : recipients;
+  const sentTo = new Set<string>();
+  let skipped = 0;
+  const invalid: string[] = [];
+  // Resend rejects a whole batch when one address is malformed: drop malformed and duplicate addresses first.
+  const usable = recipients.filter(r => {
+    const email = String(r?.email || '').toLowerCase().trim();
+    if (!isCampaignEmail(email)) { invalid.push(email || '(vide)'); return false; }
+    if (sentTo.has(email)) { skipped += 1; return false; }
+    sentTo.add(email);
+    return true;
+  });
+  const targetRecipients = test_only ? usable.slice(0, 1) : usable;
 
   // Extract first name helper
   const getPrenom = (name?: string): string => {
@@ -1065,8 +1076,8 @@ app.post('/api/admin/campaign/send', requireAdmin, async (req: Request, res: Res
   // Build batch of email payloads, chunked at 100
   const CHUNK = 100;
   let sent = 0;
-  let failed = 0;
-  const errors: string[] = [];
+  let failed = test_only ? 0 : invalid.length;
+  const errors: string[] = test_only ? [] : invalid.map(email => `${email} : adresse invalide, non envoyé`);
 
   for (let i = 0; i < targetRecipients.length; i += CHUNK) {
     const chunk = targetRecipients.slice(i, i + CHUNK);
@@ -1113,9 +1124,13 @@ app.post('/api/admin/campaign/send', requireAdmin, async (req: Request, res: Res
     }
   }
 
-  console.log(`📨 Campaign sent: ${sent} successful, ${failed} failed`);
-  res.json({ sent, failed, errors });
+  console.log(`📨 Campaign sent: ${sent} successful, ${failed} failed, ${skipped} duplicates skipped`);
+  res.json({ sent, failed, skipped, errors });
 });
+
+function isCampaignEmail(email: string): boolean {
+  return /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[a-z]{2,}$/i.test(email);
+}
 
 /* ═══════════════════════════════════════════════════════
    EMAIL TEMPLATES

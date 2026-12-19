@@ -934,6 +934,7 @@
         function showCampaignStatus(msg, isError) {
             const el = document.getElementById('campaignStatus');
             el.textContent = msg;
+            el.style.whiteSpace = 'pre-line';
             el.style.display = 'block';
             el.style.borderColor = isError ? 'rgba(255,107,107,0.4)' : 'rgba(212,167,106,0.2)';
             el.style.color = isError ? '#ff6b6b' : '#e8d5c4';
@@ -1038,7 +1039,8 @@
                 if (!res.ok) {
                     showCampaignStatus('Erreur : ' + (data.error || 'inconnue'), true);
                 } else {
-                    const msg = `✓ ${data.sent} envoyé${data.sent !== 1 ? 's' : ''}${data.failed > 0 ? ` / ⚠ ${data.failed} échec${data.failed !== 1 ? 's' : ''}` : ''}`;
+                    const details = (data.errors || []).slice(0, 5).map(e => '• ' + e).join('\n');
+                    const msg = `✓ ${data.sent} envoyé${data.sent !== 1 ? 's' : ''}${data.failed > 0 ? ` / ⚠ ${data.failed} échec${data.failed !== 1 ? 's' : ''}` : ''}${details ? '\n' + details : ''}`;
                     showCampaignStatus(msg, data.failed > 0);
                 }
             } catch {
