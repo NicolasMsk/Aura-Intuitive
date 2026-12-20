@@ -6,7 +6,7 @@ import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
 import { aiConfig, aiCovering, aiStart, requestIdFor, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping } from './ai';
 import { cancelAiTurn, setAiPaused } from './ai-control';
-import { draftView, sendDraft, dismissDraft, retryDraft, DraftError } from './ai-draft';
+import { draftViews, sendDraft, dismissDraft, retryDraft, closeOpenDrafts, DraftError } from './ai-draft';
 import { readNotes, saveNotes } from './client-notes';
 
 /** Il faut au moins 5 minutes sur le compteur pour lancer un chat. */
@@ -96,7 +96,13 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  // Console d'Aura : la conversation et, en mode proposition, la proposition de Grok pour le dernier message.
  const adminSnapshot=async(id:string)=>{
   const snap:any=await snapshot(id,'laura');
-  if(snap.ai_mode==='draft'&&snap.room?.state==='active')snap.ai_draft=await draftView(db,snap.messages,!!snap.room.ai_paused);
+  if(snap.ai_mode==='draft'&&snap.room?.state==='active'){
+   // Une proposition par message de la cliente ; la plus récente en dernier (ai_draft : ancienne console encore ouverte).
+   snap.ai_drafts=await draftViews(db,snap.messages,!!snap.room.ai_paused);
+   const latest=[...snap.messages].reverse().find((m:any)=>m.sender==='client'&&!/^\[\[/.test(m.body));
+   snap.ai_draft=snap.ai_drafts.find((v:any)=>v.client_message_id===latest?.id)??null;
+  }
+  if(snap.room?.state==='ended')snap.end_gift_seconds=await settleEndGifts(id);
   // Notes d'Aura sur la cliente et résumé de sa dernière conversation (null : pas de compte ou migration absente).
   const userId=snap.room?.user_id??(await db.from('chat_rooms').select('user_id').eq('id',id).maybeSingle()).data?.user_id;
   snap.notes=await readNotes(db,userId);
@@ -120,7 +126,26 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));res.json(data.reverse());
  };
  // Le client n'a plus accès au contenu d'une conversation terminée (Aura le garde dans sa console).
- const clientSnapshot=async(id:string)=>{const snap:any=await snapshot(id,'client');if(snap.room?.state==='ended'){snap.messages=[];if(wasDeclined(id))snap.declined=true;}return snap;};
+ const clientSnapshot=async(id:string)=>{const snap:any=await snapshot(id,'client');
+  // Minutes cachées pendant le chat : en fin de conversation elles sont ajoutées au compteur (« pour la prochaine fois »).
+  snap.messages=snap.messages.filter((m:any)=>!END_GIFT_RE.test(m.body));
+  if(snap.room?.state==='ended'){snap.messages=[];if(wasDeclined(id))snap.declined=true;snap.end_gift_seconds=await settleEndGifts(id);}return snap;};
+ // Minutes offertes « pour la fin » : créditées une seule fois par pastille, dès que la conversation est terminée.
+ const END_GIFT_RE=/^\[\[cadeau-fin:(\d+)\]\]$/;
+ const settleEndGifts=async(id:string):Promise<number>=>{
+  const room=(await db.from('chat_rooms').select('state,user_id').eq('id',id).maybeSingle()).data;
+  if(!room||room.state!=='ended'||!room.user_id)return 0;
+  const marks=check(await db.from('chat_messages').select('id,body').eq('room_id',id).like('body','[[cadeau-fin:%'));
+  let total=0;
+  for(const m of marks){const s=Number(END_GIFT_RE.exec(m.body)?.[1]??0);if(!s)continue;await giftSeconds(db,room.user_id,s,'cadeau-fin:'+m.id);total+=s;}
+  return total;
+ };
+ // Filet : une conversation terminée sans que personne ne la rouvre reçoit quand même ses minutes.
+ setInterval(()=>{(async()=>{
+  const since=new Date(Date.now()-3*86400000).toISOString();
+  const {data}=await db.from('chat_messages').select('room_id').like('body','[[cadeau-fin:%').gte('created_at',since).limit(200);
+  for(const rid of new Set((data??[]).map((m:any)=>m.room_id)))await settleEndGifts(rid);
+ })().catch(e=>console.error('Minutes de fin :',e?.message??e));},60000).unref?.();
  router.get('/rooms/:id/history',wrap(async(req,res)=>{
   const st=check(await db.from('chat_rooms').select('state').eq('id',String(req.params.id)).single());
   if(st.state==='ended'){res.json([]);return;}
@@ -167,7 +192,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   if(!body || body.length>2000 || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(req.body.request_id??'')){res.status(400).json({error:'Message invalide (2 000 caractères maximum).'});return;}
   if(actor==='laura'){
    // Mode proposition : Aura répond elle-même sans couper Grok, qui proposera au prochain message.
-   if(aiConfig().mode==='draft'){await act(id,'laura','send',body,req.body.request_id);res.json(await adminSnapshot(id));return;}
+   if(aiConfig().mode==='draft'){await act(id,'laura','send',body,req.body.request_id);await closeOpenDrafts(db,id);res.json(await adminSnapshot(id));return;}
    check(await db.rpc('chat_human_send',{p_room:id,p_body:body,p_request:req.body.request_id}));
    cancelAiTurn(id);
    res.json(await snapshot(id,'laura'));return;
@@ -270,9 +295,16 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   if(action==='ai'){if(typeof req.body.paused!=='boolean'){res.status(400).json({error:'Valeur invalide.'});return;}
    await setAiPaused(db,id,req.body.paused);res.json(await snapshot(id,'laura'));return;}
   if(action==='gift'){
-   // Aura offre des minutes au client (1 à 30 min).
+   // Aura offre des minutes au client (1 à 30 min) : tout de suite, ou à la fin de la consultation.
    const minutes=Number(req.body.minutes);
    if(!Number.isInteger(minutes)||minutes<1||minutes>30){res.status(400).json({error:'Choisissez entre 1 et 30 minutes.'});return;}
+   if(req.body.when==='end'){
+    const room=check(await db.from('chat_rooms').select('user_id,state').eq('id',id).single());
+    if(!room.user_id){res.status(400).json({error:'Ce client n’a pas de compte : offrez les minutes tout de suite.'});return;}
+    check(await db.from('chat_messages').insert({room_id:id,sender:'laura',body:'[[cadeau-fin:'+minutes*60+']]',request_id:requestIdFor('gift-end:'+id+':'+Date.now())}));
+    if(room.state==='ended')await settleEndGifts(id);
+    res.json(await adminSnapshot(id));return;
+   }
    const rpc=await db.rpc('chat_gift',{p_room:id,p_seconds:minutes*60});
    if(rpc.error){
     if(!/chat_gift|function|schema cache/i.test(rpc.error.message))throw new Error(rpc.error.message);

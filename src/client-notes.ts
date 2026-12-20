@@ -56,7 +56,7 @@ export async function summarizeEnded(db: SupabaseClient, summarize: Summarize, f
     if (cur?.summary_at && Date.parse(cur.summary_at) >= Date.parse(room.ended_at)) continue;
     const { data: msgs } = await db.from('chat_messages').select('sender,body,created_at').eq('room_id', room.id)
       .order('created_at', { ascending: true }).limit(300);
-    const history = (msgs ?? []).filter((m: any) => !/^\[\[[a-z]+:\d+\]\]$/.test(m.body)) as Msg[];
+    const history = (msgs ?? []).filter((m: any) => !/^\[\[[a-z-]+:\d+\]\]$/.test(m.body)) as Msg[];
     if (!history.some((m) => m.sender === 'client')) continue;
     try {
       const summary = (await summarize(history, room.name, cur?.summary ?? '')).trim();

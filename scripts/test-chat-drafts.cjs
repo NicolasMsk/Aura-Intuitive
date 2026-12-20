@@ -56,7 +56,7 @@ function memoryDb({ messages, drafts = [], sendFails = false }) {
 const clientMsg = (id, body, ageMs = 0) => ({ id, room_id: ROOM, sender: 'client', body, created_at: new Date(Date.now() - ageMs).toISOString() });
 
 async function draftActions() {
-  const { draftView, sendDraft, dismissDraft, retryDraft, DraftError } = require('../dist/ai-draft');
+  const { draftView, draftViews, closeOpenDrafts, sendDraft, dismissDraft, retryDraft, DraftError } = require('../dist/ai-draft');
   const { DRAFT_SENT, DRAFT_DISMISSED } = require('../dist/ai');
   const twoParts = 'Je ressens un vrai retour vers vous.\nPatience, ma belle.';
 
@@ -83,10 +83,18 @@ async function draftActions() {
   await assert.rejects(sendDraft(db, ROOM, C1), DraftError, 'Un second envoi est refusé');
   assert.equal(db.sent.length, 2);
 
-  // La cliente a réécrit entre-temps : rien ne part.
+  // La cliente a réécrit : la 1re proposition reste telle quelle, une 2e s'ajoute pour le nouveau message ; Aura choisit.
   db = memoryDb({ messages: [clientMsg(C1, 'Il va revenir ?', 3000), clientMsg('c2', 'Et au travail ?', 0)], drafts: [{ client_message_id: C1, room_id: ROOM, body: twoParts, provider: 'grok' }] });
-  await assert.rejects(sendDraft(db, ROOM, C1), e => e instanceof DraftError && /vient d’écrire/.test(e.message));
-  assert.equal(db.sent.length, 0);
+  let views = await draftViews(db, db.tables.chat_messages, false);
+  assert.deepEqual(views.map(v => [v.client_message_id, v.state]), [[C1, 'ready'], ['c2', 'pending']], 'Ancienne proposition gardée, nouvelle en préparation');
+  assert.deepEqual(views[0].parts, view.parts, 'La proposition déjà faite ne change pas');
+  await sendDraft(db, ROOM, C1, async () => {});
+  assert.equal(db.sent[0].p_body, view.parts[0], 'Aura peut envoyer la proposition du message précédent');
+  await assert.rejects(retryDraft(db, ROOM, C1), DraftError, '« Autre proposition » seulement pour le dernier message');
+  // Aura écrit elle-même : les propositions encore ouvertes disparaissent.
+  db.tables.ai_drafts.push({ client_message_id: 'c2', room_id: ROOM, body: 'Pour le travail je vois du mieux', provider: 'grok' });
+  await closeOpenDrafts(db, ROOM);
+  assert.deepEqual(await draftViews(db, db.tables.chat_messages, false), [], 'Plus de carte après une réponse écrite à la main');
 
   // Proposition d'une autre conversation : refusée.
   db = memoryDb({ messages: [clientMsg(C1, 'Il va revenir ?', 1000)], drafts: [{ client_message_id: C1, room_id: 'other', body: twoParts, provider: 'grok' }] });
@@ -148,5 +156,5 @@ async function giftKeepsDraft() {
   await draftActions();
   await giftKeepsDraft();
   await workerDraftsAtOnce();
-  console.log('Chat drafts: Grok proposals passed (pending, send in bubbles, idempotent, client wrote meanwhile, other room, send failure, dismiss, retry, gift pill keeps the proposal, worker drafts at once without sending).');
+  console.log('Chat drafts: Grok proposals passed (pending, send in bubbles, idempotent, client wrote again keeps the earlier proposal, other room, send failure, dismiss, retry, gift pill keeps the proposal, worker drafts at once without sending).');
 })().catch(e => { console.error(e); process.exit(1); });

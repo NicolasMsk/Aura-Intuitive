@@ -12,7 +12,8 @@
   const setAside = new Set();
   // Téléphone : pas d'ouverture automatique du clavier (il écraserait la conversation).
   const coarse = matchMedia('(pointer:coarse)').matches;
-  let stuck = true, declinedRoom = null, pollFailures = 0, draftBusy = false;
+  let stuck = true, declinedRoom = null, pollFailures = 0, olderKey = '';
+  const draftInFlight = new Set();
   // Messages envoyés à la suite : chacun part dans l'ordre, sans jamais bloquer la saisie.
   const sendQueue = []; let pumping = false;
   // Client silencieux : Aura le relance, puis la conversation se ferme (secondes données par le serveur).
@@ -62,7 +63,7 @@
     if (!admin) { $('begin').hidden = !aiLive || active || !current.remaining_seconds; $('begin').disabled = busy || !connected; }
     if (admin) $('start').disabled = busy || active || current.state === 'ended' || !current.remaining_seconds || !available || !connected;
     else { $('buy').disabled = busy || !online || !connected; $('showCredit').textContent = current.remaining_seconds ? 'Ajouter du temps' : 'Choisir mon temps'; }
-    $('sessionHint').textContent = !connected ? 'Connexion interrompue. Nous essayons de vous reconnecter.' : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Aura va commencer l’échange.';
+    $('sessionHint').textContent = !connected ? 'Reconnexion en cours…' : active && !clientWrote() ? (admin ? 'Le temps démarre au premier message du client.' : 'Votre temps démarre à votre premier message.') : active ? 'Prenez votre temps, votre espace vous appartient.' : !current.remaining_seconds ? (admin ? 'Le client doit ajouter du crédit avant de commencer.' : 'Choisissez votre crédit pour préparer votre échange. Le temps d’attente est gratuit.') : admin ? 'Accueillez le client pour commencer le décompte.' : aiLive ? 'Cliquez sur « Commencer » quand vous êtes prêt(e).' : 'Votre crédit est conservé. Aura va commencer l’échange.';
     $('composerHint').textContent = !connected ? 'Votre brouillon est conservé sur cet onglet.' : active ? 'Entrée pour envoyer · Maj + Entrée pour une nouvelle ligne' : 'Aucun temps décompté pendant l’attente.';
     if (admin) {
       $('aiToggle').disabled = busy || !connected || !active || currentAiMode === 'off';
@@ -119,9 +120,11 @@
       if (creditOffered !== selected && !ended) { creditOffered = selected; showCredit(true); }
     }
   }
+  const clientWrote = () => messages.some(m => m.sender === 'client');
   function drawTimer() {
     if (!current) return;
-    const estimate = connected && current.state === 'active' ? Math.floor((Date.now() - snapshotAt) / 1000) : 0;
+    // Le temps ne court qu'à partir du premier message de la cliente.
+    const estimate = connected && current.state === 'active' && clientWrote() ? Math.floor((Date.now() - snapshotAt) / 1000) : 0;
     const seconds = Math.max(0, serverSeconds - Math.min(estimate, 30));
     $('timer').textContent = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
     $('timer').classList.toggle('low-credit', seconds < 60);
@@ -137,7 +140,16 @@
   // Ce qui est déjà affiché : permet d'ajouter les nouveaux messages sans redessiner la liste
   // (sinon le défilement au doigt est coupé et la position de lecture saute).
   let painted = { room: null, ids: [], day: '', prevSender: '' };
-  const GIFT_RE = /^\[\[cadeau:(\d+)\]\]$/;
+  const GIFT_RE = /^\[\[cadeau:(\d+)\]\]$/, END_GIFT_RE = /^\[\[cadeau-fin:(\d+)\]\]$/;
+  // Fin de consultation : minutes ajoutées au compteur pour la prochaine fois (offertes par Aura et/ou cadeau de fidélité).
+  let endGiftShown = null;
+  function endGift(data, fromEnd) {
+    const total = (data.end_gift_seconds || 0) + (fromEnd ? data.gift_seconds || 0 : 0);
+    if (!total) { if (fromEnd) $('endGift').hidden = true; return; }
+    const min = Math.round(total / 60);
+    $('endGift').textContent = '✦ Aura a ajouté ' + min + ' minute' + (min > 1 ? 's' : '') + ' à votre compteur pour la prochaine fois ✦'; $('endGift').hidden = false;
+    if (endGiftShown !== selected + ':' + total) { endGiftShown = selected + ':' + total; celebrateGift(total); }
+  }
   // Animation « +X min » au-dessus de la conversation.
   function celebrateGift(seconds) {
     if (admin) return;
@@ -148,6 +160,14 @@
   }
   function appendBubble(message, state, target) {
     const date = new Date(message.created_at), dateKey = date.toLocaleDateString('fr-FR');
+    const later = END_GIFT_RE.exec(message.body || '');
+    if (later) {
+      if (!admin) return; // la cliente le découvre à la fin de la consultation
+      const min = Math.round(Number(later[1]) / 60);
+      const pill = document.createElement('p'); pill.className = 'chat-gift later';
+      pill.textContent = '⏳ ' + min + ' minute' + (min > 1 ? 's' : '') + ' offerte' + (min > 1 ? 's' : '') + ' pour la fin de la consultation';
+      target.append(pill); state.prevSender = ''; return;
+    }
     const gift = GIFT_RE.exec(message.body || '');
     if (gift) {
       const min = Math.round(Number(gift[1]) / 60);
@@ -204,6 +224,7 @@
   function render(data, forceBottom = false) {
     current = data.room; serverSeconds = current.remaining_seconds; snapshotAt = Date.now();
     if (data.declined) declinedRoom = selected;
+    if (!admin && current.state === 'ended') endGift(data, false);
     if (current.state === 'active') { idleLeft = data.idle_left ?? null; idleAt = Date.now(); if (idleLeft !== null) idleRoom = selected; }
     const combined = new Map([...olderMessages, ...data.messages].map(m => [m.id, m]));
     messages = [...combined.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
@@ -318,6 +339,37 @@
     try { await api(base + '/' + room + '/notes', { notes: value }); if (room === selected && $('notesText').value === value) { notesDirty = false; $('notesSaved').textContent = 'Enregistré ✓'; } }
     catch (e) { if (room === selected) $('notesSaved').textContent = 'Non enregistré : ' + (e.message || 'réessayez'); }
   }
+  // Propositions : la plus récente dans la grande carte, les précédentes restent au-dessus, inchangées, au choix d'Aura.
+  let lastViews = [], latestView = null, proposalActions = null;
+  function repaintProposals() {
+    paintSuggestion(latestView);
+    paintOlder(lastViews.filter(v => v.state === 'ready' && v.client_message_id !== latestView?.client_message_id && !setAside.has(v.client_message_id)));
+  }
+  function paintOlder(list) {
+    const box = $('aiOlder'); if (!box) return;
+    const key = list.map(d => d.client_message_id + '\u0001' + d.parts.join('\u0001')).join('|');
+    if (key === olderKey) return; olderKey = key;
+    box.hidden = !list.length;
+    box.replaceChildren(...list.map(d => {
+      const card = document.createElement('div'); card.className = 'ai-suggest ai-older-card';
+      const head = document.createElement('div'); head.className = 'ai-suggest-head';
+      const spark = document.createElement('span'); spark.className = 'ai-spark'; spark.setAttribute('aria-hidden', 'true'); spark.textContent = '✦';
+      const title = document.createElement('strong'); title.textContent = 'Proposition pour';
+      const quote = document.createElement('span'); quote.className = 'ai-older-quote';
+      const asked = messages.find(m => m.id === d.client_message_id)?.body || '';
+      quote.textContent = '« ' + (asked.length > 60 ? asked.slice(0, 60).trimEnd() + '…' : asked) + ' »';
+      head.append(spark, title, quote);
+      const body = document.createElement('div'); body.className = 'ai-suggest-body';
+      for (const part of d.parts) { const p = document.createElement('p'); p.className = 'ai-bubble'; p.textContent = part; body.append(p); }
+      const actions = document.createElement('div'); actions.className = 'ai-suggest-actions';
+      const send = document.createElement('button'); send.type = 'button'; send.className = 'primary-button ai-send'; send.textContent = 'Envoyer';
+      const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'secondary-button'; edit.textContent = 'Modifier';
+      const drop = document.createElement('button'); drop.type = 'button'; drop.className = 'ai-link ai-dismiss'; drop.textContent = 'Supprimer';
+      send.onclick = () => proposalActions?.send(d); edit.onclick = () => proposalActions?.edit(d); drop.onclick = () => proposalActions?.dismiss(d);
+      actions.append(send, edit, drop); card.append(head, body, actions);
+      return card;
+    }));
+  }
   // IA : brouillon et pause côté Aura.
   function aiUi(data) {
     if (!admin) return;
@@ -329,7 +381,10 @@
     $('aiToggle').textContent = current.ai_paused ? (mode === 'auto' ? 'Relancer le bot' : 'Réactiver Grok') : mode === 'draft' ? 'Couper Grok ici' : 'Prendre la main';
     $('aiHint').hidden = mode === 'draft';
     $('aiHint').textContent = current.ai_paused ? 'Écrivez au client ci-dessous. Le bot restera arrêté jusqu’à votre décision de le relancer.' : mode === 'auto' ? 'Suivez les réponses en direct. Prendre la main arrête le bot sans interrompre la consultation.' : 'Vous choisissez et envoyez les réponses. Vous pouvez aussi arrêter les brouillons.';
-    paintSuggestion(mode === 'draft' && current.state === 'active' && !current.ai_paused ? data.ai_draft : null);
+    const on = mode === 'draft' && current.state === 'active' && !current.ai_paused;
+    lastViews = on ? (data.ai_drafts || (data.ai_draft ? [data.ai_draft] : [])) : [];
+    latestView = on ? data.ai_draft || null : null;
+    repaintProposals();
   }
   // Carte de proposition : « Grok prépare… », puis les bulles telles qu'elles partiront, ou un échec à relancer.
   function paintSuggestion(d) {
@@ -447,28 +502,32 @@
     });
     // Propositions de Grok : l'écran réagit tout de suite, le serveur confirme derrière.
     const draftAction = (d, action, onError) => {
-      const room = selected; if (!d || !room || draftBusy) return;
-      draftBusy = true; clearError();
+      const room = selected, key = d?.client_message_id + ':' + action; if (!d || !room || draftInFlight.has(key)) return;
+      draftInFlight.add(key); clearError();
       (async () => {
         try {
           const data = await api(base + '/' + room + '/draft-' + action, { client_message_id: d.client_message_id });
-          if (outgoing?.message.id.startsWith('pending-draft-')) outgoing = null; // la vraie bulle remplace la bulle provisoire
+          if (outgoing?.message.id === 'pending-draft-' + d.client_message_id) outgoing = null; // la vraie bulle remplace la bulle provisoire
           if (room === selected) { render(data, action === 'send'); schedule(); }
         } catch (e) { onError?.(); await refresh(); throw e; }
-      })().catch(showError).finally(() => { draftBusy = false; });
+      })().catch(showError).finally(() => { draftInFlight.delete(key); });
     };
-    $('aiSend').onclick = () => {
-      const d = suggestion; if (!d || d.state !== 'ready' || draftBusy) return;
+    const sendProposal = d => {
+      if (!d || d.state !== 'ready' || draftInFlight.has(d.client_message_id + ':send')) return;
       outgoing = { room: selected, message: { id: 'pending-draft-' + d.client_message_id, sender: 'laura', body: d.parts[0], created_at: new Date().toISOString(), pending: true } };
-      messages = [...messages, outgoing.message]; paintMessages(true); setAside.add(d.client_message_id); paintSuggestion(null);
+      messages = [...messages, outgoing.message]; paintMessages(true); setAside.add(d.client_message_id); repaintProposals();
       draftAction(d, 'send', () => { setAside.delete(d.client_message_id); outgoing = null; messages = messages.filter(m => !m.pending); paintMessages(); });
     };
-    $('aiEdit').onclick = () => {
-      const d = suggestion; if (!d || d.state !== 'ready') return;
-      setAside.add(d.client_message_id); paintSuggestion(null);
+    const editProposal = d => {
+      if (!d || d.state !== 'ready') return;
+      setAside.add(d.client_message_id); repaintProposals();
       const box = $('message'); box.value = (box.value.trim() ? box.value.trimEnd() + '\n' : '') + d.parts.join('\n'); storeDraft(); updateInput(); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
     };
-    $('aiDismiss').onclick = () => { const d = suggestion; if (!d) return; setAside.add(d.client_message_id); paintSuggestion(null); draftAction(d, 'dismiss', () => setAside.delete(d.client_message_id)); };
+    const dismissProposal = d => { if (!d) return; setAside.add(d.client_message_id); repaintProposals(); draftAction(d, 'dismiss', () => setAside.delete(d.client_message_id)); };
+    proposalActions = { send: sendProposal, edit: editProposal, dismiss: dismissProposal };
+    $('aiSend').onclick = () => sendProposal(suggestion);
+    $('aiEdit').onclick = () => editProposal(suggestion);
+    $('aiDismiss').onclick = () => dismissProposal(suggestion);
     $('aiRetry').onclick = () => { const d = suggestion; if (!d) return; paintSuggestion({ state: 'pending', client_message_id: d.client_message_id }); draftAction(d, 'retry'); };
     // Ctrl/Cmd + Entrée : envoie la proposition quand la zone de saisie est vide.
     document.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && suggestion?.state === 'ready' && !$('message').value.trim()) { e.preventDefault(); $('aiSend').onclick(); } });
@@ -476,14 +535,25 @@
       const previous = mode; mode = input.value; available = mode !== 'offline';
       try { await presence(); await refresh(); } catch (e) { mode = previous; available = mode !== 'offline'; for (const r of document.getElementsByName('lauraStatus')) r.checked = r.value === mode; throw e; }
     });
-    // Offrir des minutes : seul le bouton attend, Aura continue d'écrire pendant ce temps.
-    $('gift').onclick = async () => {
-      const btn = $('gift'), room = selected; if (btn.disabled || !room) return;
-      const label = btn.textContent; btn.disabled = true; btn.textContent = '…';
-      try { const data = await api(base + '/' + room + '/gift', { minutes: Number($('giftMinutes').value) }); if (room === selected) render(data); btn.textContent = '✓ Offert'; await pause(1500); }
-      catch (e) { showError(e); }
-      finally { btn.textContent = label; btn.disabled = false; }
+    // Offrir des minutes : Aura choisit « maintenant » (le compteur monte tout de suite) ou « à la fin »
+    // (ajoutées au compteur pour la prochaine fois). Seul le bouton attend : Aura continue d'écrire.
+    const giftLabel = () => { const m = Number($('giftMinutes').value); return m + ' minute' + (m > 1 ? 's' : ''); };
+    const closeGift = () => { $('giftChoice').hidden = true; $('gift').setAttribute('aria-expanded', 'false'); };
+    $('gift').onclick = e => {
+      e.stopPropagation(); const open = $('giftChoice').hidden;
+      $('giftChoiceMin').textContent = giftLabel(); $('giftEnd').hidden = !current?.user_id;
+      $('giftChoice').hidden = !open; $('gift').setAttribute('aria-expanded', String(open));
     };
+    document.addEventListener('click', e => { if (!$('giftChoice').hidden && !$('giftChoice').contains(e.target)) closeGift(); });
+    const giveMinutes = async (when, btn) => {
+      const room = selected, gift = $('gift'); if (!room || gift.disabled) return;
+      closeGift(); const label = gift.textContent; gift.disabled = true; gift.textContent = '…';
+      try { const data = await api(base + '/' + room + '/gift', { minutes: Number($('giftMinutes').value), when }); if (room === selected) render(data); gift.textContent = when === 'end' ? '✓ Pour la fin' : '✓ Offert'; await pause(1500); }
+      catch (e) { showError(e); }
+      finally { gift.textContent = label; gift.disabled = false; }
+    };
+    $('giftNow').onclick = () => giveMinutes('now');
+    $('giftEnd').onclick = () => giveMinutes('end');
     soundUi();
     // Le navigateur n'autorise le son qu'après un geste d'Aura : le premier toucher l'active.
     const unlock = () => { if (soundOn) audio(); };
@@ -573,8 +643,7 @@
       const room = selected;
       task(async () => {
         const data = await api(base + '/' + room + '/end', {});
-        if (data.gift_seconds) { const min = Math.round(data.gift_seconds / 60); $('endGift').textContent = '✦ Aura vous offre ' + min + ' minute' + (min > 1 ? 's' : '') + ' pour votre prochaine conversation ✦'; $('endGift').hidden = false; celebrateGift(data.gift_seconds); }
-        else $('endGift').hidden = true;
+        endGift(data, true);
         if (data.ended_pending) endedRoom = room;
         $('endConfirm').hidden = true;
         if (room === selected) render(data);

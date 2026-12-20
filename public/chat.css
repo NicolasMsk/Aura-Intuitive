@@ -262,3 +262,22 @@
 /* Minutes ajoutées par Aura : en vert, comme la pastille dans la conversation */
 .gift-toast{background:linear-gradient(135deg,#d8f7e2,#7fd19b);color:#123321;box-shadow:0 18px 50px #0009,0 0 40px #7fd19b66}
 .gift-plus{background:#1d5137;color:#e6ffee}
+/* Offrir des minutes : maintenant ou à la fin */
+.gift{position:relative}
+.gift-choice{position:absolute;top:calc(100% + 8px);right:0;z-index:40;display:grid;gap:8px;min-width:240px;padding:14px;border-radius:14px;border:1px solid #e2bc8766;background:#2a1c25;box-shadow:0 18px 40px #000b}
+.gift-choice[hidden]{display:none}
+.gift-choice-title{font-size:.8125rem;color:var(--muted)}
+.gift-choice-title b{color:var(--text)}
+.gift-choice button{width:100%;margin:0;min-height:40px;font-size:.875rem}
+@media(max-width:760px){.gift-choice{position:fixed;top:auto;bottom:12px;left:12px;right:12px;min-width:0}}
+.chat-gift.later{color:#3b2a10;background:linear-gradient(135deg,#fff0d4,#e2bc87);box-shadow:0 6px 20px #e2bc8744}
+/* Propositions précédentes : elles restent, au choix d'Aura */
+.ai-older{display:grid;gap:8px}
+.ai-older[hidden]{display:none}
+.ai-older-card{opacity:.92;padding:10px 12px;gap:8px}
+.ai-older-card .ai-suggest-head{flex-wrap:wrap;gap:6px;font-size:.8125rem}
+.ai-older-quote{color:var(--muted);font-style:italic;overflow-wrap:anywhere}
+.ai-older-card .ai-suggest-body{max-height:min(20vh,140px)}
+.ai-older-card .ai-bubble{font-size:.85rem;padding:6px 10px}
+.ai-older-card .ai-suggest-actions button{min-height:34px;padding:5px 14px;font-size:.8125rem}
+@media(max-width:760px) and (max-height:620px){body.in-conversation .ai-older{display:none}}

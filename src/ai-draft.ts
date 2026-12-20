@@ -17,28 +17,57 @@ export class DraftError extends Error { constructor(message: string, readonly st
 /** Les bulles telles qu'elles partiront (3 au plus), comme pour une réponse automatique. */
 export const draftParts = (body: string) => humanize(splitParts(body)).map(stripPeriods).filter(Boolean);
 
-/** Ce que la console affiche pour le dernier message de la cliente. Rien quand Aura a déjà répondu. */
-export async function draftView(db: SupabaseClient, messages: Msg[], paused: boolean): Promise<DraftView | null> {
-  // La pastille « minutes offertes » n'est pas une réponse : la proposition reste affichée.
-  const shown = messages.filter((m) => !GIFT_RE.test(m.body));
-  const last = shown[shown.length - 1];
-  if (paused || last?.sender !== 'client') return null;
-  const { data } = await db.from('ai_drafts').select('body,provider').eq('client_message_id', last.id).maybeSingle();
-  if (!data) return { state: 'pending', client_message_id: last.id };
-  if (data.provider === DRAFT_FAILED) return { state: 'failed', client_message_id: last.id };
-  if (data.provider === DRAFT_DISMISSED || data.provider === DRAFT_SENT) return null;
-  const parts = draftParts(data.body);
-  return parts.length ? { state: 'ready', client_message_id: last.id, parts, provider: data.provider } : { state: 'failed', client_message_id: last.id };
+const closed = (p: string) => p === DRAFT_FAILED || p === DRAFT_DISMISSED || p === DRAFT_SENT;
+const lastClientOf = (messages: Msg[]) => [...messages].reverse().find((m) => m.sender === 'client' && !GIFT_RE.test(m.body));
+
+/**
+ * Ce que la console affiche : une proposition par message de la cliente encore sans réponse choisie.
+ * Une proposition déjà faite ne change jamais ; un nouveau message en ajoute une autre (la plus récente en dernier).
+ */
+export async function draftViews(db: SupabaseClient, messages: Msg[], paused: boolean): Promise<DraftView[]> {
+  if (paused) return [];
+  const clients = messages.filter((m) => m.sender === 'client' && !GIFT_RE.test(m.body)).slice(-6);
+  const latest = clients[clients.length - 1];
+  if (!latest) return [];
+  const { data } = await db.from('ai_drafts').select('client_message_id,body,provider').in('client_message_id', clients.map((c) => c.id));
+  const byId = new Map(((data ?? []) as Array<{ client_message_id: string; body: string; provider: string }>).map((d) => [d.client_message_id, d]));
+  const views: DraftView[] = [];
+  for (const c of clients) {
+    const d = byId.get(c.id);
+    if (!d) { if (c.id === latest.id) views.push({ state: 'pending', client_message_id: c.id }); continue; }
+    if (d.provider === DRAFT_FAILED) { if (c.id === latest.id) views.push({ state: 'failed', client_message_id: c.id }); continue; }
+    if (closed(d.provider)) continue;
+    const parts = draftParts(d.body);
+    views.push(parts.length ? { state: 'ready', client_message_id: c.id, parts, provider: d.provider } : { state: 'failed', client_message_id: c.id });
+  }
+  return views.slice(-3);
 }
 
-/** La proposition ne vaut que pour le dernier message de la cliente, sans réponse d'Aura depuis. */
-async function current(db: SupabaseClient, roomId: string, clientMessageId: string): Promise<void> {
-  const { data } = await db.from('chat_messages').select('id,sender,body').eq('room_id', roomId)
-    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(5);
-  const last = ((data ?? []) as Msg[]).find((m) => !GIFT_RE.test(m.body ?? ''));
-  if (!last || last.id !== clientMessageId || last.sender !== 'client') {
-    throw new DraftError(last?.sender === 'client' ? 'La cliente vient d’écrire : une nouvelle proposition arrive.' : 'Une réponse est déjà partie pour ce message.');
-  }
+/** Ancienne vue (une seule carte) : la proposition du dernier message de la cliente. */
+export async function draftView(db: SupabaseClient, messages: Msg[], paused: boolean): Promise<DraftView | null> {
+  const latest = lastClientOf(messages);
+  return (await draftViews(db, messages, paused)).find((v) => v.client_message_id === latest?.id) ?? null;
+}
+
+/** Aura a répondu elle-même : les propositions encore ouvertes de ce chat ne servent plus. */
+export async function closeOpenDrafts(db: SupabaseClient, roomId: string): Promise<void> {
+  const { data: msgs } = await db.from('chat_messages').select('id,sender,body').eq('room_id', roomId).eq('sender', 'client')
+    .order('created_at', { ascending: false }).limit(10);
+  const ids = ((msgs ?? []) as Msg[]).filter((m) => !GIFT_RE.test(m.body)).map((m) => m.id);
+  if (!ids.length) return;
+  const { data: rows } = await db.from('ai_drafts').select('client_message_id,provider').in('client_message_id', ids);
+  const state = new Map(((rows ?? []) as Array<{ client_message_id: string; provider: string }>).map((r) => [r.client_message_id, r.provider]));
+  const open = ids.filter((id) => !closed(state.get(id) ?? ''));
+  for (const id of open) await db.from('ai_drafts').upsert({ client_message_id: id, room_id: roomId, body: '', provider: DRAFT_DISMISSED }, { onConflict: 'client_message_id' });
+}
+
+/** La proposition appartient bien à ce chat ; « Autre proposition » ne vaut que pour le dernier message de la cliente. */
+async function current(db: SupabaseClient, roomId: string, clientMessageId: string, latestOnly: boolean): Promise<void> {
+  const { data } = await db.from('chat_messages').select('id,sender,body').eq('room_id', roomId).eq('sender', 'client')
+    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10);
+  const list = ((data ?? []) as Msg[]).filter((m) => !GIFT_RE.test(m.body ?? ''));
+  if (!list.some((m) => m.id === clientMessageId)) throw new DraftError('Cette proposition n’est plus disponible.');
+  if (latestOnly && list[0]?.id !== clientMessageId) throw new DraftError('La cliente a écrit depuis : une nouvelle proposition arrive.');
 }
 
 const send = async (db: SupabaseClient, roomId: string, body: string, requestId: string) => {
@@ -54,7 +83,7 @@ const send = async (db: SupabaseClient, roomId: string, body: string, requestId:
 export async function sendDraft(db: SupabaseClient, roomId: string, clientMessageId: string, wait = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<{ rest: Promise<void> }> {
   const { data: draft } = await db.from('ai_drafts').select('body,provider,room_id').eq('client_message_id', clientMessageId).maybeSingle();
   if (!draft || draft.room_id !== roomId || [DRAFT_FAILED, DRAFT_DISMISSED, DRAFT_SENT].includes(draft.provider)) throw new DraftError('Cette proposition n’est plus disponible.');
-  await current(db, roomId, clientMessageId);
+  await current(db, roomId, clientMessageId, false);
   const parts = draftParts(draft.body);
   if (!parts.length) throw new DraftError('Cette proposition est vide.');
   const seed = 'draft:' + clientMessageId;
@@ -80,7 +109,7 @@ export async function dismissDraft(db: SupabaseClient, roomId: string, clientMes
 
 /** « Autre proposition » / « Réessayer » : la ligne est retirée, Grok repropose au prochain passage (< 1 s). */
 export async function retryDraft(db: SupabaseClient, roomId: string, clientMessageId: string): Promise<void> {
-  await current(db, roomId, clientMessageId);
+  await current(db, roomId, clientMessageId, true);
   const { error } = await db.from('ai_drafts').delete().eq('client_message_id', clientMessageId).eq('room_id', roomId);
   if (error) throw new DraftError('Nouvelle proposition impossible. Réessayez.', 503);
 }

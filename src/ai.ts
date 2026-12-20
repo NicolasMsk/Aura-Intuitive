@@ -88,7 +88,7 @@ export async function generateSafe(history: Msg[], clientName: string, profile?:
 export const AI_TROUBLE_MESSAGE = "Oups, petit souci de connexion de mon côté 😌\n\nJe ferme notre échange pour que votre temps ne soit pas décompté. Ouvrez une nouvelle conversation dans quelques instants :)";
 
 /** Message spécial « cadeau » dans la conversation (affiché comme une pastille, ignoré par l'IA). */
-export const GIFT_RE = /^\[\[cadeau:(\d+)\]\]$/;
+export const GIFT_RE = /^\[\[cadeau(?:-fin)?:(\d+)\]\]$/; // « cadeau-fin » : minutes créditées à la fin du chat
 /**
  * Offre des secondes au client, une seule fois par clé (la clé unique en base empêche tout doublon).
  * Avec roomId, ajoute la pastille « Aura vous offre X minutes » dans la conversation.
@@ -386,6 +386,22 @@ export async function clientMemory(db: SupabaseClient, room: Room): Promise<stri
   return clip(parts.join('\n\n'), 9000);
 }
 
+async function withOpenDrafts(db: SupabaseClient, history: Msg[], latestId: string): Promise<Msg[]> {
+  const ids = history.filter((m) => m.sender === 'client' && m.id !== latestId).slice(-6).map((m) => m.id);
+  if (!ids.length) return history;
+  const { data } = await db.from('ai_drafts').select('client_message_id,body,provider').in('client_message_id', ids);
+  const open = new Map(((data ?? []) as Array<{ client_message_id: string; body: string; provider: string }>)
+    .filter((d) => ids.includes(d.client_message_id) && d.body && ![DRAFT_FAILED, DRAFT_DISMISSED, DRAFT_SENT].includes(d.provider)).map((d) => [d.client_message_id, d.body]));
+  if (!open.size) return history;
+  const out: Msg[] = [];
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i]!; out.push(m);
+    const answered = history.slice(i + 1).find((n) => !GIFT_RE.test(n.body))?.sender === 'laura';
+    if (open.has(m.id) && !answered) out.push({ id: 'draft-' + m.id, sender: 'laura', body: open.get(m.id)!, created_at: m.created_at });
+  }
+  return out;
+}
+
 /** Fin de conversation : résumé pour les notes d'Aura (ce qui a été dit, ce qu'elle a vu, ce qui reste à suivre). */
 export async function summarizeConversation(history: Array<{ sender: 'client' | 'laura'; body: string; created_at: string }>, name: string, previous: string): Promise<string> {
   if (aiConfig().provider === 'mock') return '';
@@ -610,7 +626,8 @@ export function startAiWorker(db: SupabaseClient, hooks: {
       .eq('room_id', room.id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(60);
     if (error || !data?.length) return;
     const history = (data as Msg[]).reverse();
-    const last = history[history.length - 1]!;
+    // Une pastille « minutes offertes » n'est pas une réponse d'Aura.
+    const last = [...history].reverse().find((m) => !GIFT_RE.test(m.body)) ?? history[history.length - 1]!;
     const lastClient = [...history].reverse().find((m) => m.sender === 'client');
     const mark = answered.get(turnKey);
     // Un message sans réponse, même écrit pendant les bulles d'Aura (le dernier message affiché est alors le sien).
@@ -659,7 +676,10 @@ export function startAiWorker(db: SupabaseClient, hooks: {
     inFlight.add(replyKey);
     busy.add(turnKey);
     answered.set(turnKey, lastClient.id);
-    const forAi = unansweredLast(history, mark);
+    let forAi = unansweredLast(history, mark);
+    // Mode proposition : les propositions déjà faites aux messages précédents comptent comme répondues,
+    // pour que la nouvelle réponde au nouveau message au lieu de reformuler la précédente.
+    if (mode === 'draft') forAi = await withOpenDrafts(db, forAi, lastClient.id);
     // Elle a écrit quelque chose de réel depuis (pas « ok », « merci », « ? ») : la réponse prête est refaite avec, une fois par tour.
     const seen = new Set(history.map((m) => m.id));
     const newMessage = async (): Promise<boolean> => {
