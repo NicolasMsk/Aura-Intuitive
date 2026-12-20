@@ -133,8 +133,20 @@ async function workerDraftsAtOnce() {
   control.cancelAiTurn(ROOM);
 }
 
+// Aura offre des minutes pendant que Grok prépare : la pastille cadeau ne cache pas la proposition, et l'envoi reste possible.
+async function giftKeepsDraft() {
+  const { draftView, sendDraft } = require('../dist/ai-draft');
+  const gift = { id: 'g1', room_id: ROOM, sender: 'laura', body: '[[cadeau:300]]', created_at: new Date().toISOString() };
+  const db = memoryDb({ messages: [clientMsg(C1, 'Il va revenir ?', 2000), gift], drafts: [{ client_message_id: C1, room_id: ROOM, body: 'Je ressens un retour', provider: 'grok' }] });
+  const view = await draftView(db, db.tables.chat_messages, false);
+  assert.equal(view?.state, 'ready', 'La proposition reste affichée après un cadeau');
+  await sendDraft(db, ROOM, C1, async () => {});
+  assert.equal(db.sent.length, 1, 'Envoi accepté malgré la pastille cadeau');
+}
+
 (async () => {
   await draftActions();
+  await giftKeepsDraft();
   await workerDraftsAtOnce();
-  console.log('Chat drafts: Grok proposals passed (pending, send in bubbles, idempotent, client wrote meanwhile, other room, send failure, dismiss, retry, worker drafts at once without sending).');
+  console.log('Chat drafts: Grok proposals passed (pending, send in bubbles, idempotent, client wrote meanwhile, other room, send failure, dismiss, retry, gift pill keeps the proposal, worker drafts at once without sending).');
 })().catch(e => { console.error(e); process.exit(1); });

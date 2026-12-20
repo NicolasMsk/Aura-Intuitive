@@ -4,9 +4,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type Stripe from 'stripe';
 import rateLimit from 'express-rate-limit';
 import type { AccountModule } from './account';
-import { aiConfig, aiCovering, aiStart, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping } from './ai';
+import { aiConfig, aiCovering, aiStart, requestIdFor, typingRooms, aiHealth, generateSafe, giftSeconds, isRegular, randomGiftSeconds, roomGiftKey, closeStopped, clientTyping } from './ai';
 import { cancelAiTurn, setAiPaused } from './ai-control';
 import { draftView, sendDraft, dismissDraft, retryDraft, DraftError } from './ai-draft';
+import { readNotes, saveNotes } from './client-notes';
 
 /** Il faut au moins 5 minutes sur le compteur pour lancer un chat. */
 export const MIN_START_SECONDS=300;
@@ -96,8 +97,14 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  const adminSnapshot=async(id:string)=>{
   const snap:any=await snapshot(id,'laura');
   if(snap.ai_mode==='draft'&&snap.room?.state==='active')snap.ai_draft=await draftView(db,snap.messages,!!snap.room.ai_paused);
+  // Notes d'Aura sur la cliente et résumé de sa dernière conversation (null : pas de compte ou migration absente).
+  const userId=snap.room?.user_id??(await db.from('chat_rooms').select('user_id').eq('id',id).maybeSingle()).data?.user_id;
+  snap.notes=await readNotes(db,userId);
   return snap;
  };
+ // Demandes refusées par Aura : le client voit un message clair (gardé en mémoire 1 h, le temps qu'il le lise).
+ const declined=new Map<string,number>();
+ const wasDeclined=(id:string)=>{const at=declined.get(id);if(at&&Date.now()-at>3600000){declined.delete(id);return false;}return !!at;};
  const snapshot=async(id:string,actor:string)=>{
   const room=await act(id,actor,'heartbeat');
   const messages=check(await db.from('chat_messages').select('id,sender,body,created_at,ai').eq('room_id',id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));
@@ -113,7 +120,7 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(500));res.json(data.reverse());
  };
  // Le client n'a plus accès au contenu d'une conversation terminée (Aura le garde dans sa console).
- const clientSnapshot=async(id:string)=>{const snap:any=await snapshot(id,'client');if(snap.room?.state==='ended')snap.messages=[];return snap;};
+ const clientSnapshot=async(id:string)=>{const snap:any=await snapshot(id,'client');if(snap.room?.state==='ended'){snap.messages=[];if(wasDeclined(id))snap.declined=true;}return snap;};
  router.get('/rooms/:id/history',wrap(async(req,res)=>{
   const st=check(await db.from('chat_rooms').select('state').eq('id',String(req.params.id)).single());
   if(st.state==='ended'){res.json([]);return;}
@@ -237,7 +244,10 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
  router.get('/admin/rooms',wrap(async(_req,res)=>{
   const active=check(await db.from('chat_rooms').select('id').eq('state','active'));
   for(const r of active)await act(r.id,'laura','heartbeat');
-  res.json(await withBalances(check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,client_seen,user_id').order('created_at',{ascending:false}).limit(200))));
+  const list=await withBalances(check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,client_seen,user_id').order('created_at',{ascending:false}).limit(200)));
+  // Demande de consultation : client présent sur sa page (signal de moins de 45 s), au moins 5 min de crédit, pas encore accueilli.
+  const now=Date.now();
+  res.json(list.map((r:any)=>({...r,requesting:r.state==='waiting'&&(r.remaining_seconds??0)>=300&&!!r.client_seen&&now-Date.parse(r.client_seen)<45000})));
  }));
  // Admin uses :room rather than :id to avoid the visitor-only parameter hook.
  router.get('/admin/rooms/:room/history',wrap(async(req,res)=>{await older(req,res,String(req.params.room));}));
@@ -273,9 +283,23 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
      await db.from('transactions').insert({user_id:room.user_id,kind:'adjustment',seconds_delta:minutes*60});}
     else check(await db.from('chat_rooms').update({remaining_seconds:room.remaining_seconds+minutes*60}).eq('id',id));
    }
-   res.json(await snapshot(id,'laura'));return;}
+   // Pastille verte « Aura vous a ajouté X minutes » dans la conversation du client.
+   await db.from('chat_messages').insert({room_id:id,sender:'laura',body:'[[cadeau:'+minutes*60+']]',request_id:requestIdFor('gift:'+id+':'+Date.now())});
+   res.json(await adminSnapshot(id));return;}
+  if(action==='notes'){
+   const notes=typeof req.body.notes==='string'?req.body.notes:'';
+   if(notes.length>5000){res.status(400).json({error:'5 000 caractères maximum.'});return;}
+   const room=check(await db.from('chat_rooms').select('user_id').eq('id',id).single());
+   if(!room.user_id){res.status(400).json({error:'Ce client n’a pas de compte : pas de notes possibles.'});return;}
+   await saveNotes(db,room.user_id,notes);res.json({notes:await readNotes(db,room.user_id)});return;}
+  if(action==='decline'){
+   // Aura ne peut pas prendre la demande : la conversation se ferme, rien n'a été décompté.
+   const up=check(await db.from('chat_rooms').update({state:'ended',ended_at:new Date().toISOString()}).eq('id',id).in('state',['waiting','paused']).select('id'));
+   if(!up.length){res.status(409).json({error:'Cette demande a déjà commencé ou est terminée.',snapshot:await adminSnapshot(id)});return;}
+   declined.set(id,Date.now());res.json(await adminSnapshot(id));return;}
   if(!['start','stop'].includes(action)){res.status(400).json({error:'Action invalide.'});return;}
-  if(action==='start')await setAiPaused(db,id,true);
+  // Mode proposition : Grok continue de proposer quand Aura accueille la cliente (sinon aucune proposition n'arrive).
+  if(action==='start'&&aiConfig().mode!=='draft')await setAiPaused(db,id,true);
   res.json(await act(id,'laura',action));
  }));
  router.use((err:Error,_req:Request,res:Response,_next:NextFunction)=>{console.error('Chat:',err.message);res.status(503).json({error:'Action impossible. Vérifiez la connexion, le crédit et la présence des deux participants.'});});

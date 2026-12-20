@@ -7,7 +7,8 @@ import 'dotenv/config';
 import { installChat } from './chat';
 import { installAccount, answerNoticeEmail } from './account';
 import { installCalls } from './calls';
-import { startAiWorker } from './ai';
+import { startAiWorker, summarizeConversation } from './ai';
+import { startNotesWorker } from './client-notes';
 import { initPersonaStore } from './persona-store';
 import { personaRouter } from './persona-admin';
 import { xaiUsageRouter } from './xai-usage';
@@ -147,6 +148,7 @@ app.use('/api/calls', auraCalls.router);
 auraCalls.startNotifications();
 
 const liveChat = installChat(supabase, stripe, APP_URL, account);
+startNotesWorker(supabase, summarizeConversation);
 startAiWorker(supabase, {
   // Mot inquiétant dans le chat : Aura est prévenue par e-mail, la cliente ne voit rien de spécial.
   onDistress: async (room, message) => {

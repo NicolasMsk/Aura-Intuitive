@@ -10,6 +10,9 @@
   // Proposition de Grok affichée (console) ; propositions mises de côté ici (modifiées ou supprimées).
   let suggestion = null, suggestKey = '';
   const setAside = new Set();
+  // Téléphone : pas d'ouverture automatique du clavier (il écraserait la conversation).
+  const coarse = matchMedia('(pointer:coarse)').matches;
+  let stuck = true, declinedRoom = null;
   // Client silencieux : Aura le relance, puis la conversation se ferme (secondes données par le serveur).
   let idleLeft = null, idleAt = 0, idleRoom = null, typedAt = 0, closeAfterEnd = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
@@ -85,7 +88,8 @@
     $('endTopUp').textContent = current.remaining_seconds ? 'Recharger mes minutes' : 'Recharger mes minutes (0 min restante)';
     if (ended) {
       const reason = idleRoom === selected ? 'Sans réponse de votre part, la conversation a été fermée. ' : !current.remaining_seconds ? 'Votre temps est écoulé. ' : '';
-      $('endSummary').textContent = reason + 'Durée de la conversation : ' + fmtDuration(current.used_seconds) + ' · Temps restant sur votre compte : ' + fmtDuration(current.remaining_seconds) + '. Merci pour cet échange ✦';
+      if (declinedRoom === selected) $('endSummary').textContent = 'Aura ne peut pas vous accueillir pour le moment. Rien n’a été décompté : vos ' + fmtDuration(current.remaining_seconds) + ' restent sur votre compte. Réessayez un peu plus tard ✦';
+      else $('endSummary').textContent = reason + 'Durée de la conversation : ' + fmtDuration(current.used_seconds) + ' · Temps restant sur votre compte : ' + fmtDuration(current.remaining_seconds) + '. Merci pour cet échange ✦';
       $('begin').hidden = true; if (!topUpOpen) showCredit(false); $('endConfirm').hidden = true;
       $('sessionBadge').textContent = 'Terminée'; $('sessionBadge').classList.add('ended');
       $('sessionHint').textContent = 'Conversation terminée. Pour écrire à nouveau à Aura, ouvrez une nouvelle conversation.';
@@ -136,7 +140,7 @@
   function celebrateGift(seconds) {
     if (admin) return;
     const box = $('giftToast'); const min = Math.max(1, Math.round(seconds / 60));
-    $('giftPlus').textContent = '+' + min; $('giftLabel').textContent = min > 1 ? 'minutes offertes par Aura ✦' : 'minute offerte par Aura ✦';
+    $('giftPlus').textContent = '+' + min; $('giftLabel').textContent = 'Aura vous a ajouté ' + min + ' minute' + (min > 1 ? 's' : '') + ' ✦';
     box.hidden = false; box.classList.remove('show'); void box.offsetWidth; box.classList.add('show');
     $('timer').classList.add('gifted'); setTimeout(() => { box.hidden = true; box.classList.remove('show'); $('timer').classList.remove('gifted'); }, 4200);
   }
@@ -146,7 +150,7 @@
     if (gift) {
       const min = Math.round(Number(gift[1]) / 60);
       const pill = document.createElement('p'); pill.className = 'chat-gift';
-      pill.textContent = '✦ Aura vous offre ' + min + ' minute' + (min > 1 ? 's' : '') + ' ✦';
+      pill.textContent = admin ? '✦ ' + min + ' minute' + (min > 1 ? 's' : '') + ' offerte' + (min > 1 ? 's' : '') + ' ✦' : '✦ Aura vous a ajouté ' + min + ' minute' + (min > 1 ? 's' : '') + ' ✦';
       target.append(pill); state.prevSender = ''; return;
     }
     if (dateKey !== state.day) { state.day = dateKey; state.prevSender = ''; const separator = document.createElement('p'); separator.className = 'chat-date'; separator.textContent = date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }); target.append(separator); }
@@ -163,7 +167,7 @@
     lastRender = key;
     const log = $('messages');
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 100;
-    const previousHeight = log.scrollHeight, previousTop = log.scrollTop;
+    const previousHeight = log.scrollHeight, previousTop = log.scrollTop, wasEmpty = !painted.ids.length;
     const ids = messages.map(m => m.id);
     const appendOnly = !loadingOlder && painted.room === selected && painted.ids.length > 0 && ids.length > painted.ids.length && painted.ids.every((id, i) => ids[i] === id);
     const fragment = document.createDocumentFragment();
@@ -187,7 +191,7 @@
     }
     painted.ids = ids;
     $('older').hidden = messages.length < 500;
-    if (forceBottom || firstRender || nearBottom) scrollBottom();
+    if (forceBottom || firstRender || nearBottom || wasEmpty) scrollBottom();
     else {
       // La personne relit plus haut : on ne bouge pas sa position, on signale juste les nouveaux messages.
       if (!appendOnly) log.scrollTop = previousTop + (loadingOlder ? log.scrollHeight - previousHeight : 0);
@@ -197,6 +201,7 @@
   let loadingOlder = false;
   function render(data, forceBottom = false) {
     current = data.room; serverSeconds = current.remaining_seconds; snapshotAt = Date.now();
+    if (data.declined) declinedRoom = selected;
     if (current.state === 'active') { idleLeft = data.idle_left ?? null; idleAt = Date.now(); if (idleLeft !== null) idleRoom = selected; }
     const combined = new Map([...olderMessages, ...data.messages].map(m => [m.id, m]));
     messages = [...combined.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
@@ -205,7 +210,110 @@
     $('welcome').hidden = true; $('conversation').hidden = false; if (openRequested || current.state === 'active') document.body.classList.add('in-conversation');
     $('roomName').textContent = admin ? current.name : 'Aura';
     $('roomSubtitle').textContent = admin ? 'Conversation privée avec votre client' : 'Votre guidance personnelle';
-    aiUi(data); updateControls(); paintMessages(forceBottom);
+    aiUi(data); notesUi(data.notes); updateControls(); paintMessages(forceBottom);
+  }
+  // ── Demandes de consultation (console) : grande carte Accepter / Refuser, son, vibration et notification ──
+  const requestSeen = new Map(); // id → moment où la demande est apparue ici
+  let audioCtx = null, soundOn = true, ringTimer = null, sinceTimer = null, requestList = [];
+  try { soundOn = localStorage.getItem('aura-request-sound') !== 'off'; } catch {}
+  function audio() {
+    if (!audioCtx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; audioCtx = new C(); audioCtx.onstatechange = soundUi; }
+    if (audioCtx.state === 'suspended') audioCtx.resume().then(soundUi, () => {});
+    return audioCtx;
+  }
+  // Carillon de trois notes, assez fort pour être entendu dans la pièce.
+  function chime() {
+    if (!soundOn) return;
+    const ctx = audio(); if (!ctx || ctx.state !== 'running') { soundUi(); return; }
+    const t0 = ctx.currentTime + 0.02;
+    for (const [f, d] of [[1318.5, 0], [987.8, 0.2], [1318.5, 0.4], [1975.5, 0.6]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(0.4, t0 + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 1.1);
+      o.connect(g); g.connect(ctx.destination); o.start(t0 + d); o.stop(t0 + d + 1.15);
+    }
+  }
+  function soundUi() {
+    const b = $('soundToggle'); if (!b) return;
+    const locked = soundOn && (!audioCtx || audioCtx.state !== 'running');
+    b.dataset.state = !soundOn ? 'off' : locked ? 'locked' : 'on';
+    b.textContent = !soundOn ? '🔕 Son des demandes coupé · réactiver' : locked ? '🔔 Touchez ici pour activer le son des demandes' : '🔔 Son des demandes activé';
+  }
+  const since = at => { const s = Math.max(0, Math.floor((Date.now() - at) / 1000)); return s < 10 ? 'à l’instant' : s < 60 ? 'il y a ' + s + ' s' : 'il y a ' + Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + String(s % 60).padStart(2, '0') + ' s' : ''); };
+  function requestCard(r, othersActive) {
+    const card = document.createElement('article'); card.className = 'request-card';
+    const bell = document.createElement('span'); bell.className = 'request-bell'; bell.setAttribute('aria-hidden', 'true'); bell.textContent = '🔔';
+    const text = document.createElement('div'); text.className = 'request-text';
+    const eyebrow = document.createElement('p'); eyebrow.className = 'request-eyebrow'; eyebrow.textContent = 'Nouvelle demande de consultation';
+    const title = document.createElement('h2'); title.textContent = r.name + ' souhaite vous parler';
+    const meta = document.createElement('p'); meta.className = 'request-meta';
+    const wait = document.createElement('span'); wait.dataset.since = r.id; wait.textContent = since(requestSeen.get(r.id) || Date.now());
+    meta.append(Math.floor((r.remaining_seconds || 0) / 60) + ' min de crédit · demande reçue ', wait);
+    text.append(eyebrow, title, meta);
+    if (othersActive) { const note = document.createElement('p'); note.className = 'request-note'; note.textContent = 'Terminez la conversation en cours pour accepter.'; text.append(note); }
+    const actions = document.createElement('div'); actions.className = 'request-actions';
+    const accept = document.createElement('button'); accept.type = 'button'; accept.className = 'primary-button request-accept'; accept.textContent = 'Accepter'; accept.disabled = othersActive;
+    const decline = document.createElement('button'); decline.type = 'button'; decline.className = 'secondary-button request-decline'; decline.textContent = 'Refuser';
+    accept.onclick = () => task(async () => {
+      await select(r.id, true);
+      await api(base + '/' + r.id + '/start', {});
+      requestSeen.delete(r.id); await refresh();
+      if (!coarse) $('message').focus();
+    }, accept);
+    decline.onclick = () => {
+      if (!confirm('Refuser la demande de ' + r.name + ' ? Rien ne lui sera décompté.')) return;
+      task(async () => { await api(base + '/' + r.id + '/decline', {}); requestSeen.delete(r.id); await refresh(); }, decline);
+    };
+    actions.append(accept, decline);
+    card.append(bell, text, actions);
+    return card;
+  }
+  function requestsUi(list) {
+    const reqs = list.filter(r => r.requesting), now = Date.now();
+    const othersActive = list.some(r => r.state === 'active');
+    for (const id of [...requestSeen.keys()]) if (!reqs.some(r => r.id === id)) requestSeen.delete(id);
+    const fresh = reqs.filter(r => !requestSeen.has(r.id));
+    for (const r of fresh) requestSeen.set(r.id, now);
+    requestList = reqs;
+    const box = $('requests'); box.hidden = !reqs.length;
+    document.body.classList.toggle('has-request', reqs.length > 0);
+    const key = reqs.map(r => r.id + ':' + r.remaining_seconds).join() + ':' + othersActive;
+    if (key !== box.dataset.key) { box.dataset.key = key; box.replaceChildren(...reqs.map(r => requestCard(r, othersActive))); }
+    if (reqs.length) document.title = '🔔 Demande de ' + reqs[0].name + ' · ' + baseTitle;
+    else if (String(document.title || '').startsWith('🔔')) document.title = baseTitle;
+    if (fresh.length) {
+      chime(); try { navigator.vibrate?.([300, 120, 300]); } catch {}
+      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        try { new Notification('Nouvelle demande de consultation', { body: fresh[0].name + ' souhaite vous parler', tag: 'aura-request', requireInteraction: true }); } catch {}
+      }
+    }
+    // Tant qu'une demande attend, le carillon revient toutes les 15 secondes.
+    if (reqs.length && !ringTimer) ringTimer = setInterval(() => { if (requestList.length) chime(); }, 15000);
+    if (!reqs.length && ringTimer) { clearInterval(ringTimer); ringTimer = null; }
+    if (reqs.length && !sinceTimer) sinceTimer = setInterval(() => { for (const el of document.querySelectorAll('[data-since]')) el.textContent = since(requestSeen.get(el.dataset.since) || Date.now()); }, 1000);
+    if (!reqs.length && sinceTimer) { clearInterval(sinceTimer); sinceTimer = null; }
+  }
+  // ── Notes sur la cliente : résumé de Grok (dernière conversation) + notes d'Aura, enregistrées toutes seules ──
+  let notesRoom = null, notesDirty = false, notesTimer = null;
+  function notesUi(n) {
+    if (!admin) return; const panel = $('notesPanel');
+    panel.hidden = !n; if (!n) return;
+    $('notesName').textContent = current.name;
+    if (notesRoom !== selected) {
+      notesRoom = selected; notesDirty = false; $('notesText').value = n.notes; $('notesSaved').textContent = '';
+      panel.open = !!(n.notes || n.summary) && !coarse && window.innerWidth > 760;
+    } else if (!notesDirty && document.activeElement !== $('notesText')) $('notesText').value = n.notes;
+    const box = $('notesSummary'); box.replaceChildren();
+    if (n.summary) for (const line of n.summary.split('\n').map(l => l.trim()).filter(Boolean)) { const p = document.createElement('p'); p.textContent = line; box.append(p); }
+    else { const p = document.createElement('p'); p.className = 'notes-empty'; p.textContent = 'Le résumé de Grok apparaîtra ici à la fin de sa première conversation.'; box.append(p); }
+    $('notesMeta').textContent = n.summary_at ? 'résumé du ' + new Date(n.summary_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : n.notes ? 'notes' : 'aucune note';
+  }
+  async function saveNotes() {
+    if (!notesDirty || !selected) return;
+    const room = selected, value = $('notesText').value;
+    clearTimeout(notesTimer); $('notesSaved').textContent = 'Enregistrement…';
+    try { await api(base + '/' + room + '/notes', { notes: value }); if (room === selected && $('notesText').value === value) { notesDirty = false; $('notesSaved').textContent = 'Enregistré ✓'; } }
+    catch (e) { if (room === selected) $('notesSaved').textContent = 'Non enregistré : ' + (e.message || 'réessayez'); }
   }
   // IA : brouillon et pause côté Aura.
   function aiUi(data) {
@@ -257,10 +365,11 @@
     if (!admin && !data.room.remaining_seconds && !restoredRooms.has(id)) { showCredit(true); restoredRooms.add(id); }
     else if (!admin) showCredit(false);
     $('sidebar').classList.remove('history-open'); $('historyToggle').setAttribute('aria-expanded', 'false');
-    roomListKey = ''; if (focus && current.state === 'active') $('message').focus();
+    roomListKey = ''; if (focus && current.state === 'active' && !coarse) $('message').focus();
   }
   async function rooms() {
     const data = await api(base);
+    if (admin) requestsUi(data);
     const key = selected + JSON.stringify(data);
     if (key !== roomListKey) {
       roomListKey = key; const list = $('rooms'); const fragment = document.createDocumentFragment();
@@ -362,7 +471,21 @@
       try { await presence(); await refresh(); } catch (e) { mode = previous; available = mode !== 'offline'; for (const r of document.getElementsByName('lauraStatus')) r.checked = r.value === mode; throw e; }
     });
     $('gift').onclick = () => task(async () => { const minutes = Number($('giftMinutes').value); render(await api(base + '/' + selected + '/gift', { minutes })); }, $('gift'));
-    $('start').onclick = () => task(async () => { await api(base + '/' + selected + '/start', {}); await refresh(); $('message').focus(); }, $('start'));
+    soundUi();
+    // Le navigateur n'autorise le son qu'après un geste d'Aura : le premier toucher l'active.
+    const unlock = () => { if (soundOn) audio(); };
+    document.addEventListener('pointerdown', unlock, true); document.addEventListener('keydown', unlock, true);
+    $('soundToggle').onclick = () => {
+      const locked = soundOn && (!audioCtx || audioCtx.state !== 'running');
+      if (!locked) soundOn = !soundOn;
+      try { localStorage.setItem('aura-request-sound', soundOn ? 'on' : 'off'); } catch {}
+      if (soundOn) { audio(); setTimeout(chime, 150); }
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+      soundUi();
+    };
+    $('notesText').addEventListener('input', () => { notesDirty = true; $('notesSaved').textContent = ''; clearTimeout(notesTimer); notesTimer = setTimeout(saveNotes, 1200); });
+    $('notesText').addEventListener('blur', saveNotes);
+    $('start').onclick = () => task(async () => { await api(base + '/' + selected + '/start', {}); await refresh(); if (!coarse) $('message').focus(); }, $('start'));
   } else {
     $('showCredit').onclick = () => showCredit($('creditPanel').hidden);
     $('newRoom').onsubmit = e => { e.preventDefault(); task(async () => { if (!online) throw new Error('Aura est actuellement indisponible.'); const room = await api(base, { name: $('name').value }); openRequested = true; await select(room.id); await rooms(); }, $('newRoom').querySelector('button')); };
@@ -488,7 +611,10 @@
   }
   $('older').onclick = () => task(async () => { loadingOlder = true; try { await loadOlder(); } finally { loadingOlder = false; } }, $('older'));
   $('newMessages').onclick = scrollBottom;
-  $('messages').addEventListener('scroll', () => { const log = $('messages'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) $('newMessages').hidden = true; });
+  $('messages').addEventListener('scroll', () => { const log = $('messages'); const gap = log.scrollHeight - log.scrollTop - log.clientHeight; stuck = gap < 100; if (gap < 80) $('newMessages').hidden = true; });
+  // Clavier du téléphone ouvert ou fermé : la conversation reste collée au dernier message.
+  const keepBottom = () => { if (stuck && current) requestAnimationFrame(scrollBottom); };
+  window.visualViewport?.addEventListener('resize', keepBottom); window.addEventListener('resize', keepBottom);
   function schedule() {
     clearTimeout(pollTimer);
     const delay = document.hidden ? 15000 : current?.state === 'active' ? (suggestion?.state === 'pending' ? 600 : 1500) : 5000;

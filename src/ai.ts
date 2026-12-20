@@ -19,6 +19,7 @@ import { aiTurn, aiTurnCurrent, clearAiTyping, sendAiMessage, setAiPaused, stopA
 export { typingRooms } from './ai-control';
 import { mockReply, DISTRESS_RE } from './laura-persona';
 import { activePersona } from './persona-store';
+import { readNotes, notesContext } from './client-notes';
 import { classify, situation, relationOf, fallbackGreeting, clientTutoie, nowContext, cleanStockPhrases, addressesWithVous, addressesWithTu, stripPeriods, stripLeadingGreeting, FOREIGN_RE, stripForeignWords, isRecent, RECENT_CONTINUE_H, RE_H, usesTu, softenDates, lauraEmojis, isCardDrawResult, type Profile, type GiftAnswer } from './ai-brain';
 export type { Profile } from './ai-brain';
 
@@ -368,6 +369,8 @@ export async function clientProfile(db: SupabaseClient, room: Room): Promise<Pro
 export async function clientMemory(db: SupabaseClient, room: Room): Promise<string> {
   if (!room.user_id) return '';
   const parts: string[] = [];
+  const known = notesContext(await readNotes(db, room.user_id));
+  if (known) parts.push(known);
   const { data: cons } = await db.from('consultations').select('service,message,response,created_at,answered_at')
     .eq('user_id', room.user_id).not('response', 'is', null).order('created_at', { ascending: false }).limit(6);
   for (const c of (cons ?? []).reverse()) {
@@ -381,6 +384,19 @@ export async function clientMemory(db: SupabaseClient, room: Room): Promise<stri
     if (lines.length) parts.push('[Chats précédents]\n' + lines.join('\n'));
   }
   return clip(parts.join('\n\n'), 9000);
+}
+
+/** Fin de conversation : résumé pour les notes d'Aura (ce qui a été dit, ce qu'elle a vu, ce qui reste à suivre). */
+export async function summarizeConversation(history: Array<{ sender: 'client' | 'laura'; body: string; created_at: string }>, name: string, previous: string): Promise<string> {
+  if (aiConfig().provider === 'mock') return '';
+  const transcript = history.map((m) => `${m.sender === 'client' ? name || 'Cliente' : 'Aura'} : ${clip(String(m.body).replace(/\s+/g, ' '), 600)}`).join('\n');
+  const system = 'Tu aides Aura, voyante, à garder des notes sur ses clientes. Tu écris en français, pour Aura seulement, de façon factuelle et brève. '
+    + 'Résume la conversation de chat ci-dessous en 4 à 7 puces courtes commençant par « - » : la situation et la question de la personne, les prénoms et dates de naissance donnés, '
+    + 'ce qu’Aura a vu ou annoncé (avec les délais), l’état émotionnel de la personne, et ce qu’il faudra suivre la prochaine fois. '
+    + 'N’invente rien. Pas de titre, pas de formule de politesse.';
+  const user = (previous.trim() ? `Résumé de la conversation précédente (pour le contexte, ne pas le recopier) :\n${clip(previous, 1500)}\n\n` : '')
+    + `Conversation du ${day(history[0]?.created_at ?? new Date().toISOString())} avec ${name || 'la cliente'} :\n${clip(transcript, 14000)}`;
+  return callModel([{ role: 'system', content: system }, { role: 'user', content: user }], 500, 0.4);
 }
 
 async function callModel(messages: Array<{ role: string; content: string }>, maxTokens: number, temperature: number): Promise<string> {

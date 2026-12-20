@@ -4,17 +4,19 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
   <title>Conversations d’Aura · Aura Intuitive</title>
-  <link rel="stylesheet" href="/chat.css?v=grok3">
+  <link rel="stylesheet" href="/chat.css?v=req1">
 </head>
 <body data-chat-admin="true">
   <main class="chat-app">
     <header class="app-header"><a class="brand" href="/" target="_top"><span aria-hidden="true">✦</span> Aura Intuitive</a><a class="back-link" href="/admin" target="_top">Administration</a></header>
     <div class="app-intro"><div><p class="eyebrow">ESPACE AURA</p><h1>À votre écoute.</h1></div><p>Un espace pour accueillir chaque conversation.</p></div>
     <p id="error" class="chat-error" role="alert" hidden></p>
+    <section id="requests" class="requests" aria-live="assertive" aria-label="Demandes de consultation" hidden></section>
     <div class="chat-shell">
       <aside class="sidebar" id="sidebar" aria-label="Vos conversations">
         <div class="sidebar-heading"><h2>Conversations</h2><button id="historyToggle" class="text-button mobile-only" type="button" aria-expanded="false" aria-controls="historyPanel">Historique</button></div>
         <div class="presence-card"><span class="presence-dot" id="presenceDot" aria-hidden="true"></span><p id="status" role="status">Connexion à votre espace…</p></div>
+        <button id="soundToggle" class="sound-toggle" type="button" data-state="locked">🔔 Touchez ici pour activer le son des demandes</button>
         <fieldset id="lauraStatus" class="status-switch"><legend>Mon statut sur le site</legend>
           <label class="status-online"><input type="radio" name="lauraStatus" value="online" id="statusOnline"><span><i aria-hidden="true"></i>En ligne</span></label>
           <label class="status-busy"><input type="radio" name="lauraStatus" value="busy" id="statusBusy"><span><i aria-hidden="true"></i>Occupée</span></label>
@@ -28,6 +30,7 @@
         <header class="conversation-header"><button id="backToList" class="text-button back-button mobile-only" type="button" aria-label="Revenir aux conversations">‹</button><div class="person"><span class="avatar" aria-hidden="true">✧</span><div><h2 id="roomName">Conversation</h2><p id="roomSubtitle">Votre guidance personnelle</p></div></div><div class="session-badge" id="sessionBadge">En attente</div></header>
         <div class="credit-bar"><div><span class="credit-label">TEMPS DISPONIBLE</span><strong id="timer" aria-label="Crédit restant">00:00</strong><span class="rate-label">Prépayé · 12 min pour 20 €</span></div><div class="session-actions"><span class="gift"><label class="sr-only" for="giftMinutes">Minutes à offrir</label><select id="giftMinutes"><option value="2">2 min</option><option value="5" selected>5 min</option><option value="10">10 min</option></select><button id="gift" class="secondary-button" type="button">Offrir</button></span><button id="start" class="primary-button" type="button">Accueillir</button><button id="stop" class="text-button" type="button" disabled>Pause</button></div></div>
         
+        <details id="notesPanel" class="notes-panel" hidden><summary><span class="notes-title">📝 Notes sur <b id="notesName"></b></span><small id="notesMeta"></small></summary><div class="notes-body"><div class="notes-summary"><p class="notes-label">Dernière conversation · résumé de Grok</p><div id="notesSummary"></div></div><label class="notes-label" for="notesText">Mes notes</label><textarea id="notesText" maxlength="5000" rows="4" placeholder="Prénoms, dates de naissance, situation, ce qu’il faudra suivre…"></textarea><p id="notesSaved" class="notes-saved" role="status"></p></div></details>
         <p id="sessionHint" class="session-hint" role="status">Votre temps reste disponible tant qu’Aura n’a pas accepté l’échange.</p>
         <div class="message-area"><button id="older" class="text-button older-button" type="button">Voir les messages précédents</button><div id="messages" class="chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages de la conversation"></div><p id="typing" class="typing" hidden aria-live="polite"><span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>L’IA écrit…</p><button id="newMessages" class="new-messages" type="button" hidden>Nouveaux messages</button></div>
         <div id="aiPanel" class="ai-panel" hidden><div class="ai-panel-head"><strong>Contrôle de la conversation</strong><span id="aiState" role="status" aria-live="polite"></span><button id="aiToggle" type="button" class="secondary-button">Prendre la main</button></div><p id="aiHint" class="ai-draft">Vous pouvez suivre les messages sans interrompre le bot.</p><div id="aiSuggest" class="ai-suggest" hidden><div class="ai-suggest-head"><span class="ai-spark" aria-hidden="true">✦</span><strong>Proposition de Grok</strong><button id="aiRetry" type="button" class="ai-link">↻ Autre proposition</button></div><div id="aiSuggestBody" class="ai-suggest-body" aria-live="polite"></div><div id="aiActions" class="ai-suggest-actions"><button id="aiSend" type="button" class="primary-button ai-send">Envoyer<kbd>Ctrl ↵</kbd></button><button id="aiEdit" type="button" class="secondary-button">Modifier</button><button id="aiDismiss" type="button" class="ai-link ai-dismiss">Supprimer</button></div></div></div>
@@ -35,5 +38,5 @@
         <footer class="conversation-footer"><span></span><details><summary>Comment le temps est-il calculé ?</summary><p>20 € les 12 minutes, décomptées à la seconde pendant l’échange. Une pause conserve le crédit restant. En cas de coupure, le compteur s’arrête au plus tard 30 secondes après le dernier signal de présence.</p></details></footer>
       </section>
     </div><p class="app-footnote">✦ Aura Intuitive · Avec lumière et bienveillance</p>
-  </main><script src="/chat.js?v=grok1" defer></script>
+  </main><script src="/chat.js?v=req1" defer></script>
 </body></html>

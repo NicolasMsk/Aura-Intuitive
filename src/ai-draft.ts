@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { DRAFT_DISMISSED, DRAFT_FAILED, DRAFT_SENT, humanize, nextPartDelayMs, requestIdFor, splitParts } from './ai';
+import { DRAFT_DISMISSED, DRAFT_FAILED, DRAFT_SENT, GIFT_RE, humanize, nextPartDelayMs, requestIdFor, splitParts } from './ai';
 import { stripPeriods } from './ai-brain';
 import { typingRooms } from './ai-control';
 
@@ -19,7 +19,9 @@ export const draftParts = (body: string) => humanize(splitParts(body)).map(strip
 
 /** Ce que la console affiche pour le dernier message de la cliente. Rien quand Aura a déjà répondu. */
 export async function draftView(db: SupabaseClient, messages: Msg[], paused: boolean): Promise<DraftView | null> {
-  const last = messages[messages.length - 1];
+  // La pastille « minutes offertes » n'est pas une réponse : la proposition reste affichée.
+  const shown = messages.filter((m) => !GIFT_RE.test(m.body));
+  const last = shown[shown.length - 1];
   if (paused || last?.sender !== 'client') return null;
   const { data } = await db.from('ai_drafts').select('body,provider').eq('client_message_id', last.id).maybeSingle();
   if (!data) return { state: 'pending', client_message_id: last.id };
@@ -31,9 +33,9 @@ export async function draftView(db: SupabaseClient, messages: Msg[], paused: boo
 
 /** La proposition ne vaut que pour le dernier message de la cliente, sans réponse d'Aura depuis. */
 async function current(db: SupabaseClient, roomId: string, clientMessageId: string): Promise<void> {
-  const { data } = await db.from('chat_messages').select('id,sender').eq('room_id', roomId)
-    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1);
-  const last = (data ?? [])[0] as Msg | undefined;
+  const { data } = await db.from('chat_messages').select('id,sender,body').eq('room_id', roomId)
+    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(5);
+  const last = ((data ?? []) as Msg[]).find((m) => !GIFT_RE.test(m.body ?? ''));
   if (!last || last.id !== clientMessageId || last.sender !== 'client') {
     throw new DraftError(last?.sender === 'client' ? 'La cliente vient d’écrire : une nouvelle proposition arrive.' : 'Une réponse est déjà partie pour ce message.');
   }

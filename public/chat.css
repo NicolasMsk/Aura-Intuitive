@@ -207,3 +207,58 @@
 @media (max-width:640px){.ai-suggest{padding:10px 11px;gap:8px}.ai-suggest-body{max-height:26vh}.ai-suggest-actions .primary-button,.ai-suggest-actions .secondary-button{min-height:36px;padding:6px 14px}}
 .ai-panel.is-draft{margin-inline:26px}
 @media (max-width:640px){.ai-panel.is-draft{margin-inline:12px}}
+/* Demande de consultation : impossible à manquer, Accepter / Refuser en un geste */
+.requests{position:sticky;top:12px;z-index:60;display:grid;gap:12px;margin:0 0 18px}
+.requests[hidden]{display:none}
+.request-card{display:flex;align-items:center;gap:22px;padding:22px 26px;border-radius:20px;border:2px solid #e2bc87;background:linear-gradient(135deg,#3a2230,#26161f);box-shadow:0 18px 50px #000a,0 0 0 6px #e2bc8722;animation:request-in .35s ease-out,request-glow 2s ease-in-out infinite}
+.request-bell{flex:none;display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:#e2bc87;font-size:1.9rem;animation:request-ring 1.6s ease-in-out infinite}
+.request-text{flex:1;min-width:0}
+.request-eyebrow{margin:0 0 4px;font-size:.75rem;letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:var(--gold)}
+.request-text h2{margin:0;font:400 1.75rem/1.2 Georgia,serif;color:var(--text);overflow-wrap:anywhere}
+.request-meta{margin:6px 0 0;color:var(--muted);font-size:.95rem}
+.request-note{margin:6px 0 0;color:#f0c27a;font-size:.875rem}
+.request-actions{flex:none;display:flex;gap:10px}
+.request-actions button{min-height:54px;padding:12px 28px;font-size:1.05rem;font-weight:700;border-radius:999px;width:auto;margin:0}
+.request-accept{background:#7fd19b;color:#123321;border:0;box-shadow:0 8px 24px #7fd19b44}
+.request-accept:disabled{opacity:.45;box-shadow:none}
+@keyframes request-in{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
+@keyframes request-glow{50%{box-shadow:0 18px 50px #000a,0 0 0 12px #e2bc8710}}
+@keyframes request-ring{0%,60%,100%{transform:rotate(0)}10%,30%{transform:rotate(-14deg)}20%,40%{transform:rotate(14deg)}}
+@media(prefers-reduced-motion:reduce){.request-card,.request-bell{animation:none}}
+@media(max-width:760px){
+  .requests{position:fixed;top:8px;left:8px;right:8px;margin:0}
+  .request-card{flex-wrap:wrap;gap:12px 14px;padding:16px}
+  .request-bell{width:46px;height:46px;font-size:1.4rem}
+  .request-text h2{font-size:1.3rem}
+  .request-actions{width:100%}
+  .request-actions button{flex:1;min-height:52px}
+}
+.sound-toggle{width:100%;margin:10px 0 0;padding:10px 14px;border-radius:12px;border:1px solid #604054;background:#e2bc870a;color:var(--muted);font-size:.85rem;text-align:left;cursor:pointer}
+.sound-toggle[data-state=locked]{border-color:#e2bc87;color:var(--gold);background:#e2bc8718;font-weight:600}
+.sound-toggle[data-state=on]{color:#9fe0b4;border-color:#7fd19b55}
+/* Notes sur la cliente */
+.notes-panel{margin:10px 26px 0;border:1px solid var(--line);border-radius:14px;background:#e2bc8706}
+.notes-panel[hidden]{display:none}
+.notes-panel summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;cursor:pointer;list-style:none;font-size:.875rem;color:var(--text)}
+.notes-panel summary::-webkit-details-marker{display:none}
+.notes-panel summary::after{content:'▾';color:var(--muted);transition:transform .2s}
+.notes-panel[open] summary::after{transform:rotate(180deg)}
+.notes-panel summary small{margin-left:auto;color:var(--muted);font-size:.75rem}
+.notes-body{display:grid;gap:8px;padding:0 14px 14px;max-height:42vh;overflow-y:auto;overscroll-behavior:contain}
+.notes-label{margin:4px 0 0;font-size:.7rem;letter-spacing:.14em;text-transform:uppercase;color:var(--gold)}
+.notes-summary p{margin:4px 0;font-size:.875rem;line-height:1.45;color:var(--text)}
+.notes-summary .notes-empty{color:var(--muted)}
+.notes-body textarea{width:100%;min-height:84px;resize:vertical;padding:10px 12px;border-radius:10px;border:1px solid #604054;background:#130b10;color:var(--text);font:inherit;font-size:.875rem}
+.notes-saved{margin:0;min-height:1em;font-size:.75rem;color:var(--muted)}
+@media(max-width:760px){.notes-panel{margin:8px 12px 0}body.in-conversation .notes-panel summary{padding:8px 12px}}
+/* Téléphone, clavier ouvert : on garde la place pour les messages */
+@media(max-width:760px) and (max-height:620px){
+  body.in-conversation .session-hint,body.in-conversation .notes-panel,body.in-conversation .ai-panel.is-draft .ai-panel-head{display:none}
+  body.in-conversation .conversation-header{padding:6px 12px}
+  body.in-conversation .conversation-header .avatar{display:none}
+  body.in-conversation .ai-suggest-body{max-height:16vh}
+  body.in-conversation .composer-footer{display:none}
+}
+/* Minutes ajoutées par Aura : en vert, comme la pastille dans la conversation */
+.gift-toast{background:linear-gradient(135deg,#d8f7e2,#7fd19b);color:#123321;box-shadow:0 18px 50px #0009,0 0 40px #7fd19b66}
+.gift-plus{background:#1d5137;color:#e6ffee}
