@@ -160,7 +160,9 @@ startAiWorker(supabase, {
     });
   },
 });
-app.use('/api/chat', rateLimit({ windowMs: 60000, max: 150, standardHeaders: true, legacyHeaders: false }), liveChat.router);
+// Le chat interroge le serveur toutes les 0,6 à 1,5 s (≈ 160 requêtes/min pour la console d'Aura) :
+// la console d'Aura n'est pas limitée, et un client garde une large marge. Les envois ont leurs propres limites.
+app.use('/api/chat', rateLimit({ windowMs: 60000, max: 600, standardHeaders: true, legacyHeaders: false, skip: (req) => !!(req as any).session?.admin }), liveChat.router);
 
 // Static assets with cache (images, CSS, JS: 30 days)
 app.use('/images', express.static(path.join(__dirname, '..', 'public', 'images'), {

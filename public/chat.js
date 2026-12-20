@@ -12,7 +12,9 @@
   const setAside = new Set();
   // Téléphone : pas d'ouverture automatique du clavier (il écraserait la conversation).
   const coarse = matchMedia('(pointer:coarse)').matches;
-  let stuck = true, declinedRoom = null;
+  let stuck = true, declinedRoom = null, pollFailures = 0, draftBusy = false;
+  // Messages envoyés à la suite : chacun part dans l'ordre, sans jamais bloquer la saisie.
+  const sendQueue = []; let pumping = false;
   // Client silencieux : Aura le relance, puis la conversation se ferme (secondes données par le serveur).
   let idleLeft = null, idleAt = 0, idleRoom = null, typedAt = 0, closeAfterEnd = false;
   const embedded = new URLSearchParams(location.search).get('embed') === '1';
@@ -23,7 +25,7 @@
       headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(12000) });
     const data = await response.json();
-    if (!response.ok) { const err = new Error(response.status === 401 && admin ? 'Connectez-vous à l’administration avant d’ouvrir cet espace.' : data.error || 'Connexion impossible. Réessayez dans un instant.'); err.login = data.login === true; throw err; }
+    if (!response.ok) { const err = new Error(response.status === 401 && admin ? 'Connectez-vous à l’administration avant d’ouvrir cet espace.' : data.error || 'Connexion impossible. Réessayez dans un instant.'); err.status = response.status; err.login = data.login === true; throw err; }
     return data;
   }
   function showError(e) { $('error').textContent = e.message || String(e); $('error').hidden = false; }
@@ -43,7 +45,7 @@
   function updateInput() {
     $('charCount').textContent = $('message').value.length.toLocaleString('fr-FR') + ' / 2 000';
     $('message').style.height = 'auto'; $('message').style.height = Math.min($('message').scrollHeight, 160) + 'px';
-    $('sendButton').disabled = busy || !connected || current?.state !== 'active' || observingBot() || !$('message').value.trim();
+    $('sendButton').disabled = current?.state !== 'active' || observingBot() || !$('message').value.trim();
   }
   function observingBot() { return admin && currentAiMode === 'auto' && !current?.ai_paused; }
   function showCredit(show) { if (admin) return; $('creditPanel').hidden = !show; $('showCredit').setAttribute('aria-expanded', String(show)); }
@@ -53,8 +55,8 @@
     $('sessionBadge').textContent = STATE_LABEL[current.state] || 'En pause';
     $('sessionBadge').classList.toggle('active', active);
     $('sessionBadge').classList.toggle('ended', current.state === 'ended');
-    $('message').disabled = !active || !connected || observingBot();
-    $('message').placeholder = !connected ? 'Reconnexion en cours…' : observingBot() ? 'Prenez la main pour écrire vous-même…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Aura') + '…' : 'Votre échange n’a pas encore commencé…';
+    $('message').disabled = !active || observingBot();
+    $('message').placeholder = observingBot() ? 'Prenez la main pour écrire vous-même…' : active ? 'Votre message à ' + (admin ? 'votre client' : 'Aura') + '…' : 'Votre échange n’a pas encore commencé…';
     $('stop').disabled = busy || !active || !connected;
     // Le client peut démarrer avec le bot, même si Aura observe depuis sa console.
     if (!admin) { $('begin').hidden = !aiLive || active || !current.remaining_seconds; $('begin').disabled = busy || !connected; }
@@ -206,6 +208,7 @@
     const combined = new Map([...olderMessages, ...data.messages].map(m => [m.id, m]));
     messages = [...combined.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     if (outgoing && outgoing.room === selected) messages.push(outgoing.message);
+    for (const q of sendQueue) if (q.room === selected && !messages.some(m => m.id === q.message.id)) messages.push(q.message);
     $('typing').hidden = !data.typing;
     $('welcome').hidden = true; $('conversation').hidden = false; if (openRequested || current.state === 'active') document.body.classList.add('in-conversation');
     $('roomName').textContent = admin ? current.name : 'Aura';
@@ -287,8 +290,8 @@
         try { new Notification('Nouvelle demande de consultation', { body: fresh[0].name + ' souhaite vous parler', tag: 'aura-request', requireInteraction: true }); } catch {}
       }
     }
-    // Tant qu'une demande attend, le carillon revient toutes les 15 secondes.
-    if (reqs.length && !ringTimer) ringTimer = setInterval(() => { if (requestList.length) chime(); }, 15000);
+    // Tant qu'Aura n'a ni accepté ni refusé, ça sonne sans arrêt (toutes les 4 secondes).
+    if (reqs.length && !ringTimer) ringTimer = setInterval(() => { if (requestList.length) { chime(); try { navigator.vibrate?.([300, 120, 300]); } catch {} } }, 4000);
     if (!reqs.length && ringTimer) { clearInterval(ringTimer); ringTimer = null; }
     if (reqs.length && !sinceTimer) sinceTimer = setInterval(() => { for (const el of document.querySelectorAll('[data-since]')) el.textContent = since(requestSeen.get(el.dataset.since) || Date.now()); }, 1000);
     if (!reqs.length && sinceTimer) { clearInterval(sinceTimer); sinceTimer = null; }
@@ -403,7 +406,7 @@
     if (polling || loadingOlder) return;
     polling = true;
     try {
-      const status = await api('/api/chat/status'); connected = status.enabled; aiOn = !!status.ai; aiLive = !!status.ai_live;
+      const status = await api('/api/chat/status'); connected = status.enabled; pollFailures = 0; aiOn = !!status.ai; aiLive = !!status.ai_live;
       if (admin) { $('lauraStatus').disabled = !status.enabled; if (status.enabled) {
         // Le statut est celui enregistré sur le serveur : ouvrir la console ne le change pas.
         if (!synced) { mode = (await api('/api/chat/admin/presence')).status; available = mode !== 'offline'; synced = true;
@@ -426,8 +429,10 @@
     } catch (e) {
       // Compte obligatoire : sans connexion, on invite à se connecter au lieu d’afficher une erreur.
       if (e.login && !admin) { $('loginGate').hidden = false; $('newRoom').hidden = true; $('status').textContent = online ? 'Aura est disponible. Connectez-vous pour lui écrire.' : 'Connectez-vous pour retrouver vos conversations.'; return; }
+      // Un appel raté de temps en temps ne se voit pas : on ne signale qu'une vraie coupure (3 échecs de suite).
+      if (++pollFailures < 3 && navigator.onLine !== false) return;
       connected = false; $('presenceDot').classList.remove('online');
-      $('status').textContent = 'Connexion interrompue · Nouvelle tentative automatique';
+      $('status').textContent = 'Reconnexion en cours…';
       if (current) updateControls();
       if (!current) showError(e);
     } finally { polling = false; }
@@ -442,17 +447,18 @@
     });
     // Propositions de Grok : l'écran réagit tout de suite, le serveur confirme derrière.
     const draftAction = (d, action, onError) => {
-      const room = selected; if (!d || !room) return;
-      task(async () => {
+      const room = selected; if (!d || !room || draftBusy) return;
+      draftBusy = true; clearError();
+      (async () => {
         try {
           const data = await api(base + '/' + room + '/draft-' + action, { client_message_id: d.client_message_id });
           if (outgoing?.message.id.startsWith('pending-draft-')) outgoing = null; // la vraie bulle remplace la bulle provisoire
           if (room === selected) { render(data, action === 'send'); schedule(); }
         } catch (e) { onError?.(); await refresh(); throw e; }
-      });
+      })().catch(showError).finally(() => { draftBusy = false; });
     };
     $('aiSend').onclick = () => {
-      const d = suggestion; if (!d || d.state !== 'ready' || busy) return;
+      const d = suggestion; if (!d || d.state !== 'ready' || draftBusy) return;
       outgoing = { room: selected, message: { id: 'pending-draft-' + d.client_message_id, sender: 'laura', body: d.parts[0], created_at: new Date().toISOString(), pending: true } };
       messages = [...messages, outgoing.message]; paintMessages(true); setAside.add(d.client_message_id); paintSuggestion(null);
       draftAction(d, 'send', () => { setAside.delete(d.client_message_id); outgoing = null; messages = messages.filter(m => !m.pending); paintMessages(); });
@@ -460,7 +466,7 @@
     $('aiEdit').onclick = () => {
       const d = suggestion; if (!d || d.state !== 'ready') return;
       setAside.add(d.client_message_id); paintSuggestion(null);
-      const box = $('message'); box.value = d.parts.join('\n'); storeDraft(); updateInput(); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+      const box = $('message'); box.value = (box.value.trim() ? box.value.trimEnd() + '\n' : '') + d.parts.join('\n'); storeDraft(); updateInput(); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
     };
     $('aiDismiss').onclick = () => { const d = suggestion; if (!d) return; setAside.add(d.client_message_id); paintSuggestion(null); draftAction(d, 'dismiss', () => setAside.delete(d.client_message_id)); };
     $('aiRetry').onclick = () => { const d = suggestion; if (!d) return; paintSuggestion({ state: 'pending', client_message_id: d.client_message_id }); draftAction(d, 'retry'); };
@@ -470,7 +476,14 @@
       const previous = mode; mode = input.value; available = mode !== 'offline';
       try { await presence(); await refresh(); } catch (e) { mode = previous; available = mode !== 'offline'; for (const r of document.getElementsByName('lauraStatus')) r.checked = r.value === mode; throw e; }
     });
-    $('gift').onclick = () => task(async () => { const minutes = Number($('giftMinutes').value); render(await api(base + '/' + selected + '/gift', { minutes })); }, $('gift'));
+    // Offrir des minutes : seul le bouton attend, Aura continue d'écrire pendant ce temps.
+    $('gift').onclick = async () => {
+      const btn = $('gift'), room = selected; if (btn.disabled || !room) return;
+      const label = btn.textContent; btn.disabled = true; btn.textContent = '…';
+      try { const data = await api(base + '/' + room + '/gift', { minutes: Number($('giftMinutes').value) }); if (room === selected) render(data); btn.textContent = '✓ Offert'; await pause(1500); }
+      catch (e) { showError(e); }
+      finally { btn.textContent = label; btn.disabled = false; }
+    };
     soundUi();
     // Le navigateur n'autorise le son qu'après un geste d'Aura : le premier toucher l'active.
     const unlock = () => { if (soundOn) audio(); };
@@ -584,22 +597,33 @@
   });
   $('message').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!$('sendButton').disabled) $('send').requestSubmit(); } });
   $('send').onsubmit = e => { e.preventDefault();
-    const body = $('message').value.trim(); if (!body || !selected || current?.state !== 'active' || outgoing || busy || observingBot()) return;
-    const room = selected, originalDraft = $('message').value;
-    if (!pending || pending.body !== body || pending.room !== room) pending = { body, room, request_id: crypto.randomUUID() };
-    outgoing = { room, message: { id: 'pending-' + pending.request_id, sender: admin ? 'laura' : 'client', body, created_at: new Date().toISOString(), pending: true } };
-    messages = [...messages, outgoing.message]; paintMessages(true);
-    $('message').value = ''; storeDraft(); updateInput(); $('message').focus();
-    task(async () => {
-      try { await api(base + '/' + room + '/messages', { body: pending.body, request_id: pending.request_id }); pending = null; }
-      catch (err) {
-        outgoing = null; messages = messages.filter(m => !m.pending); paintMessages();
-        if (selected === room && !$('message').value) { $('message').value = originalDraft; storeDraft(); updateInput(); }
-        throw err;
-      }
-      outgoing = null; await refresh(); scrollBottom(); schedule();
-    });
+    const body = $('message').value.trim(); if (!body || !selected || current?.state !== 'active' || observingBot()) return;
+    const room = selected, request_id = crypto.randomUUID();
+    const message = { id: 'pending-' + request_id, sender: admin ? 'laura' : 'client', body, created_at: new Date().toISOString(), pending: true };
+    sendQueue.push({ room, body, request_id, message, tries: 0 });
+    messages = [...messages, message]; paintMessages(true);
+    $('message').value = ''; storeDraft(); updateInput(); if (!coarse) $('message').focus();
+    pumpSends();
   };
+  async function pumpSends() {
+    if (pumping) return; pumping = true;
+    try {
+      while (sendQueue.length) {
+        const item = sendQueue[0];
+        try { await api(base + '/' + item.room + '/messages', { body: item.body, request_id: item.request_id }); sendQueue.shift(); }
+        catch (err) {
+          // Coupure passagère : nouvel essai tout seul, avec le même identifiant (jamais de message en double).
+          const transient = !err.status || err.status === 429 || err.status >= 500;
+          if (transient && ++item.tries < 8) { await pause(Math.min(4000, 700 * item.tries)); continue; }
+          sendQueue.shift(); messages = messages.filter(m => m.id !== item.message.id); paintMessages();
+          // Le texte n'est jamais perdu : il revient dans la zone de saisie.
+          if (item.room === selected) { const box = $('message'); box.value = item.body + (box.value.trim() ? '\n' + box.value : ''); storeDraft(); updateInput(); }
+          showError(err);
+        }
+      }
+    } finally { pumping = false; }
+    await refresh(); schedule();
+  }
   async function loadOlder() {
     const first = messages[0]; if (!first) return [];
     const id = selected;

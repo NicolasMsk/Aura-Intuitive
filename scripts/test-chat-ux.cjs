@@ -50,7 +50,7 @@ async function fixture({ admin = false, active = false, enabled = true, failSend
         data = snapshot();
       }
       else if (url.endsWith('/messages')) {
-        if (failSend) return { ok: false, status: 503, json: async () => ({ error: 'Test: connexion interrompue' }) };
+        if (failSend) return { ok: false, status: failSend === true ? 409 : failSend, json: async () => ({ error: 'Test: envoi refusé' }) };
         const payload = JSON.parse(options.body);
         history.push({ id: String(++messageNumber), sender: admin ? 'laura' : 'client', body: payload.body, created_at: '2026-11-27T10:01:00Z' }); data = {};
       } else if (url.endsWith('/stop')) { room.state = 'paused'; data = room; }
@@ -92,6 +92,20 @@ async function run() {
   failed.elements.send.onsubmit({ preventDefault() {} }); await failed.flush();
   assert.equal(failed.elements.message.value, 'Mon brouillon', 'Failed send keeps draft');
   assert.equal(failed.elements.error.hidden, false);
+  // Coupure passagère (503, 429, réseau) : le message reste affiché, nouvel essai automatique, la saisie reste libre.
+  const flaky = await fixture({ active: true, failSend: 503 });
+  flaky.elements.message.value = 'Tu es là ?'; flaky.elements.message.handlers.input();
+  flaky.elements.send.onsubmit({ preventDefault() {} }); await flaky.flush();
+  assert.equal(flaky.elements.message.value, '', 'The composer stays free during a transient failure');
+  assert.equal(flaky.elements.message.disabled, false, 'Nothing blocks typing');
+  assert.equal(flaky.elements.error.hidden, true, 'No error shown for a transient failure');
+  assert.ok(JSON.stringify(flaky.elements.messages.children).includes('Tu es là ?'), 'The message stays in the conversation while it is retried');
+  assert.ok(flaky.timers.some(x => x.ms === 700), 'A retry is scheduled');
+  // Deux messages à la suite : le second n'attend pas, les deux sont affichés.
+  flaky.elements.message.value = 'Allô ?'; flaky.elements.message.handlers.input();
+  flaky.elements.send.onsubmit({ preventDefault() {} }); await flaky.flush();
+  assert.equal(flaky.elements.message.value, '', 'A second message is accepted at once');
+  assert.ok(JSON.stringify(flaky.elements.messages.children).includes('Allô ?'));
   const embedded = await fixture({ active: true, embedded: true });
   await embedded.windowHandlers.message({ origin: 'https://example.test', source: embedded.context.parent, data: { type: 'aura-chat-pause-and-close' } });
   await embedded.flush();
