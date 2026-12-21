@@ -38,7 +38,7 @@ const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '
 export const euros = (cents: number) => `${(cents / 100).toFixed(2).replace('.', ',').replace(',00', '')} €`;
 
 /** Petit e-mail d'alerte : un titre et quelques lignes « libellé : valeur ». */
-export function alertHtml(title: string, rows: Array<[string, unknown]>, appUrl: string): string {
+export function alertHtml(title: string, rows: Array<[string, unknown]>, appUrl: string, link: { path: string; label: string } = { path: '/admin.html', label: "Ouvrir l'admin" }): string {
   const lines = rows.filter(([, v]) => v !== undefined && v !== null && v !== '')
     .map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#8a7178">${esc(k)}</td><td style="padding:4px 0"><strong>${esc(v)}</strong></td></tr>`).join('');
   return `<!doctype html><html lang="fr"><body style="margin:0;padding:24px;background:#f6f0ec;font-family:Arial,sans-serif;color:#2b1a20">
@@ -46,7 +46,7 @@ export function alertHtml(title: string, rows: Array<[string, unknown]>, appUrl:
 <p style="margin:0 0 6px;color:#7b2d3f;font-size:13px">✦ Aura Intuitive · alerte</p>
 <h1 style="margin:0 0 14px;font-size:20px;color:#5c1a2e">${esc(title)}</h1>
 <table role="presentation" style="font-size:15px;border-collapse:collapse">${lines}</table>
-<p style="margin:18px 0 0;font-size:13px"><a href="${esc(appUrl)}/admin.html" style="color:#7b2d3f">Ouvrir l'admin</a></p>
+<p style="margin:18px 0 0;font-size:13px"><a href="${esc(appUrl)}${esc(link.path)}" style="color:#7b2d3f">${esc(link.label)}</a></p>
 </div></body></html>`;
 }
 

@@ -439,9 +439,13 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       ]);
       if (user && pk) {
         const isMinutes = pk.kind === 'minutes';
-        void notifyAdmins({ db, resend, from: emailFrom }, `Paiement ${euros(session.amount_total!)} : ${isMinutes ? `chat ${pk.minutes} min` : pk.name}`,
-          alertHtml(isMinutes ? 'Paiement · chat avec Aura' : 'Paiement · consultation', [['Offre', isMinutes ? `${pk.name} de chat` : pk.name], ['Montant', euros(session.amount_total!)],
-            ['Cliente', user.name], ['E-mail', user.email], ['Offre de bienvenue', welcome ? '+3 minutes offertes' : '']], appUrl));
+        // Achat de tchat : alerte bien visible, la cliente va demander une consultation dans la minute.
+        const subject = isMinutes ? `🔔 Tchat payé ${euros(session.amount_total!)} : ${user.name} va vous écrire` : `Paiement ${euros(session.amount_total!)} : ${pk.name}`;
+        void notifyAdmins({ db, resend, from: emailFrom }, subject,
+          alertHtml(isMinutes ? `${user.name} vient de payer le tchat` : 'Paiement · consultation', [['Offre', isMinutes ? `${pk.name} de chat` : pk.name], ['Montant', euros(session.amount_total!)],
+            ['Cliente', user.name], ['E-mail', user.email], ['Offre de bienvenue', welcome ? '+3 minutes offertes' : ''],
+            ['Solde de temps', isMinutes && typeof user.balance_seconds === 'number' ? `${Math.floor(user.balance_seconds / 60)} min` : '']], appUrl,
+            isMinutes ? { path: '/chat-admin', label: '→ Ouvrir la console du tchat' } : undefined));
         await sendMail(user.email, isMinutes ? `Vos ${pk.minutes} minutes sont créditées ✦` : `Confirmation : ${pk.name} ✦`, emailLayout('Merci pour votre achat',
           `<p>Bonjour ${esc(user.name)},</p>
            <table role="presentation" style="width:100%;border-collapse:collapse;margin:12px 0">

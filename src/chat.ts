@@ -272,7 +272,9 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
   const list=await withBalances(check(await db.from('chat_rooms').select('id,name,state,remaining_seconds,created_at,client_seen,user_id').order('created_at',{ascending:false}).limit(200)));
   // Demande de consultation : client présent sur sa page (signal de moins de 45 s), au moins 5 min de crédit, pas encore accueilli.
   const now=Date.now();
-  res.json(list.map((r:any)=>({...r,requesting:r.state==='waiting'&&(r.remaining_seconds??0)>=300&&!!r.client_seen&&now-Date.parse(r.client_seen)<45000})));
+  // Une cliente qui ouvre le tchat sans avoir payé (moins de 5 min de crédit) n'est pas une demande : la console ne la montre pas.
+  res.json(list.filter((r:any)=>!(r.state==='waiting'&&(r.remaining_seconds??0)<300))
+   .map((r:any)=>({...r,requesting:r.state==='waiting'&&(r.remaining_seconds??0)>=300&&!!r.client_seen&&now-Date.parse(r.client_seen)<45000})));
  }));
  // Admin uses :room rather than :id to avoid the visitor-only parameter hook.
  router.get('/admin/rooms/:room/history',wrap(async(req,res)=>{await older(req,res,String(req.params.room));}));
@@ -330,6 +332,12 @@ export function installChat(db: SupabaseClient, stripe: Stripe, appUrl: string, 
    if(!up.length){res.status(409).json({error:'Cette demande a déjà commencé ou est terminée.',snapshot:await adminSnapshot(id)});return;}
    declined.set(id,Date.now());res.json(await adminSnapshot(id));return;}
   if(!['start','stop'].includes(action)){res.status(400).json({error:'Action invalide.'});return;}
+  // Pas de consultation sans paiement : une cliente en attente doit avoir au moins 5 minutes de crédit.
+  if(action==='start'){
+   const room=check(await db.from('chat_rooms').select('id,state,remaining_seconds,user_id').eq('id',id).maybeSingle());
+   const [r]=room?await withBalances([room]):[null];
+   if(r&&r.state==='waiting'&&(r.remaining_seconds??0)<300){res.status(402).json({error:"Cette cliente n'a pas encore payé : la consultation ne peut pas commencer."});return;}
+  }
   // Mode proposition : Grok continue de proposer quand Aura accueille la cliente (sinon aucune proposition n'arrive).
   if(action==='start'&&aiConfig().mode!=='draft')await setAiPaused(db,id,true);
   res.json(await act(id,'laura',action));

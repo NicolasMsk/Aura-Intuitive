@@ -28,3 +28,13 @@ assert.ok(!html.includes('Vide'), 'une ligne vide est retirée');
   assert.equal(sent.length, before, 'aucune adresse lisible : aucun envoi');
   console.log('Alertes admin : destinataires, montants, échappement et pannes sans effet sur le paiement — OK');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// Alerte tchat : le lien ouvre la console du tchat.
+{
+  const assert = require('node:assert');
+  const n2 = require('../dist/admin-notify.js');
+  const h = n2.alertHtml('Léa vient de payer le tchat', [['Montant', '20 €']], 'https://x.fr', { path: '/chat-admin', label: '→ Ouvrir la console du tchat' });
+  assert.ok(h.includes('href="https://x.fr/chat-admin"') && h.includes('Ouvrir la console du tchat'));
+  assert.ok(n2.alertHtml('P', [], 'https://x.fr').includes('href="https://x.fr/admin.html"'));
+  console.log('ok lien console tchat');
+}
