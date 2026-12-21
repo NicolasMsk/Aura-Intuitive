@@ -238,30 +238,84 @@
   }
   // ── Demandes de consultation (console) : grande carte Accepter / Refuser, son, vibration et notification ──
   const requestSeen = new Map(); // id → moment où la demande est apparue ici
-  let audioCtx = null, soundOn = true, ringTimer = null, sinceTimer = null, requestList = [];
-  try { soundOn = localStorage.getItem('aura-request-sound') !== 'off'; } catch {}
+  // Le son des demandes est toujours actif sur la console : pas d'interrupteur pour le couper.
+  let audioCtx = null, bellEl = null, bellReady = false, ringTimer = null, sinceTimer = null, requestList = [];
+  const CHIME = [[1318.5, 0], [987.8, 0.2], [1318.5, 0.4], [1975.5, 0.6]];
   function audio() {
-    if (!audioCtx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; audioCtx = new C(); audioCtx.onstatechange = soundUi; }
-    if (audioCtx.state === 'suspended') audioCtx.resume().then(soundUi, () => {});
+    if (!audioCtx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; try { audioCtx = new C(); audioCtx.onstatechange = soundUi; } catch { return null; } }
+    if (audioCtx.state !== 'running' && audioCtx.state !== 'closed') audioCtx.resume().then(soundUi, () => {});
     return audioCtx;
   }
-  // Carillon de trois notes, assez fort pour être entendu dans la pièce.
-  function chime() {
-    if (!soundOn) return;
-    const ctx = audio(); if (!ctx || ctx.state !== 'running') { soundUi(); return; }
+  // Même carillon en fichier audio : joue même quand le navigateur a mis la page en sommeil.
+  function bellUrl() {
+    const rate = 22050, len = Math.floor(rate * 1.8), data = new Int16Array(len);
+    for (const [f, d] of CHIME) {
+      const start = Math.floor(d * rate);
+      for (let i = 0; i < rate * 1.15 && start + i < len; i++) {
+        const t = i / rate, env = Math.min(1, t / 0.02) * Math.exp(-t * 5.5);
+        data[start + i] = Math.max(-32767, Math.min(32767, data[start + i] + Math.sin(2 * Math.PI * f * t) * env * 12000));
+      }
+    }
+    const buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + len * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, len * 2, true);
+    new Int16Array(buf, 44).set(data);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+  // Appelé à chaque geste d'Aura : garde le son déverrouillé pour toute la session.
+  function unlockSound() {
+    audio();
+    try {
+      if (!bellEl && typeof Audio === 'function') { bellEl = new Audio(bellUrl()); bellEl.preload = 'auto'; }
+      if (bellEl && !bellReady) { bellEl.muted = true; const p = bellEl.play(); if (p && p.then) p.then(() => { bellEl.pause(); bellEl.currentTime = 0; bellEl.muted = false; bellReady = true; soundUi(); }, () => { bellEl.muted = false; }); }
+    } catch {}
+  }
+  function playBell() {
+    if (!bellEl) return false;
+    try { bellEl.muted = false; bellEl.currentTime = 0; const p = bellEl.play(); if (p && p.catch) p.catch(() => {}); return true; } catch { return false; }
+  }
+  function playOscillators(ctx) {
     const t0 = ctx.currentTime + 0.02;
-    for (const [f, d] of [[1318.5, 0], [987.8, 0.2], [1318.5, 0.4], [1975.5, 0.6]]) {
+    for (const [f, d] of CHIME) {
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.type = 'sine'; o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(0.4, t0 + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 1.1);
       o.connect(g); g.connect(ctx.destination); o.start(t0 + d); o.stop(t0 + d + 1.15);
     }
   }
+  // Carillon de quatre notes, assez fort pour être entendu dans la pièce. Si le navigateur a endormi le son,
+  // on le réveille d'abord ; s'il refuse, on joue le fichier audio.
+  async function chime() {
+    const ctx = audio();
+    if (ctx && ctx.state !== 'running') { try { await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 400))]); } catch {} }
+    if (ctx && ctx.state === 'running') playOscillators(ctx);
+    else playBell();
+    soundUi();
+  }
   function soundUi() {
     const b = $('soundToggle'); if (!b) return;
-    const locked = soundOn && (!audioCtx || audioCtx.state !== 'running');
-    b.dataset.state = !soundOn ? 'off' : locked ? 'locked' : 'on';
-    b.textContent = !soundOn ? '🔕 Son des demandes coupé · réactiver' : locked ? '🔔 Touchez ici pour activer le son des demandes' : '🔔 Son des demandes activé';
+    const locked = !bellReady && (!audioCtx || audioCtx.state !== 'running');
+    b.dataset.state = locked ? 'locked' : 'on';
+    b.textContent = locked ? '🔔 Touchez ici pour activer le son des demandes' : '🔔 Son des demandes activé';
+    const alert = $('soundAlert'); if (alert) alert.hidden = !locked;
+  }
+  // Minuteries de la console dans un worker : le navigateur ne les ralentit pas quand l'onglet est en arrière-plan.
+  const bgTimer = (() => {
+    try {
+      if (typeof Worker !== 'function' || typeof Blob !== 'function' || !admin) return null;
+      const w = new Worker(URL.createObjectURL(new Blob(['const t={};onmessage=e=>{const[i,ms]=e.data;clearTimeout(t[i]);delete t[i];if(ms>=0)t[i]=setTimeout(()=>{delete t[i];postMessage(i)},ms)}'], { type: 'text/javascript' })));
+      let n = 0; const cbs = new Map();
+      w.onmessage = e => { const f = cbs.get(e.data); cbs.delete(e.data); if (f) f(); };
+      return { set(f, ms) { const i = ++n; cbs.set(i, f); w.postMessage([i, ms]); return i; }, clear(i) { if (cbs.delete(i)) w.postMessage([i, -1]); } };
+    } catch { return null; }
+  })();
+  const later = (f, ms) => bgTimer ? { w: bgTimer.set(f, ms) } : { t: setTimeout(f, ms) };
+  const cancelLater = h => { if (!h) return; if (h.w) bgTimer.clear(h.w); else clearTimeout(h.t); };
+  function ringLoop() { ringTimer = later(() => { ringTimer = null; if (requestList.length) { chime(); try { navigator.vibrate?.([300, 120, 300]); } catch {} ringLoop(); } }, 4000); }
+  // Garde l'écran allumé tant que la console est affichée, pour que le téléphone ne coupe pas le son.
+  let wakeLock = null;
+  async function keepAwake() {
+    try { if (admin && !document.hidden && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener?.('release', () => { wakeLock = null; }); } } catch { wakeLock = null; }
   }
   const since = at => { const s = Math.max(0, Math.floor((Date.now() - at) / 1000)); return s < 10 ? 'à l’instant' : s < 60 ? 'il y a ' + s + ' s' : 'il y a ' + Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + String(s % 60).padStart(2, '0') + ' s' : ''); };
   function requestCard(r, othersActive) {
@@ -312,8 +366,8 @@
       }
     }
     // Tant qu'Aura n'a ni accepté ni refusé, ça sonne sans arrêt (toutes les 4 secondes).
-    if (reqs.length && !ringTimer) ringTimer = setInterval(() => { if (requestList.length) { chime(); try { navigator.vibrate?.([300, 120, 300]); } catch {} } }, 4000);
-    if (!reqs.length && ringTimer) { clearInterval(ringTimer); ringTimer = null; }
+    if (reqs.length && !ringTimer) ringLoop();
+    if (!reqs.length && ringTimer) { cancelLater(ringTimer); ringTimer = null; }
     if (reqs.length && !sinceTimer) sinceTimer = setInterval(() => { for (const el of document.querySelectorAll('[data-since]')) el.textContent = since(requestSeen.get(el.dataset.since) || Date.now()); }, 1000);
     if (!reqs.length && sinceTimer) { clearInterval(sinceTimer); sinceTimer = null; }
   }
@@ -556,16 +610,17 @@
     $('giftEnd').onclick = () => giveMinutes('end');
     soundUi();
     // Le navigateur n'autorise le son qu'après un geste d'Aura : le premier toucher l'active.
-    const unlock = () => { if (soundOn) audio(); };
-    document.addEventListener('pointerdown', unlock, true); document.addEventListener('keydown', unlock, true);
+    // Chaque geste d'Aura (toucher, clic, touche) garde le son déverrouillé ; le retour sur l'onglet le réveille.
+    for (const ev of ['pointerdown', 'touchstart', 'keydown']) document.addEventListener(ev, unlockSound, true);
+    const wake = () => { if (audioCtx) audio(); soundUi(); keepAwake(); };
+    document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake); window.addEventListener('pageshow', wake);
+    keepAwake();
     $('soundToggle').onclick = () => {
-      const locked = soundOn && (!audioCtx || audioCtx.state !== 'running');
-      if (!locked) soundOn = !soundOn;
-      try { localStorage.setItem('aura-request-sound', soundOn ? 'on' : 'off'); } catch {}
-      if (soundOn) { audio(); setTimeout(chime, 150); }
+      unlockSound(); setTimeout(chime, 150);
       if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
       soundUi();
     };
+    if ($('soundAlert')) $('soundAlert').onclick = () => $('soundToggle').onclick();
     $('notesText').addEventListener('input', () => { notesDirty = true; $('notesSaved').textContent = ''; clearTimeout(notesTimer); notesTimer = setTimeout(saveNotes, 1200); });
     $('notesText').addEventListener('blur', saveNotes);
     $('start').onclick = () => task(async () => { await api(base + '/' + selected + '/start', {}); await refresh(); if (!coarse) $('message').focus(); }, $('start'));
@@ -709,9 +764,11 @@
   const keepBottom = () => { if (stuck && current) requestAnimationFrame(scrollBottom); };
   window.visualViewport?.addEventListener('resize', keepBottom); window.addEventListener('resize', keepBottom);
   function schedule() {
-    clearTimeout(pollTimer);
-    const delay = document.hidden ? 15000 : current?.state === 'active' ? (suggestion?.state === 'pending' ? 600 : 1500) : 5000;
-    pollTimer = setTimeout(async () => { await refresh(); schedule(); }, delay);
+    if (pollTimer && typeof pollTimer === 'object') cancelLater(pollTimer); else clearTimeout(pollTimer);
+    // Console d'Aura : même en arrière-plan, on regarde les demandes toutes les 5 s.
+    const delay = admin ? (current?.state === 'active' ? (suggestion?.state === 'pending' ? 600 : 1500) : 5000) : document.hidden ? 15000 : current?.state === 'active' ? 1500 : 5000;
+    const run = async () => { await refresh(); schedule(); };
+    pollTimer = admin ? later(run, delay) : setTimeout(run, delay);
   }
   async function init() {
     if (!admin) {

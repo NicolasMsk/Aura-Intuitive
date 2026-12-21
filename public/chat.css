@@ -281,3 +281,5 @@
 .ai-older-card .ai-bubble{font-size:.85rem;padding:6px 10px}
 .ai-older-card .ai-suggest-actions button{min-height:34px;padding:5px 14px;font-size:.8125rem}
 @media(max-width:760px) and (max-height:620px){body.in-conversation .ai-older{display:none}}
+.sound-alert{position:sticky;top:8px;z-index:40;display:block;width:100%;margin:0 0 12px;padding:14px 18px;border-radius:14px;border:2px solid #e2bc87;background:#3a2412;color:#ffd9a0;font-weight:700;font-size:1rem;text-align:center;cursor:pointer;box-shadow:0 6px 24px #0008;animation:soundPulse 1.6s ease-in-out infinite}
+@keyframes soundPulse{50%{border-color:#ffd9a0;box-shadow:0 6px 30px #e2bc8755}}
