@@ -96,3 +96,28 @@ test('welcome offer: +3 minutes on the first chat purchase only, and the gift po
     assert.equal(await account.welcomeFor(uid, 'cs_second'), false, 'No gift popup on later payments');
   } finally { await new Promise((r) => server.close(r)); }
 });
+
+test('Christmas offer: 10 chat minutes on every new account while the offer runs', async () => {
+  const state = { users: [], consultations: [], transactions: [] };
+  const mails = [];
+  const account = installAccount({ db: fakeDb(state), stripe: {}, resend: { emails: { send: async (m) => { mails.push(m); return { data: { id: 'm' }, error: null }; } } },
+    appUrl: 'https://aura.test', emailFrom: 'a@aura.test', secure: false });
+  const app = express(); app.use(express.json()); app.use('/api/account', account.router);
+  const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+  const post = (body) => fetch(`http://127.0.0.1:${server.address().port}/api/account/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const prev = process.env.CHRISTMAS_GIFT_UNTIL;
+  try {
+    process.env.CHRISTMAS_GIFT_UNTIL = new Date(Date.now() + 86400000).toISOString();
+    const res = await post({ email: 'noel@x.test', name: 'Noëlle', password: 'un mot de passe', cgv: true });
+    const data = await res.json();
+    assert.equal(data.christmas_minutes, 10);
+    const u = state.users.find((x) => x.email === 'noel@x.test');
+    assert.equal(u.balance_seconds, 600);
+    assert.deepEqual(state.transactions.map((t) => [t.kind, t.seconds_delta, t.stripe_session_id]), [['adjustment', 600, 'noel2026:' + u.id]]);
+    assert.match(mails[0].html, /Offre spéciale Noël : 10 minutes de tchat/);
+    process.env.CHRISTMAS_GIFT_UNTIL = new Date(Date.now() - 1000).toISOString();
+    const late = await (await post({ email: 'tard@x.test', name: 'Tard', password: 'un mot de passe', cgv: true })).json();
+    assert.equal(late.christmas_minutes, 0, 'After the offer ends: nothing');
+    assert.equal(state.users.find((x) => x.email === 'tard@x.test').balance_seconds, 0);
+  } finally { if (prev === undefined) delete process.env.CHRISTMAS_GIFT_UNTIL; else process.env.CHRISTMAS_GIFT_UNTIL = prev; await new Promise((r) => server.close(r)); }
+});

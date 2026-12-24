@@ -12,6 +12,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Resend } from 'resend';
 import { notifyAdmins, alertHtml } from './admin-notify';
 
+export const CHRISTMAS_MINUTES = 10;
+export const CHRISTMAS_KEY = 'noel2026:';
+const CHRISTMAS_UNTIL_DEFAULT = '2027-01-02T00:00:00+01:00'; // offre valable jusqu'au 1er janvier inclus
+
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
 export interface AccountUser {
@@ -238,8 +242,10 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
     setSession(res, user);
     // Consultations offertes à cette adresse depuis l'admin : elles l'attendent dans son espace dès l'inscription.
     const gifts = await attachGifts(user.id, user.email).catch((e) => { console.error('Cadeaux à l’inscription:', e.message); return 0; });
+    const noel = await christmasGift(user.id).catch((e) => { console.error('Offre de Noël:', e.message); return false; });
     await sendMail(user.email, 'Bienvenue sur Aura Intuitive ✦', emailLayout(`Bienvenue ${user.name}`,
       `<p>Votre compte client est créé. Vous pouvez désormais :</p>
+       ${noel ? `<p><strong>🎄 Offre spéciale Noël : ${CHRISTMAS_MINUTES} minutes de tchat avec Aura sont déjà sur votre compte.</strong> Elles vous attendent, il suffit de venir lui écrire.</p>` : ''}
        ${gifts ? `<p><strong>${gifts === 1 ? 'Une consultation offerte vous attend' : `${gifts} consultations offertes vous attendent`}</strong> dans votre espace : écrivez votre question quand vous le souhaitez.</p>` : ''}
        <ul><li>acheter des minutes de chat avec Aura et suivre votre solde ;</li>
        <li>commander une consultation par e-mail (Oui / Non ou Ressenti) ;</li>
@@ -247,8 +253,19 @@ export function installAccount({ db, stripe, resend, appUrl, emailFrom, secure }
       { label: 'Accéder à mon espace', url: `${appUrl}/compte` }));
     void notifyAdmins({ db, resend, from: emailFrom }, `Nouvelle inscription : ${user.name}`,
       alertHtml('Nouvelle inscription', [['Prénom', user.name], ['E-mail', user.email], ['Nouvelles par e-mail', user.marketing_opt_in ? 'oui' : 'non']], appUrl));
-    res.json({ user: publicUser(user), gifts });
+    res.json({ user: publicUser(user), gifts, christmas_minutes: noel ? CHRISTMAS_MINUTES : 0 });
   }));
+
+  /* ── Offre spéciale Noël : 10 minutes de tchat offertes à chaque compte (nouvelles inscriptions et comptes existants) ──
+     Même clé pour les deux (noel2026:<compte>) : jamais offertes deux fois. Fin de l'offre : CHRISTMAS_GIFT_UNTIL (date ISO). */
+  async function christmasGift(userId: string): Promise<boolean> {
+    if (Date.now() >= Date.parse(process.env.CHRISTMAS_GIFT_UNTIL || CHRISTMAS_UNTIL_DEFAULT)) return false;
+    const ins = await db.from('transactions').insert({ user_id: userId, kind: 'adjustment', seconds_delta: CHRISTMAS_MINUTES * 60, stripe_session_id: CHRISTMAS_KEY + userId });
+    if (ins.error) return false; // déjà offertes
+    const { data: u } = await db.from('users').select('balance_seconds').eq('id', userId).single();
+    await db.from('users').update({ balance_seconds: (u?.balance_seconds ?? 0) + CHRISTMAS_MINUTES * 60, updated_at: new Date().toISOString() }).eq('id', userId);
+    return true;
+  }
 
   /* ── Connexion / déconnexion ── */
   router.post('/login', limiter(10), wrap(async (req, res) => {
